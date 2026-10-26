@@ -19,7 +19,7 @@ import {
 import RecruiterSidebar from '../../../components/common/RecruiterSidebar';
 import TopBar from '../../../components/TopBar/TopBar';
 import PillToggleGroup from '../../../components/common/PillToggleGroup';
-import { getBankTransferStatus } from '../../../api/paymentApi';
+import { getBankTransferStatus, getCardPaymentStatus } from '../../../api/paymentApi';
 import '../../../style.css';
 import './PaymentStatusPage.css';
 
@@ -52,7 +52,14 @@ function PaymentStatusPage() {
   const navigate = useNavigate();
   const location = useLocation();
 
-  const paymentReference = new URLSearchParams(location.search).get('reference');
+  const searchParams = new URLSearchParams(location.search);
+  // Bank transfers use ?reference=..., while PayHere redirects back with
+  // ?method=card&order_id=... (order_id is our payment reference).
+  const bankReference = searchParams.get('reference');
+  const payhereOrderId = searchParams.get('order_id');
+  const paymentReference = payhereOrderId || bankReference;
+  const isCardPayment = searchParams.get('method') === 'card' || Boolean(payhereOrderId);
+  const wasCancelled = searchParams.get('cancelled') === '1';
   const initialStatus = location.state?.paymentStatus || (paymentReference ? 'pending' : 'success');
   const [previewStatus, setPreviewStatus] = useState(initialStatus);
   const [storedPayment, setStoredPayment] = useState(location.state?.payment || null);
@@ -62,15 +69,21 @@ function PaymentStatusPage() {
     if (!paymentReference) return;
 
     let active = true;
-    getBankTransferStatus(paymentReference)
+    const fetchStatus = isCardPayment ? getCardPaymentStatus : getBankTransferStatus;
+    fetchStatus(paymentReference)
       .then(({ payment }) => {
         if (!active) return;
         setStoredPayment(payment);
-        setPreviewStatus(
+        let nextStatus =
           payment.status === 'pending'
             ? 'pending'
-            : payment.status === 'paid' ? 'success' : 'failure'
-        );
+            : payment.status === 'paid' ? 'success' : 'failure';
+        // PayHere cancelled checkout leaves the payment pending — no gateway
+        // notify is sent, so surface it as a cancelled/failed attempt.
+        if (wasCancelled && nextStatus === 'pending') {
+          nextStatus = 'failure';
+        }
+        setPreviewStatus(nextStatus);
         setPaymentLoadError('');
       })
       .catch((error) => {
@@ -83,7 +96,13 @@ function PaymentStatusPage() {
     return () => {
       active = false;
     };
-  }, [paymentReference]);
+  }, [paymentReference, isCardPayment, wasCancelled]);
+
+  useEffect(() => {
+    if (isCardPayment && previewStatus === 'success') {
+      sessionStorage.removeItem('intellihire_card_checkout_state');
+    }
+  }, [isCardPayment, previewStatus]);
 
   const isPending = previewStatus === 'pending';
   const isSuccess = previewStatus === 'success';
@@ -96,7 +115,7 @@ function PaymentStatusPage() {
           maximumFractionDigits: 2,
         })}`,
         datetime: new Date(storedPayment.created_at).toLocaleString(),
-        method: 'Bank Transfer',
+        method: isCardPayment ? 'Card — PayHere' : 'Bank Transfer',
       }
     : isSuccess
       ? { ...SUCCESS_TXN, method: walletLabel || SUCCESS_TXN.method }
@@ -180,11 +199,19 @@ function PaymentStatusPage() {
                 {paymentLoadError ? (
                   <>We couldn’t retrieve the status for this payment reference. Please try reloading this page.</>
                 ) : isPending ? (
-                  <>
-                    We received your bank-transfer slip for the <strong>{vacancyTitle}</strong> listing.
-                    The payment is pending verification, and the vacancy will remain pending until
-                    the transfer is confirmed.
-                  </>
+                  isCardPayment ? (
+                    <>
+                      Your card payment for the <strong>{vacancyTitle}</strong> listing is being
+                      confirmed by PayHere. The vacancy will be published automatically once the
+                      transaction is verified.
+                    </>
+                  ) : (
+                    <>
+                      We received your bank-transfer slip for the <strong>{vacancyTitle}</strong> listing.
+                      The payment is pending verification, and the vacancy will remain pending until
+                      the transfer is confirmed.
+                    </>
+                  )
                 ) : isSuccess ? (
                   <>
                     Your payment for the <strong>{vacancyTitle}</strong> vacancy listing
@@ -194,9 +221,11 @@ function PaymentStatusPage() {
                   <>
                     We were unable to accept your payment of <strong>{TOTAL_PAYABLE}</strong> for
                     the <strong>{vacancyTitle}</strong> vacancy listing. No vacancy was published.
-                    {storedPayment?.rejection_reason
-                      ? ` Reason: ${storedPayment.rejection_reason}`
-                      : ' Please try again or contact support.'}
+                    {wasCancelled && !storedPayment?.rejection_reason
+                      ? ' The checkout was cancelled before completion and no charge was made.'
+                      : storedPayment?.rejection_reason
+                        ? ` Reason: ${storedPayment.rejection_reason}`
+                        : ' Please try again or contact support.'}
                   </>
                 )}
               </p>
@@ -211,7 +240,9 @@ function PaymentStatusPage() {
               {(!paymentReference || storedPayment) && (
                 <div className="ps-txn">
                   <span className="ps-txn__header">
-                    {isPending ? 'TRANSFER DETAILS' : isSuccess ? 'TRANSACTION DETAILS' : 'ATTEMPTED TRANSACTION'}
+                    {isPending
+                      ? (isCardPayment ? 'PAYMENT DETAILS' : 'TRANSFER DETAILS')
+                      : isSuccess ? 'TRANSACTION DETAILS' : 'ATTEMPTED TRANSACTION'}
                   </span>
                   <div className="ps-txn__rows">
                     <div className="ps-txn__row">
@@ -306,7 +337,20 @@ function PaymentStatusPage() {
                       <button
                         type="button"
                         className="btn btn-primary ps-btn"
-                        onClick={() => navigate('/recruiter/complete-purchase')}
+                        onClick={() =>
+                          navigate(
+                            '/recruiter/complete-purchase',
+                            isCardPayment && storedPayment
+                              ? {
+                                  state: {
+                                    ...location.state,
+                                    paymentMethod: 'card',
+                                    paymentReference: storedPayment.payment_reference,
+                                  },
+                                }
+                              : undefined
+                          )
+                        }
                       >
                         <ChevronRight size={16} style={{ transform: 'rotate(180deg)' }} />
                         Retry Payment
@@ -339,7 +383,9 @@ function PaymentStatusPage() {
                 <Lock size={13} />
                 <span>
                   {isPending ? (
-                    'Your payment slip has been submitted securely. The transfer has not yet been verified, so the vacancy remains pending.'
+                    isCardPayment
+                      ? 'Your card payment was submitted securely through PayHere. The vacancy will publish automatically once the gateway confirms the transaction.'
+                      : 'Your payment slip has been submitted securely. The transfer has not yet been verified, so the vacancy remains pending.'
                   ) : isSuccess ? (
                     'This is a secure confirmation page. Your financial data was encrypted during the transaction and is not stored on our servers. A receipt has been sent to your registered email.'
                   ) : (

@@ -86,7 +86,12 @@ const mapPayment = (payment) => ({
   )}`,
   recruiterName: payment.recruiter_name || '—',
   recruiterEmail: payment.recruiter_email || '',
-  method: payment.payment_method === 'bank_transfer' ? 'Bank Transfer' : payment.payment_method,
+  method:
+    payment.payment_method === 'bank_transfer'
+      ? 'Bank Transfer'
+      : payment.payment_method === 'card'
+        ? 'Card (PayHere)'
+        : payment.payment_method,
   proofFilename: payment.proof_filename || '',
   rejectionReason: payment.rejection_reason || '',
   reviewedAt: payment.reviewed_at,

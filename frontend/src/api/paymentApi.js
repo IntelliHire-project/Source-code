@@ -17,6 +17,21 @@ export const getBankTransferStatus = async (paymentReference) => {
   return response.data;
 };
 
+export const initiateCardPayment = async ({ vacancy, paymentReference }) => {
+  const response = await apiInstance.post('/payments/card/init', {
+    vacancy,
+    paymentReference,
+  });
+  return response.data;
+};
+
+export const getCardPaymentStatus = async (paymentReference) => {
+  const response = await apiInstance.get(
+    `/payments/card/${encodeURIComponent(paymentReference)}`
+  );
+  return response.data;
+};
+
 export const getAdminPayments = async (params = {}) => {
   const response = await apiInstance.get('/admin/payments', { params });
   return response.data;

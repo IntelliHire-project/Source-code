@@ -1,34 +1,33 @@
-import React, { useState, useCallback } from 'react';
-import { useNavigate } from 'react-router-dom';
+import React, { useState, useCallback, useMemo } from 'react';
+import { useNavigate, useLocation } from 'react-router-dom';
 import {
   ArrowLeft,
   CreditCard,
   Lock,
   ShieldCheck,
   CheckCircle2,
-  ChevronRight,
-  HelpCircle,
   Shield,
-  FileText,
   Globe,
   Bell,
   Link2,
   Headphones,
-  MapPin,
   Zap,
+  Loader2,
 } from 'lucide-react';
 import RecruiterSidebar from '../../../components/common/RecruiterSidebar';
 import TopBar from '../../../components/TopBar/TopBar';
+import { initiateCardPayment } from '../../../api/paymentApi';
 import '../../../style.css';
 import './CompleteYourPurchasePage.css';
 
-const VACANCY_TITLE = 'Senior AI Product Designer';
-const TOTAL_PAYABLE = 'LKR 2,500.00';
+const CHECKOUT_STATE_KEY = 'intellihire_card_checkout_state';
+
+const TOTAL_PAYABLE = 'LKR 2,497.50';
 
 const COST_ROWS = [
-  { label: 'Vacancy Listing Fee', value: 'LKR 2,200.00' },
-  { label: 'Priority Support Add-on', value: 'LKR 50.00' },
-  { label: 'Service Tax (VAT 11%)', value: 'LKR 250.00' },
+  { label: 'Premium Vacancy Listing', value: 'LKR 2,250.00' },
+  { label: 'Processing Fee', value: 'LKR 0.00' },
+  { label: 'VAT (11%)', value: 'LKR 247.50' },
 ];
 
 const INCLUDED_ITEMS = [
@@ -38,108 +37,107 @@ const INCLUDED_ITEMS = [
   { icon: Link2, label: 'Public Shareable Link' },
 ];
 
-const ORDER_ID = 'ORD-2026-7841';
+const loadPayHereScript = (src) =>
+  new Promise((resolve, reject) => {
+    if (window.payhere) {
+      resolve();
+      return;
+    }
+    const script = document.createElement('script');
+    script.src = src;
+    script.onload = resolve;
+    script.onerror = () => reject(new Error('Could not load the PayHere checkout.'));
+    document.body.appendChild(script);
+  });
 
 function CompleteYourPurchasePage() {
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const navigate = useNavigate();
+  const location = useLocation();
 
-  const [form, setForm] = useState({
-    nameOnCard: '',
-    cardNumber: '',
-    expMonth: '',
-    expYear: '',
-    cvv: '',
+  // Survives the PayHere redirect round-trip (return/cancel URLs reload the
+  // page without router state) so retries can reuse the pending payment.
+  const [checkoutState] = useState(() => {
+    let saved = null;
+    try {
+      saved = JSON.parse(sessionStorage.getItem(CHECKOUT_STATE_KEY) || 'null');
+    } catch {
+      saved = null;
+    }
+    if (location.state && (location.state.formState || location.state.vacancy || location.state.paymentReference)) {
+      const merged = { ...(saved || {}), ...location.state };
+      if (merged.formState || merged.vacancy) {
+        sessionStorage.setItem(CHECKOUT_STATE_KEY, JSON.stringify(merged));
+      }
+      return merged;
+    }
+    return saved;
   });
 
-  const [errors, setErrors] = useState({});
+  const vacancy = checkoutState?.formState || checkoutState?.vacancy || null;
+  const vacancyTitle = vacancy?.jobTitle || vacancy?.title || 'Job vacancy';
+  const pendingPaymentReference = checkoutState?.paymentReference || null;
 
-  const handleChange = useCallback((field) => (e) => {
-    let value = e.target.value;
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [error, setError] = useState('');
 
-    if (field === 'cardNumber') {
-      value = value.replace(/\D/g, '').slice(0, 16);
-      value = value.replace(/(\d{4})(?=\d)/g, '$1 ');
+  const orderIdLabel = useMemo(
+    () => pendingPaymentReference || `ORD-${Date.now().toString(36).toUpperCase()}`,
+    [pendingPaymentReference]
+  );
+
+  const handlePay = useCallback(async () => {
+    if (!vacancy) {
+      setError('Vacancy details are missing. Return to the vacancy preview and start again.');
+      return;
     }
 
-    if (field === 'expMonth') {
-      value = value.replace(/\D/g, '').slice(0, 2);
-      if (value.length === 2) {
-        const num = parseInt(value, 10);
-        if (num > 12) value = '12';
-        if (num < 1 && value.length === 2) value = '01';
-      }
-    }
-
-    if (field === 'expYear') {
-      value = value.replace(/\D/g, '').slice(0, 2);
-    }
-
-    if (field === 'cvv') {
-      value = value.replace(/\D/g, '').slice(0, 4);
-    }
-
-    setForm((prev) => ({ ...prev, [field]: value }));
-
-    if (errors[field]) {
-      setErrors((prev) => {
-        const next = { ...prev };
-        delete next[field];
-        return next;
+    setIsSubmitting(true);
+    setError('');
+    try {
+      const response = await initiateCardPayment({
+        vacancy,
+        paymentReference: pendingPaymentReference,
       });
+
+      sessionStorage.setItem(
+        CHECKOUT_STATE_KEY,
+        JSON.stringify({ ...checkoutState, paymentReference: response.payment.payment_reference })
+      );
+
+      await loadPayHereScript(response.checkoutUrl);
+      window.payhere.startPayment({
+        ...response.checkout,
+        onCompleted: (paymentId) => {
+          navigate(
+            `/recruiter/payment-status?method=card&order_id=${encodeURIComponent(response.payment.payment_reference)}`,
+            { state: { paymentMethod: 'card', paymentId, vacancyTitle } }
+          );
+        },
+        onDismissed: () => {
+          navigate(
+            `/recruiter/payment-status?method=card&cancelled=1&order_id=${encodeURIComponent(response.payment.payment_reference)}`,
+            { state: { paymentMethod: 'card', vacancyTitle } }
+          );
+        },
+        onError: (errorMessage) => {
+          setError(
+            typeof errorMessage === 'string' && errorMessage
+              ? errorMessage
+              : 'PayHere could not start the checkout. Please try again.'
+          );
+          setIsSubmitting(false);
+        },
+      });
+    } catch (submitError) {
+      setError(
+        submitError.response?.data?.message
+          || submitError.message
+          || 'Could not start the card payment. Please try again.'
+      );
+      setIsSubmitting(false);
     }
-  }, [errors]);
-
-  const validate = useCallback(() => {
-    const errs = {};
-
-    if (!form.nameOnCard.trim()) {
-      errs.nameOnCard = 'Name on card is required';
-    }
-
-    const cardDigits = form.cardNumber.replace(/\s/g, '');
-    if (cardDigits.length < 13 || cardDigits.length > 16) {
-      errs.cardNumber = 'Enter a valid card number';
-    }
-
-    const month = parseInt(form.expMonth, 10);
-    const year = parseInt(form.expYear, 10);
-    if (!form.expMonth || !form.expYear || isNaN(month) || isNaN(year)) {
-      errs.expiry = 'Expiry date is required';
-    } else if (month < 1 || month > 12) {
-      errs.expiry = 'Invalid month';
-    } else {
-      const now = new Date();
-      const currentYear = now.getFullYear() % 100;
-      const currentMonth = now.getMonth() + 1;
-      if (year < currentYear || (year === currentYear && month < currentMonth)) {
-        errs.expiry = 'Card has expired';
-      }
-    }
-
-    if (form.cvv.length < 3) {
-      errs.cvv = 'Enter a valid CVV';
-    }
-
-    setErrors(errs);
-    return Object.keys(errs).length === 0;
-  }, [form]);
-
-  const handleSubmit = useCallback(() => {
-    if (validate()) {
-      navigate('/recruiter/otp-verification');
-    }
-  }, [validate, navigate]);
-
-  const getCardType = () => {
-    const num = form.cardNumber.replace(/\s/g, '');
-    if (/^4/.test(num)) return 'visa';
-    if (/^5[1-5]/.test(num) || /^2[2-7]/.test(num)) return 'mastercard';
-    if (/^3[47]/.test(num)) return 'amex';
-    return null;
-  };
-
-  const cardType = getCardType();
+  }, [vacancy, pendingPaymentReference, checkoutState, navigate, vacancyTitle]);
 
   return (
     <div className="create-vacancy cyp-shell">
@@ -169,10 +167,10 @@ function CompleteYourPurchasePage() {
             <button
               type="button"
               className="cyp-back-link"
-              onClick={() => navigate('/recruiter/vacancy-preview')}
+              onClick={() => navigate('/recruiter/select-payment', { state: checkoutState })}
             >
               <ArrowLeft size={16} />
-              Back to Preview
+              Back to Payment Method
             </button>
             <span className="cyp-back-label">Payment Details</span>
           </div>
@@ -188,7 +186,7 @@ function CompleteYourPurchasePage() {
                 </span>
               </div>
               <p className="cyp-subtitle">
-                Securely process your payment for the <strong>{VACANCY_TITLE}</strong> vacancy listing.
+                Securely process your payment for the <strong>{vacancyTitle}</strong> vacancy listing.
               </p>
             </div>
             <div className="cyp-header__ssl">
@@ -203,128 +201,32 @@ function CompleteYourPurchasePage() {
           <div className="cyp-layout">
             {/* ── Main Column ── */}
             <div className="cyp-main-col">
-              {/* Card Details Card */}
+              {/* PayHere checkout card */}
               <div className="cyp-card">
                 {/* Section header */}
                 <div className="cyp-section-header">
                   <div className="cyp-section-header__icon">
                     <CreditCard size={14} />
                   </div>
-                  <span className="cyp-section-header__label">CREDIT / DEBIT CARD DETAILS</span>
+                  <span className="cyp-section-header__label">CREDIT / DEBIT CARD VIA PAYHERE</span>
                   <div className="cyp-network-chips">
-                    <span className={`cyp-network-chip ${cardType === 'visa' ? 'cyp-network-chip--active' : ''}`}>
-                      VISA
-                    </span>
-                    <span className={`cyp-network-chip ${cardType === 'mastercard' ? 'cyp-network-chip--active' : ''}`}>
-                      MC
-                    </span>
-                    <span className={`cyp-network-chip ${cardType === 'amex' ? 'cyp-network-chip--active' : ''}`}>
-                      AMEX
-                    </span>
+                    <span className="cyp-network-chip">VISA</span>
+                    <span className="cyp-network-chip">MC</span>
+                    <span className="cyp-network-chip">AMEX</span>
                   </div>
                   <div className="cyp-section-header__rule" />
                 </div>
 
-                {/* Form fields */}
                 <div className="cyp-form">
-                  {/* Name on Card */}
-                  <div className="cyp-field">
-                    <label className="cyp-field-label" htmlFor="cyp-name">
-                      Name on Card
-                    </label>
-                    <input
-                      id="cyp-name"
-                      type="text"
-                      className={`cyp-input ${errors.nameOnCard ? 'cyp-input--error' : ''}`}
-                      placeholder="e.g. Alex Rivera"
-                      value={form.nameOnCard}
-                      onChange={handleChange('nameOnCard')}
-                      autoComplete="cc-name"
-                    />
-                    {errors.nameOnCard && (
-                      <span className="cyp-field-error">{errors.nameOnCard}</span>
-                    )}
-                  </div>
+                  <p className="cyp-subtitle">
+                    Card details are collected on PayHere&rsquo;s secure hosted checkout —
+                    they never touch IntelliHire servers. Select <strong>Pay {TOTAL_PAYABLE} Now</strong>,
+                    then complete the payment in the PayHere window that opens.
+                  </p>
 
-                  {/* Card Number */}
-                  <div className="cyp-field">
-                    <label className="cyp-field-label" htmlFor="cyp-card">
-                      Card Number
-                    </label>
-                    <div className="cyp-input-icon-wrap">
-                      <Lock size={14} className="cyp-input-icon" />
-                      <input
-                        id="cyp-card"
-                        type="text"
-                        className={`cyp-input cyp-input--icon-left ${errors.cardNumber ? 'cyp-input--error' : ''}`}
-                        placeholder="0000 0000 0000 0000"
-                        value={form.cardNumber}
-                        onChange={handleChange('cardNumber')}
-                        autoComplete="cc-number"
-                        inputMode="numeric"
-                      />
-                    </div>
-                    {errors.cardNumber && (
-                      <span className="cyp-field-error">{errors.cardNumber}</span>
-                    )}
-                  </div>
-
-                  {/* Expiry + CVV row */}
-                  <div className="cyp-row-3">
-                    <div className="cyp-field">
-                      <label className="cyp-field-label">Expiration Date</label>
-                      <div className="cyp-expiry-group">
-                        <input
-                          type="text"
-                          className={`cyp-input cyp-input--short ${errors.expiry ? 'cyp-input--error' : ''}`}
-                          placeholder="MM"
-                          value={form.expMonth}
-                          onChange={handleChange('expMonth')}
-                          autoComplete="cc-exp-month"
-                          inputMode="numeric"
-                          maxLength={2}
-                        />
-                        <span className="cyp-expiry-sep">/</span>
-                        <input
-                          type="text"
-                          className={`cyp-input cyp-input--short ${errors.expiry ? 'cyp-input--error' : ''}`}
-                          placeholder="YY"
-                          value={form.expYear}
-                          onChange={handleChange('expYear')}
-                          autoComplete="cc-exp-year"
-                          inputMode="numeric"
-                          maxLength={2}
-                        />
-                      </div>
-                      {errors.expiry && (
-                        <span className="cyp-field-error">{errors.expiry}</span>
-                      )}
-                    </div>
-
-                    <div className="cyp-field">
-                      <label className="cyp-field-label" htmlFor="cyp-cvv">
-                        Security Code
-                      </label>
-                      <input
-                        id="cyp-cvv"
-                        type="text"
-                        className={`cyp-input ${errors.cvv ? 'cyp-input--error' : ''}`}
-                        placeholder="CVV"
-                        value={form.cvv}
-                        onChange={handleChange('cvv')}
-                        autoComplete="cc-csc"
-                        inputMode="numeric"
-                        maxLength={4}
-                      />
-                      <div className="cyp-cvv-hint">
-                        <HelpCircle size={12} />
-                        <span>What is this?</span>
-                      </div>
-                      {errors.cvv && (
-                        <span className="cyp-field-error">{errors.cvv}</span>
-                      )}
-                    </div>
-                  </div>
+                  {error && (
+                    <p className="cyp-field-error" role="alert">{error}</p>
+                  )}
                 </div>
 
                 {/* Trust row */}
@@ -335,10 +237,10 @@ function CompleteYourPurchasePage() {
                   <div className="cyp-trust-content">
                     <span className="cyp-trust-label">
                       <CheckCircle2 size={13} />
-                      Encrypted Connection
+                      PCI DSS Level 1 Gateway
                     </span>
                     <span className="cyp-trust-desc">
-                      Bank-level 256-bit SSL encryption. Your card details are never stored on our servers.
+                      Payments are processed by PayHere. Your card details are never stored on our servers.
                     </span>
                   </div>
                 </div>
@@ -347,10 +249,20 @@ function CompleteYourPurchasePage() {
                 <button
                   type="button"
                   className="btn btn-primary cyp-pay-btn"
-                  onClick={handleSubmit}
+                  onClick={handlePay}
+                  disabled={isSubmitting || !vacancy}
                 >
-                  Pay {TOTAL_PAYABLE} Now
-                  <ArrowLeft size={16} style={{ transform: 'rotate(180deg)' }} />
+                  {isSubmitting ? (
+                    <>
+                      <Loader2 size={16} className="cyp-spin" />
+                      Opening PayHere Checkout...
+                    </>
+                  ) : (
+                    <>
+                      Pay {TOTAL_PAYABLE} Now
+                      <ArrowLeft size={16} style={{ transform: 'rotate(180deg)' }} />
+                    </>
+                  )}
                 </button>
 
                 <p className="cyp-terms">
@@ -365,16 +277,15 @@ function CompleteYourPurchasePage() {
               <div className="cyp-billing-card">
                 <div className="cyp-billing-left">
                   <div className="cyp-billing-icon">
-                    <MapPin size={14} />
+                    <Lock size={14} />
                   </div>
                   <div className="cyp-billing-text">
-                    <span className="cyp-billing-label">BILLING ADDRESS</span>
-                    <span className="cyp-billing-value">Same as account: 12 Tech Park, Colombo 07, Sri Lanka</span>
+                    <span className="cyp-billing-label">SECURE CHECKOUT</span>
+                    <span className="cyp-billing-value">
+                      PayHere hosted checkout with 3D Secure verification where supported.
+                    </span>
                   </div>
                 </div>
-                <button type="button" className="cyp-link-btn">
-                  Edit Address
-                </button>
               </div>
             </div>
 
@@ -383,14 +294,14 @@ function CompleteYourPurchasePage() {
               {/* Order Summary */}
               <section className="cv-card cv-rail-card cyp-order-summary">
                 <h3 className="cyp-rail-heading">Order Summary</h3>
-                <span className="cyp-rail-ref">{ORDER_ID}</span>
+                <span className="cyp-rail-ref">{orderIdLabel}</span>
 
                 {/* Vacancy line item */}
                 <div className="cyp-vacancy-item">
                   <div className="cyp-vacancy-dot" />
                   <div className="cyp-vacancy-info">
-                    <span className="cyp-vacancy-title">{VACANCY_TITLE}</span>
-                    <span className="cyp-vacancy-sub">Standard Professional Listing</span>
+                    <span className="cyp-vacancy-title">{vacancyTitle}</span>
+                    <span className="cyp-vacancy-sub">Premium Vacancy Listing</span>
                   </div>
                 </div>
 
@@ -442,7 +353,7 @@ function CompleteYourPurchasePage() {
                   </span>
                   <span className="cyp-panel-footer__right">
                     <span className="cyp-panel-footer__dot" />
-                    Live Server Active
+                    PayHere Gateway
                   </span>
                 </div>
               </section>

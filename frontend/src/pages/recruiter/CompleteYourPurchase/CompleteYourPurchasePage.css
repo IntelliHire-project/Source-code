@@ -987,3 +987,13 @@
     gap: 6px;
   }
 }
+
+/* -- PayHere checkout loading spinner -- */
+.cyp-spin {
+  animation: cyp-spin-rotate 1s linear infinite;
+}
+
+@keyframes cyp-spin-rotate {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
