@@ -192,6 +192,12 @@ PGPORT=5432
 JWT_SECRET=intellihire-dev-jwt-secret-2026-change-me
 APP_URL=http://localhost:8080
 GEMINI_API_KEY=<your-google-gemini-key>
+
+# PayHere card payments (sandbox by default — see "PayHere Sandbox Payments")
+PAYHERE_MERCHANT_ID=<payhere-sandbox-merchant-id>
+PAYHERE_MERCHANT_SECRET=<payhere-sandbox-merchant-secret>
+PAYHERE_SANDBOX=true
+PAYHERE_NOTIFY_URL=
 ```
 
 ### 3. Build and Launch Containers
@@ -205,7 +211,7 @@ docker compose up -d --build
 ```
 
 ### 4. Access the Application
-Once the containers are healthy, open your browser:
+Once the containers are healthy, open your browser: 
 
 | Service | URL | Notes |
 |---|---|---|
@@ -287,6 +293,71 @@ npm start
 - **`POST /convert-to-json`**: Converts binary PDF into structured coordinate-aware visual JSON hierarchy.
 - **`POST /extract-from-json`**: Extracts candidate entities, skills, and chronological timelines from layout JSON.
 - **`POST /extract`**: Plain-text entity extraction using custom Resume NER.
+
+---
+
+## 💳 PayHere Sandbox Payments (Card Flow)
+
+Recruiters pay the vacancy listing fee (LKR 2,497.50) either by **bank transfer** (manual slip + admin
+verification — unchanged) or by **credit/debit card through PayHere**. The card flow uses PayHere's
+hosted checkout; card data never touches IntelliHire servers.
+
+### How the card flow works
+1. Recruiter selects **Credit / Debit Card** on the payment-method page and clicks **Pay** on
+   *Complete Your Purchase*.
+2. `POST /api/payments/card/init` creates a pending `payment_transactions` row (the vacancy payload is
+   stored on the row, not yet in the `vacancies` table) and returns a signed PayHere checkout payload.
+3. The PayHere hosted checkout opens (sandbox: `https://sandbox.payhere.lk/pay/checkout`). The recruiter
+   completes the payment there.
+4. PayHere calls `POST /api/payments/notify` (server-to-server webhook, verified via `md5sig`). On
+   success (`status=2`) the backend creates the vacancy as **published** and marks the payment **paid**
+   in one transaction. Cancelled/abandoned checkouts never create a vacancy; retries reuse the same
+   pending payment reference.
+5. The browser is redirected to `/recruiter/payment-status?method=card&order_id=<reference>`, which
+   polls `GET /api/payments/card/:reference` for the confirmed status.
+
+### Environment variables (`backend/.env`)
+
+| Variable | Required | Description |
+|---|---|---|
+| `PAYHERE_MERCHANT_ID` | Yes (card flow) | Merchant ID from the PayHere merchant panel (sandbox: from https://sandbox.payhere.lk → Settings → API Keys). Leave empty to disable card payments. |
+| `PAYHERE_MERCHANT_SECRET` | Yes (card flow) | Merchant secret used to sign the checkout hash and verify notify `md5sig`. |
+| `PAYHERE_SANDBOX` | No (default `true`) | `true` uses `https://sandbox.payhere.lk/pay/checkout`; `false` switches to production. |
+| `PAYHERE_NOTIFY_URL` | No | Public HTTPS URL PayHere should notify. Defaults to `${APP_URL}/api/payments/notify`. |
+| `APP_URL` | Yes | Base URL used for PayHere `return_url` / `cancel_url` (e.g. `http://localhost:8080`). |
+
+### Setup steps
+1. Create a PayHere merchant account and open the **sandbox** merchant panel
+   (https://sandbox.payhere.lk). Copy the sandbox **Merchant ID** and **Merchant Secret**
+   (Settings → API Keys).
+2. Add `PAYHERE_MERCHANT_ID`, `PAYHERE_MERCHANT_SECRET` and `PAYHERE_SANDBOX=true` to `backend/.env`.
+3. PayHere servers must reach your backend's notify URL from the public internet. For local
+   development, expose the app with an HTTPS tunnel and set `PAYHERE_NOTIFY_URL`:
+   ```bash
+   ngrok http 8080
+   # then in backend/.env:
+   # PAYHERE_NOTIFY_URL=https://<ngrok-id>.ngrok-free.app/api/payments/notify
+   ```
+   Restart the backend after changing `.env`. (Without a reachable notify URL, sandbox payments can
+   still complete in the browser, but the payment stays `pending` and the vacancy is not published.)
+4. Sign in as the demo recruiter, create a vacancy, choose **Credit / Debit Card** and complete the
+   sandbox checkout. The vacancy appears as **published** once the webhook lands.
+
+### Sandbox testing steps & test cards
+Use PayHere sandbox test cards in the hosted checkout (any future expiry; use `123` as the CVV):
+
+| Card | Outcome |
+|---|---|
+| `4916217603336313` (Visa) | Successful payment → payment `paid`, vacancy `published` |
+| `5236366633883656` (Mastercard) | Successful payment → payment `paid`, vacancy `published` |
+| `371494812602413` (Amex) | Successful payment → payment `paid`, vacancy `published` |
+| Any invalid/test-fail card the sandbox rejects | Payment `failed`, no vacancy created, **Retry Payment** reuses the same reference |
+
+Verify each run:
+- **Admin → Payments** lists the transaction (method `Card (PayHere)`); successful payments appear as *Successful* with revenue counted in the KPIs.
+- **Recruiter → Vacancies** shows the new vacancy as *Published* only after a successful payment.
+- Cancel the checkout window mid-payment → redirected to the payment-status page as a cancelled attempt; no vacancy is created and retrying reuses the same pending payment.
+- The **bank transfer** flow (slip upload → admin verification → publish) is unaffected.
 
 ---
 
