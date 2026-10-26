@@ -15,6 +15,8 @@ const app = express();
 
 app.use(cors());
 app.use(bodyParser.json());
+// PayHere server notifications arrive as application/x-www-form-urlencoded.
+app.use(bodyParser.urlencoded({ extended: true }));
 
 app.get("/", (req, res) => {
   res.send("Hi");

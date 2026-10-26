@@ -6,6 +6,9 @@ const requireRole = require('../middlewares/roleMiddleware');
 const {
   submitBankTransfer,
   getBankTransferStatus,
+  initiateCardPayment,
+  handlePayhereNotify,
+  getCardPaymentStatus,
 } = require('../controllers/paymentController');
 
 const router = express.Router();
@@ -30,6 +33,22 @@ const upload = multer({
   },
 });
 
+// Public PayHere server-notify (webhook) — called by PayHere servers, so it
+// must stay unauthenticated. Registered before the guarded routes below.
+router.post('/notify', handlePayhereNotify);
+
+router.post(
+  '/card/init',
+  authMiddleware,
+  requireRole('recruiter'),
+  initiateCardPayment
+);
+router.get(
+  '/card/:reference',
+  authMiddleware,
+  requireRole('recruiter'),
+  getCardPaymentStatus
+);
 router.post(
   '/bank-transfer',
   authMiddleware,
