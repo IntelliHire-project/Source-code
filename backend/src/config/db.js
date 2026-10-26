@@ -305,6 +305,21 @@ const initializeDatabase = async () => {
         ADD COLUMN IF NOT EXISTS reviewed_by INTEGER REFERENCES users(id) ON DELETE SET NULL;
     `);
 
+    // PayHere card payments: proof upload columns are only used by bank
+    // transfers, so they become nullable. Gateway columns store the PayHere
+    // server-notify details and vacancy_data keeps the vacancy payload until
+    // the gateway confirms the payment (vacancy is published on success).
+    await client.query(`
+      ALTER TABLE payment_transactions
+        ALTER COLUMN proof_url DROP NOT NULL,
+        ALTER COLUMN proof_public_id DROP NOT NULL,
+        ALTER COLUMN proof_filename DROP NOT NULL,
+        ADD COLUMN IF NOT EXISTS gateway_payment_id TEXT,
+        ADD COLUMN IF NOT EXISTS gateway_status TEXT,
+        ADD COLUMN IF NOT EXISTS gateway_payload JSONB,
+        ADD COLUMN IF NOT EXISTS vacancy_data JSONB;
+    `);
+
     // Create indices for fast lookups
     await client.query(`
       CREATE INDEX IF NOT EXISTS idx_candidates_user_id ON candidates(user_id);

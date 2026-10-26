@@ -8,6 +8,7 @@ const db = require('../config/db');
 const PAYMENT_SELECT = `
   SELECT
     p.id,
+    p.user_id,
     p.payment_reference,
     p.payment_method,
     p.status,
@@ -19,6 +20,10 @@ const PAYMENT_SELECT = `
     p.rejection_reason,
     p.reviewed_at,
     p.reviewed_by,
+    p.gateway_payment_id,
+    p.gateway_status,
+    p.gateway_payload,
+    p.vacancy_data,
     p.created_at,
     p.updated_at,
     p.vacancy_id,
@@ -97,6 +102,58 @@ const findPaymentById = async (id) => {
 };
 
 /**
+ * Fetches a single payment by its unique reference (order id), optionally
+ * filtered by payment method (e.g. 'card' or 'bank_transfer').
+ * @param {string} paymentReference
+ * @param {string} [method]
+ */
+const findPaymentByReference = async (paymentReference, method = null) => {
+  const conditions = ['p.payment_reference = $1'];
+  const values = [paymentReference];
+
+  if (method) {
+    values.push(method);
+    conditions.push(`p.payment_method = $${values.length}`);
+  }
+
+  const result = await db.query(
+    `${PAYMENT_SELECT} WHERE ${conditions.join(' AND ')}`,
+    values
+  );
+  return result.rows[0] || null;
+};
+
+/**
+ * Persists the result of a PayHere gateway notification on a card payment.
+ * @param {number} id
+ * @param {object} gateway
+ * @param {string} gateway.status - mapped local status ('paid'|'pending'|'failed'|'refunded'|'held')
+ * @param {string|null} [gateway.gatewayStatus] - raw gateway status code
+ * @param {string|null} [gateway.gatewayPaymentId]
+ * @param {object|null} [gateway.gatewayPayload]
+ * @param {object} [client] - optional transaction client
+ */
+const updatePaymentGatewayResult = async (
+  id,
+  { status, gatewayStatus = null, gatewayPaymentId = null, gatewayPayload = null },
+  client = null
+) => {
+  const executor = client || db;
+  const result = await executor.query(
+    `UPDATE payment_transactions
+     SET status = $1,
+         gateway_status = $2,
+         gateway_payment_id = $3,
+         gateway_payload = $4,
+         updated_at = NOW()
+     WHERE id = $5
+     RETURNING id, payment_reference, status, gateway_status, gateway_payment_id, vacancy_id, updated_at`,
+    [status, gatewayStatus, gatewayPaymentId, gatewayPayload ? JSON.stringify(gatewayPayload) : null, id]
+  );
+  return result.rows[0] || null;
+};
+
+/**
  * Aggregate counters for the admin KPI cards.
  */
 const getPaymentStats = async () => {
@@ -144,6 +201,8 @@ const updatePaymentReview = async (
 module.exports = {
   findPayments,
   findPaymentById,
+  findPaymentByReference,
   getPaymentStats,
   updatePaymentReview,
+  updatePaymentGatewayResult,
 };
