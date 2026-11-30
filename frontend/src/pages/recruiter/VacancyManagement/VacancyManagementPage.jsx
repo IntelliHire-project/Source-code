@@ -30,7 +30,8 @@ import { fetchVacancies, closeVacancy } from '../../../api/vacancyApi';
 import '../../../style.css';
 import './VacancyManagementPage.css';
 
-const PAGE_SIZE = 5;
+const PAGE_SIZE_OPTIONS = [5, 10, 15, 20, 25, 50];
+const DEFAULT_PAGE_SIZE = 5;
 
 const STATUS_LABELS = {
   published: 'Published',
@@ -97,6 +98,7 @@ function VacancyManagementPage() {
   const [statusFilter, setStatusFilter] = useState('all');
   const [departmentFilter, setDepartmentFilter] = useState('all');
   const [sortBy, setSortBy] = useState('dateDesc');
+  const [pageSize, setPageSize] = useState(DEFAULT_PAGE_SIZE);
   const [filterOpen, setFilterOpen] = useState(false);
   const [sortOpen, setSortOpen] = useState(false);
   const toolbarRef = useRef(null);
@@ -157,7 +159,7 @@ function VacancyManagementPage() {
 
   useEffect(() => {
     setPage(1);
-  }, [search, statusFilter, departmentFilter, sortBy]);
+  }, [search, statusFilter, departmentFilter, sortBy, pageSize]);
 
   useEffect(() => {
     function handleClickOutside(event) {
@@ -208,9 +210,9 @@ function VacancyManagementPage() {
     return list;
   }, [allVacancies, search, statusFilter, departmentFilter, sortBy]);
 
-  const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
+  const totalPages = Math.max(1, Math.ceil(filtered.length / pageSize));
   const safePage = Math.min(page, totalPages);
-  const paginated = filtered.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE);
+  const paginated = filtered.slice((safePage - 1) * pageSize, safePage * pageSize);
 
   return (
     <div className="create-vacancy vm-shell">
@@ -511,11 +513,28 @@ function VacancyManagementPage() {
 
             {/* Pagination footer */}
             <div className="vm-pagination">
-              <span className="vm-pagination__info">
-                Showing {(safePage - 1) * PAGE_SIZE + 1}–
-                {Math.min(safePage * PAGE_SIZE, filtered.length)} of{' '}
-                {filtered.length} listings
-              </span>
+              <div className="vm-pagination__left">
+                <span className="vm-pagination__info">
+                  Showing {(safePage - 1) * pageSize + 1}–
+                  {Math.min(safePage * pageSize, filtered.length)} of{' '}
+                  {filtered.length} listings
+                </span>
+                <label className="vm-pagination__size-wrap">
+                  <span className="vm-pagination__size-label">Rows per page</span>
+                  <select
+                    className="vm-pagination__size"
+                    aria-label="Rows per page"
+                    value={pageSize}
+                    onChange={(e) => setPageSize(Number(e.target.value))}
+                  >
+                    {PAGE_SIZE_OPTIONS.map((size) => (
+                      <option key={size} value={size}>
+                        {size}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              </div>
               <div className="vm-pagination__controls">
                 <button
                   type="button"
