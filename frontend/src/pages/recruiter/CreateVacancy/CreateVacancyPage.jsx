@@ -531,6 +531,15 @@ function CreateVacancyPage() {
   };
 
   const handlePreviewVacancy = () => {
+    if (!jobTitle.trim()) {
+      alert('Please add the job details before previewing. At least a job title is required.');
+      return;
+    }
+
+    if (!window.confirm('Are you sure you want to preview this vacancy?')) {
+      return;
+    }
+
     navigate('/recruiter/vacancy-preview', {
       state: {
         jobTitle,
