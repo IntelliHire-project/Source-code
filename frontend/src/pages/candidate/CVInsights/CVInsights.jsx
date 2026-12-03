@@ -634,7 +634,7 @@ function CVInsights() {
           <div className="cv-insights__analysis-header">
             <Sparkles size={20} className="cv-insights__analysis-header-icon" />
             <h2>AI Analysis</h2>
-            <span className="cv-insights__analysis-header-badge">POWERED BY INTELLI·AI</span>
+            <span className="cv-insights__analysis-header-badge">POWERED BY GOOGLE GEMINI</span>
           </div>
 
           <div className="cv-insights__tabs">

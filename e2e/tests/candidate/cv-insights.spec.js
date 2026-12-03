@@ -48,7 +48,7 @@ test.describe('Candidate CV Insights — Frontend UI & Interactions', () => {
     await expect(page.locator('.cv-insights__upload-btn')).toBeVisible();
 
     await expect(page.getByRole('heading', { name: 'AI Analysis' })).toBeVisible();
-    await expect(page.locator('.cv-insights__analysis-header-badge')).toContainText('POWERED BY INTELLI·AI');
+    await expect(page.locator('.cv-insights__analysis-header-badge')).toContainText('POWERED BY GOOGLE GEMINI');
 
     await expect(page.getByRole('heading', { name: 'Ask the CV Assistant' })).toBeVisible();
     await expect(page.locator('.chat-panel__input')).toBeVisible();
