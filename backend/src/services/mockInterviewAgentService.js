@@ -163,6 +163,177 @@ class MockInterviewAgent {
     };
   }
 
+  /**
+   * Attaches a generated or custom question set to this agent instance.
+   * @param {Array<object>} questions
+   * @returns {Array<object>}
+   */
+  setQuestions(questions = []) {
+    this.questions = Array.isArray(questions) ? questions : [];
+    return this.questions;
+  }
+
+  /**
+   * Generates role- and JD-tailored mock interview questions through this AI Agent
+   * using its configured system instruction, track, persona, and temperature.
+   * @param {object} [params]
+   * @returns {Promise<object>}
+   */
+  async generateQuestions(params = {}) {
+    const {
+      ALLOWED_FOCUS_TYPES,
+      ALLOWED_DIFFICULTIES,
+      buildFallbackQuestionsFromJD,
+      normalizeGeneratedQuestions,
+    } = require('./mockInterviewQuestionGeneratorService');
+
+    const questionCount = Math.max(1, Math.min(10, parseInt(params.questionCount, 10) || 5));
+    const rawFocus = String(params.focusType || this.config.focusType || 'balanced').toLowerCase();
+    const focusType = ALLOWED_FOCUS_TYPES.includes(rawFocus) ? rawFocus : 'balanced';
+    const rawDiff = String(params.difficulty || this.config.difficulty || 'mixed').toLowerCase();
+    const difficulty = ALLOWED_DIFFICULTIES.includes(rawDiff) ? rawDiff : 'mixed';
+    const excludeDescriptions = Array.isArray(params.excludeDescriptions)
+      ? params.excludeDescriptions.slice(0, 20)
+      : [];
+    const variantSeed = Number(params.variantSeed) || 0;
+
+    const fallbackQuestions =
+      Array.isArray(params.fallbackQuestions) && params.fallbackQuestions.length > 0
+        ? params.fallbackQuestions
+        : buildFallbackQuestionsFromJD({
+            analysis: this.jdAnalysis,
+            roleProfile: this.roleProfile,
+            roleTitle: this.roleTitle,
+            questionCount,
+            focusType,
+            difficulty,
+            excludeDescriptions,
+            variantSeed,
+          });
+
+    let generationSource = 'fallback';
+    let questions = fallbackQuestions;
+
+    if (
+      typeof geminiService.generateMockInterviewQuestions === 'function' &&
+      process.env.GEMINI_API_KEY
+    ) {
+      try {
+        const aiResult = await geminiService.generateMockInterviewQuestions(
+          {
+            jobDescription: this.jobDescription,
+            roleProfile: {
+              roleId: this.roleProfile.roleId || null,
+              title: this.roleTitle,
+              category: this.roleProfile.category || 'engineering',
+              description: this.roleProfile.description || '',
+              coreSkills: this.roleProfile.skills || [],
+            },
+            jdAnalysis: this.jdAnalysis
+              ? {
+                  detectedRole: this.jdAnalysis.detectedRole,
+                  seniorityLevel: this.jdAnalysis.seniorityLevel,
+                  yearsOfExperience: this.jdAnalysis.yearsOfExperience,
+                  technicalSkills: this.jdAnalysis.technicalSkills,
+                  softSkills: this.jdAnalysis.softSkills,
+                  responsibilities: this.jdAnalysis.responsibilities,
+                  experienceRequirements: this.jdAnalysis.experienceRequirements,
+                  focusAreas: this.jdAnalysis.focusAreas,
+                }
+              : null,
+            roleId: this.roleProfile.roleId || null,
+            roleTitle: this.roleTitle,
+            category: this.roleProfile.category || 'engineering',
+            questionCount,
+            focusType,
+            difficulty,
+            excludeDescriptions,
+          },
+          {
+            systemInstruction: this.systemInstruction,
+            temperature: this.config.temperatures.questionGeneration,
+          }
+        );
+
+        questions = normalizeGeneratedQuestions(
+          aiResult?.questions,
+          fallbackQuestions,
+          difficulty,
+          this.roleTitle
+        ).slice(0, questionCount);
+        generationSource = 'gemini';
+      } catch (err) {
+        console.warn('MockInterviewAgent question generation failed, using role & JD fallback:', err.message);
+      }
+    }
+
+    if (params.replaceQuestions !== false) {
+      this.setQuestions(questions);
+    }
+
+    return {
+      questions,
+      generationSource,
+      parameters: {
+        questionCount,
+        focusType,
+        difficulty,
+      },
+    };
+  }
+
+  /**
+   * Regenerates a single question in the agent's active question list while excluding
+   * existing question descriptions to prevent duplicates.
+   * @param {object} [params]
+   * @returns {Promise<object>}
+   */
+  async regenerateQuestion(params = {}) {
+    const excludeDescriptions = Array.isArray(params.excludeDescriptions)
+      ? params.excludeDescriptions
+      : this.questions.map((q) => q?.description || q?.question).filter(Boolean);
+
+    const result = await this.generateQuestions({
+      ...params,
+      questionCount: 1,
+      excludeDescriptions,
+      replaceQuestions: false,
+    });
+
+    const replacement = result.questions[0] || null;
+    if (replacement && this.questions.length > 0) {
+      const targetIndex =
+        params.questionId !== undefined
+          ? this.questions.findIndex((q) => q?.id === params.questionId)
+          : Number.isInteger(Number(params.questionIndex))
+            ? Number(params.questionIndex)
+            : -1;
+
+      if (targetIndex >= 0 && targetIndex < this.questions.length) {
+        const current = this.questions[targetIndex];
+        const merged = {
+          ...current,
+          ...replacement,
+          id: current.id ?? replacement.id,
+          number: current.number ?? targetIndex + 1,
+          title: current.title ?? `Question ${targetIndex + 1}`,
+        };
+        this.questions[targetIndex] = merged;
+        return {
+          question: merged,
+          questions: this.questions,
+          generationSource: result.generationSource,
+        };
+      }
+    }
+
+    return {
+      question: replacement,
+      questions: this.questions,
+      generationSource: result.generationSource,
+    };
+  }
+
   async invokeJson(prompt, temperature, fallbackBuilder) {
     if (
       typeof geminiService.runMockInterviewAgentPrompt === 'function' &&
@@ -667,6 +838,39 @@ class MockInterviewAgent {
  */
 const createMockInterviewAgent = (context = {}) => new MockInterviewAgent(context);
 
+/**
+ * Generates tailored questions from a Job Description/role context and returns
+ * a ready-to-run MockInterviewAgent pre-loaded with those questions and JD analysis.
+ * @param {object} data
+ * @returns {Promise<object>}
+ */
+const createAgentFromJobDescription = async (data = {}) => {
+  const { generateQuestionsFromJobDescription } = require('./mockInterviewQuestionGeneratorService');
+  const result = await generateQuestionsFromJobDescription(data);
+
+  const agent = createMockInterviewAgent({
+    candidateName: data.candidateName,
+    roleProfile: result.roleProfile,
+    roleTitle: result.roleProfile?.title || result.analysis?.detectedRole,
+    jobDescription: data.jobDescription || data.description || data.content || '',
+    jdAnalysis: result.analysis,
+    questions: result.questions,
+    interviewMode: data.interviewMode,
+    focusType: result.parameters?.focusType,
+    difficulty: result.parameters?.difficulty,
+    persona: data.persona,
+    interviewerName: data.interviewerName,
+  });
+
+  return {
+    agent,
+    ...result,
+  };
+};
+
+const regenerateMockInterviewQuestionWithAgent = async (context = {}, params = {}) =>
+  createMockInterviewAgent(context).regenerateQuestion(params);
+
 const startMockInterviewAgentSession = async (context = {}, params = {}) =>
   createMockInterviewAgent(context).startSession(params);
 
@@ -685,6 +889,8 @@ const evaluateMockInterviewSession = async (context = {}, params = {}) =>
 module.exports = {
   MockInterviewAgent,
   createMockInterviewAgent,
+  createAgentFromJobDescription,
+  regenerateMockInterviewQuestionWithAgent,
   startMockInterviewAgentSession,
   respondWithMockInterviewAgent,
   getMockInterviewAgentHint,

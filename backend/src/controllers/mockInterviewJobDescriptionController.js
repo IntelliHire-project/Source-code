@@ -305,6 +305,7 @@ const generateQuestionsFromJobDescriptionHandler = async (req, res) => {
         roleProfile: result.roleProfile,
         generationSource: result.generationSource,
         parameters: result.parameters,
+        agentProfile: result.agentProfile,
         generatedAt: result.generatedAt,
       },
       200

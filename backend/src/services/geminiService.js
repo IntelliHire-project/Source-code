@@ -184,9 +184,10 @@ const analyzeMockInterviewJobDescription = async (input) => {
  * Generates tailored mock interview questions directly grounded in a job description
  * and its extracted skills, responsibilities, and experience requirements.
  * @param {object} input
+ * @param {object} [agentOptions] Optional AI agent system instruction and temperature
  * @returns {Promise<object>}
  */
-const generateMockInterviewQuestions = async (input) => {
+const generateMockInterviewQuestions = async (input, agentOptions = {}) => {
   const client = getAIClient();
 
   if (!client) {
@@ -207,9 +208,17 @@ const generateMockInterviewQuestions = async (input) => {
     roleLabel,
   });
 
+  const config = { responseMimeType: 'application/json' };
+  if (typeof agentOptions?.systemInstruction === 'string' && agentOptions.systemInstruction.trim()) {
+    config.systemInstruction = agentOptions.systemInstruction.trim();
+  }
+  if (typeof agentOptions?.temperature === 'number' && !Number.isNaN(agentOptions.temperature)) {
+    config.temperature = agentOptions.temperature;
+  }
+
   const response = await callWithModelFallback(client, {
     contents: prompt,
-    config: { responseMimeType: 'application/json' },
+    config,
   });
 
   const rawText = (response?.text || '').replace(/```json/gi, '').replace(/```/g, '').trim();

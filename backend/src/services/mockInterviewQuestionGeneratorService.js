@@ -1,4 +1,4 @@
-const geminiService = require('./geminiService');
+const { createMockInterviewAgent } = require('./mockInterviewAgentService');
 const { analyzeJobDescription } = require('./mockInterviewJdAnalysisService');
 const { findJobRoleById, DEFAULT_ROLES } = require('../models/mockInterviewRoleModel');
 
@@ -584,60 +584,38 @@ const generateQuestionsFromJobDescription = async (data = {}) => {
     variantSeed,
   });
 
-  let generationSource = 'fallback';
-  let questions = fallbackQuestions;
+  const agent = createMockInterviewAgent({
+    candidateName: data.candidateName,
+    roleProfile,
+    roleTitle: effectiveRoleLabel,
+    jobDescription: jobDescription.slice(0, 12000),
+    jdAnalysis: analysis,
+    interviewMode: data.interviewMode,
+    focusType,
+    difficulty,
+    persona: data.persona,
+    interviewerName: data.interviewerName,
+  });
 
-  if (typeof geminiService.generateMockInterviewQuestions === 'function' && process.env.GEMINI_API_KEY) {
-    try {
-      const aiResult = await geminiService.generateMockInterviewQuestions({
-        jobDescription: jobDescription.slice(0, 12000),
-        roleProfile: {
-          roleId: roleProfile.roleId,
-          title: effectiveRoleLabel,
-          category: roleProfile.category,
-          description: roleProfile.description,
-          coreSkills: roleProfile.skills,
-        },
-        jdAnalysis: {
-          detectedRole: analysis?.detectedRole,
-          seniorityLevel: analysis?.seniorityLevel,
-          yearsOfExperience: analysis?.yearsOfExperience,
-          technicalSkills: analysis?.technicalSkills,
-          softSkills: analysis?.softSkills,
-          responsibilities: analysis?.responsibilities,
-          experienceRequirements: analysis?.experienceRequirements,
-          focusAreas: analysis?.focusAreas,
-        },
-        roleId: roleProfile.roleId,
-        roleTitle: effectiveRoleLabel,
-        category: roleProfile.category,
-        questionCount,
-        focusType,
-        difficulty,
-        excludeDescriptions,
-      });
-
-      questions = normalizeGeneratedQuestions(
-        aiResult?.questions,
-        fallbackQuestions,
-        difficulty,
-        effectiveRoleLabel
-      ).slice(0, questionCount);
-      generationSource = 'gemini';
-    } catch (err) {
-      console.warn('Gemini question generation failed, using role & JD fallback:', err.message);
-    }
-  }
+  const generated = await agent.generateQuestions({
+    questionCount,
+    focusType,
+    difficulty,
+    excludeDescriptions,
+    fallbackQuestions,
+    variantSeed,
+  });
 
   return {
-    questions,
+    questions: generated.questions,
     analysis,
     roleProfile,
-    generationSource,
-    parameters: {
-      questionCount,
-      focusType,
-      difficulty,
+    generationSource: generated.generationSource,
+    parameters: generated.parameters,
+    agentProfile: {
+      ...agent.getConfiguration(),
+      systemInstructionReady: Boolean(agent.getSystemInstruction()),
+      questionCount: generated.questions.length,
     },
     generatedAt: new Date().toISOString(),
   };
@@ -650,4 +628,5 @@ module.exports = {
   detectRoleTrack,
   generateQuestionsFromJobDescription,
   buildFallbackQuestionsFromJD,
+  normalizeGeneratedQuestions,
 };
