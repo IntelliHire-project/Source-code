@@ -118,7 +118,9 @@ class MockInterviewAgent {
       DEFAULT_AGENT_CONFIG.maxInputChars
     );
     this.jdAnalysis = context.jdAnalysis || null;
-    this.questions = Array.isArray(context.questions) ? context.questions : [];
+    this.questions = Array.isArray(context.questions)
+      ? context.questions.map((q) => (q && typeof q === 'object' ? { ...q } : q))
+      : [];
     this.config = resolveAgentConfig({
       interviewerName: context.interviewerName,
       persona: context.persona,
@@ -169,7 +171,9 @@ class MockInterviewAgent {
    * @returns {Array<object>}
    */
   setQuestions(questions = []) {
-    this.questions = Array.isArray(questions) ? questions : [];
+    this.questions = Array.isArray(questions)
+      ? questions.map((q) => (q && typeof q === 'object' ? { ...q } : q))
+      : [];
     return this.questions;
   }
 
