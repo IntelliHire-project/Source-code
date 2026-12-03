@@ -115,7 +115,6 @@ export function InsightList({ type, items, presentKeywords, missingKeywords }) {
       {items.map((item, i) => {
         const isSuggestion = type === 'suggestions';
         const itemText = isSuggestion ? item.text : item;
-        const itemLink = isSuggestion ? item.link : null;
 
         let icon;
         if (type === 'strengths') {
@@ -138,9 +137,6 @@ export function InsightList({ type, items, presentKeywords, missingKeywords }) {
             <div className={`insight-item__icon ${iconClass}`}>{icon}</div>
             <div className="insight-item__text">
               <span>{itemText}</span>
-              {itemLink && (
-                <button className="insight-item__link">{itemLink}</button>
-              )}
             </div>
           </div>
         );

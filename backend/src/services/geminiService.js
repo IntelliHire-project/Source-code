@@ -85,7 +85,7 @@ Return only JSON with this schema:
   "strengths": ["strength with specific CV evidence"],
   "weaknesses": ["area for improvement"],
   "suggestions": [
-    { "text": "Specific, actionable improvement step", "link": "Learn More" }
+    { "text": "Specific, actionable improvement step" }
   ],
   "presentKeywords": ["skill present in the CV"],
   "missingKeywords": []

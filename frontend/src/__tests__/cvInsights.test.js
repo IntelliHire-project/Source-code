@@ -1,6 +1,6 @@
 import React from 'react';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import CVInsights from '../pages/candidate/CVInsights/CVInsights';
+import CVInsights, { InsightList } from '../pages/candidate/CVInsights/CVInsights';
 import { CandidatePageContext } from '../pages/candidate/CandidateDashboard/CandidateDashboard';
 import { chatWithCVApi, getCandidateCVs, getCVInsightsApi } from '../api/authApi';
 
@@ -29,6 +29,12 @@ describe('CV insights', () => {
       <CVInsights />
     </CandidatePageContext.Provider>
   );
+
+  test('shows suggestion text without links from older insights', () => {
+    render(<InsightList type="suggestions" items={[{ text: 'Add project outcomes', link: 'Learn More' }]} />);
+    expect(screen.getByText('Add project outcomes')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Learn More' })).toBeNull();
+  });
 
   test('shows an empty state instead of sample CVs when none exist', async () => {
     getCandidateCVs.mockResolvedValue({ cvs: [] });
