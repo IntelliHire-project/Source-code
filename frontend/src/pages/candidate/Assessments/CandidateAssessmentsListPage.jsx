@@ -14,7 +14,7 @@ import {
   Filter,
   Loader2
 } from 'lucide-react';
-import { fetchAssessments } from '../../../api/assessmentApi';
+import { fetchAssessments, fetchMySubmissions } from '../../../api/assessmentApi';
 import './TakeAssessmentPage.css';
 
 const ASSIGNMENTS_MOCK = [
@@ -76,36 +76,79 @@ export default function CandidateAssessmentsListPage() {
         setLoading(true);
         setError(null);
 
-        // Fetch published assessments from backend API
-        const response = await fetchAssessments({ status: 'Published' });
-        const rawList = response?.data?.assessments || response?.assessments || [];
+        // Fetch assessments and candidate's own submission history in parallel
+        const [assessRes, subsRes] = await Promise.allSettled([
+          fetchAssessments(),
+          fetchMySubmissions(),
+        ]);
 
-        if (rawList && rawList.length > 0) {
-          const formatted = rawList.map((item) => ({
-            id: item.assessmentCode || item.id,
-            title: item.title || item.name || 'Technical Assessment',
-            jobRole: item.jobRole || item.role || item.vacancy || 'Software Engineering',
-            company: item.company || 'IntelliHire Partner',
-            dueDate: item.createdAt
-              ? new Date(new Date(item.createdAt).getTime() + 7 * 24 * 60 * 60 * 1000).toLocaleDateString('en-US', {
+        const rawList = assessRes.status === 'fulfilled'
+          ? (assessRes.value?.data?.assessments || assessRes.value?.assessments || [])
+          : [];
+
+        const publishedList = rawList.filter((item) => {
+          const st = String(item.status || '').toLowerCase();
+          return st === 'active' || st === 'published';
+        });
+
+        const submissionsList = subsRes.status === 'fulfilled'
+          ? (subsRes.value?.submissions || subsRes.value?.data?.submissions || [])
+          : [];
+
+        const submissionMap = new Map();
+        submissionsList.forEach((sub) => {
+          if (sub.assessmentCode) submissionMap.set(String(sub.assessmentCode), sub);
+          if (sub.assessmentId != null) submissionMap.set(String(sub.assessmentId), sub);
+        });
+
+        if (publishedList.length > 0) {
+          const formatted = publishedList.map((item) => {
+            const codeKey = String(item.assessmentCode || item.id);
+            const numKey = item.numericId != null ? String(item.numericId) : null;
+            const matchedSub = submissionMap.get(codeKey) || (numKey ? submissionMap.get(numKey) : null);
+
+            let cardStatus = item.candidateStatus || 'Pending';
+            let scoreAchieved = null;
+
+            if (matchedSub) {
+              cardStatus = 'Completed';
+              if (matchedSub.finalScore != null) {
+                scoreAchieved = `${matchedSub.finalScore}%`;
+              } else if (matchedSub.autoScore != null) {
+                scoreAchieved = `${matchedSub.autoScore}% (Pending Review)`;
+              } else {
+                scoreAchieved = 'Submitted';
+              }
+            }
+
+            return {
+              id: item.assessmentCode || item.id,
+              title: item.title || item.name || 'Technical Assessment',
+              jobRole: item.jobRole || item.role || item.vacancy || 'Software Engineering',
+              company: item.company || 'IntelliHire Partner',
+              dueDate: item.createdAt
+                ? new Date(new Date(item.createdAt).getTime() + 7 * 24 * 60 * 60 * 1000).toLocaleDateString('en-US', {
                   month: 'short',
                   day: 'numeric',
                   year: 'numeric',
                 })
-              : 'Flexible',
-            duration: `${item.duration || 60} mins`,
-            questionsCount: item.questionsCount || (Array.isArray(item.questions) ? item.questions.length : 0),
-            passingScore: `${item.passingScore || item.passing || 70}%`,
-            status: item.candidateStatus || 'Pending',
-            mode: 'Required',
-            description:
-              item.description ||
-              'Complete this technical assessment to demonstrate your domain skills for this job application.',
-          }));
+                : 'Flexible',
+              duration: `${item.duration || 60} mins`,
+              questionsCount: item.questionsCount || (Array.isArray(item.questions) ? item.questions.length : 0),
+              passingScore: `${item.passingScore || item.passing || 70}%`,
+              status: cardStatus,
+              scoreAchieved,
+              submissionId: matchedSub?.id || null,
+              mode: 'Required',
+              description:
+                item.description ||
+                'Complete this technical assessment to demonstrate your domain skills for this job application.',
+            };
+          });
 
           if (isMounted) setAssignments(formatted);
         } else {
-          // Graceful fallback if database has no published assessments yet
+          // Graceful fallback if database has no published/active assessments yet
           if (isMounted) setAssignments(ASSIGNMENTS_MOCK);
         }
       } catch (err) {
