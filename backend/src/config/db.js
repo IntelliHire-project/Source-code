@@ -384,6 +384,32 @@ const initializeDatabase = async () => {
       );
     `);
 
+    // Candidate Assessment Invitations & Email Tracking (SCRUM-96)
+    await client.query(`
+      CREATE TABLE IF NOT EXISTS assessment_invitations (
+        id SERIAL PRIMARY KEY,
+        invitation_code TEXT UNIQUE,
+        assessment_id INTEGER NOT NULL REFERENCES assessments(id) ON DELETE CASCADE,
+        candidate_user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+        candidate_id INTEGER REFERENCES candidates(id) ON DELETE SET NULL,
+        invited_by_user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+        submission_id INTEGER REFERENCES assessment_submissions(id) ON DELETE SET NULL,
+        candidate_email TEXT NOT NULL,
+        candidate_name TEXT,
+        invite_mode TEXT NOT NULL DEFAULT 'Optional',
+        token_hash TEXT UNIQUE NOT NULL,
+        status TEXT NOT NULL DEFAULT 'Sent',
+        expires_at TIMESTAMPTZ NOT NULL,
+        sent_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        opened_at TIMESTAMPTZ,
+        started_at TIMESTAMPTZ,
+        completed_at TIMESTAMPTZ,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        UNIQUE (assessment_id, candidate_email)
+      );
+    `);
+
     // ----------------------------------------------------
     // Interview Management Tables (SCRUM-71)
     // ----------------------------------------------------
@@ -558,6 +584,12 @@ const initializeDatabase = async () => {
       CREATE INDEX IF NOT EXISTS idx_assessment_submissions_assessment_id ON assessment_submissions(assessment_id);
       CREATE INDEX IF NOT EXISTS idx_assessment_submissions_candidate_user_id ON assessment_submissions(candidate_user_id);
       CREATE INDEX IF NOT EXISTS idx_assessment_submissions_status ON assessment_submissions(status);
+      CREATE INDEX IF NOT EXISTS idx_assessment_invitations_code ON assessment_invitations(invitation_code);
+      CREATE INDEX IF NOT EXISTS idx_assessment_invitations_assessment_id ON assessment_invitations(assessment_id);
+      CREATE INDEX IF NOT EXISTS idx_assessment_invitations_candidate_user_id ON assessment_invitations(candidate_user_id);
+      CREATE INDEX IF NOT EXISTS idx_assessment_invitations_candidate_email ON assessment_invitations(LOWER(candidate_email));
+      CREATE INDEX IF NOT EXISTS idx_assessment_invitations_token_hash ON assessment_invitations(token_hash);
+      CREATE INDEX IF NOT EXISTS idx_assessment_invitations_status ON assessment_invitations(status);
       CREATE INDEX IF NOT EXISTS idx_interview_slots_vacancy_id ON interview_slots(vacancy_id);
       CREATE INDEX IF NOT EXISTS idx_interview_slots_status ON interview_slots(status);
       CREATE INDEX IF NOT EXISTS idx_interview_slots_date ON interview_slots(interview_date);
