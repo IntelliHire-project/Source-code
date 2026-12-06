@@ -545,6 +545,38 @@ const initializeDatabase = async () => {
         ADD COLUMN IF NOT EXISTS analysis JSONB;
     `);
 
+    await client.query(`
+      CREATE TABLE IF NOT EXISTS mock_interview_sessions (
+        id SERIAL PRIMARY KEY,
+        session_code TEXT UNIQUE NOT NULL,
+        user_id INTEGER REFERENCES users(id) ON DELETE CASCADE,
+        role_id TEXT,
+        role_title TEXT NOT NULL,
+        category TEXT NOT NULL DEFAULT 'engineering',
+        candidate_name TEXT NOT NULL DEFAULT 'Candidate',
+        job_description TEXT,
+        jd_analysis JSONB,
+        interview_mode TEXT NOT NULL DEFAULT 'text',
+        persona TEXT NOT NULL DEFAULT 'balanced',
+        focus_type TEXT NOT NULL DEFAULT 'balanced',
+        difficulty TEXT NOT NULL DEFAULT 'mixed',
+        status TEXT NOT NULL DEFAULT 'in_progress',
+        questions JSONB NOT NULL DEFAULT '[]'::jsonb,
+        responses JSONB NOT NULL DEFAULT '{}'::jsonb,
+        conversation_history JSONB NOT NULL DEFAULT '[]'::jsonb,
+        current_question_index INTEGER NOT NULL DEFAULT 0,
+        follow_up_counts JSONB NOT NULL DEFAULT '{}'::jsonb,
+        question_evaluations JSONB NOT NULL DEFAULT '[]'::jsonb,
+        evaluation JSONB,
+        overall_score INTEGER,
+        duration_seconds INTEGER NOT NULL DEFAULT 0,
+        started_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        completed_at TIMESTAMPTZ,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      );
+    `);
+
     // Seed default roles if not existing
     await client.query(`
       INSERT INTO mock_interview_roles (role_id, title, description, category, icon, is_custom, skills)
@@ -607,6 +639,11 @@ const initializeDatabase = async () => {
       CREATE INDEX IF NOT EXISTS idx_mock_jd_user_id ON mock_interview_job_descriptions(user_id);
       CREATE INDEX IF NOT EXISTS idx_mock_jd_role_id ON mock_interview_job_descriptions(role_id);
       CREATE INDEX IF NOT EXISTS idx_mock_jd_created_at ON mock_interview_job_descriptions(created_at);
+      CREATE INDEX IF NOT EXISTS idx_mock_sessions_code ON mock_interview_sessions(session_code);
+      CREATE INDEX IF NOT EXISTS idx_mock_sessions_user_id ON mock_interview_sessions(user_id);
+      CREATE INDEX IF NOT EXISTS idx_mock_sessions_role_id ON mock_interview_sessions(role_id);
+      CREATE INDEX IF NOT EXISTS idx_mock_sessions_status ON mock_interview_sessions(status);
+      CREATE INDEX IF NOT EXISTS idx_mock_sessions_created_at ON mock_interview_sessions(created_at);
     `);
   } finally {
     client.release();

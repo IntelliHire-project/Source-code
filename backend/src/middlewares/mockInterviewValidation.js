@@ -534,6 +534,293 @@ const validateGenerateQuestions = (req, res, next) => {
   return next();
 };
 
+const ALLOWED_INTERVIEW_MODES = ['text', 'voice'];
+const ALLOWED_PERSONAS = ['supportive', 'balanced', 'strict'];
+const ALLOWED_FOCUS_TYPES = ['balanced', 'technical', 'behavioral', 'system_design'];
+const ALLOWED_DIFFICULTIES = ['mixed', 'easy', 'medium', 'hard'];
+const ALLOWED_SESSION_STATUSES = ['in_progress', 'completed', 'abandoned'];
+
+const isPlainObject = (val) => Boolean(val && typeof val === 'object' && !Array.isArray(val));
+
+/**
+ * Validates the payload for starting a new Mock Interview session.
+ */
+const validateStartSession = (req, res, next) => {
+  const {
+    roleId,
+    roleTitle,
+    jobDescription,
+    description,
+    content,
+    questions,
+    interviewMode,
+    persona,
+    focusType,
+    difficulty,
+    questionCount,
+    candidateName,
+  } = req.body || {};
+
+  const rawJd =
+    jobDescription !== undefined ? jobDescription : description !== undefined ? description : content;
+
+  if (rawJd !== undefined && rawJd !== null && typeof rawJd !== 'string') {
+    return errorResponse(res, 'Job description must be a string.', 400);
+  }
+
+  if (typeof rawJd === 'string' && rawJd.trim().length > 50000) {
+    return errorResponse(res, 'Job description cannot exceed 50,000 characters.', 400);
+  }
+
+  if (questions !== undefined && questions !== null) {
+    if (!Array.isArray(questions) || questions.length > 20) {
+      return errorResponse(res, 'Questions must be an array with at most 20 items.', 400);
+    }
+    const invalidQuestion = questions.some(
+      (q) => !q || typeof q !== 'object' || (!q.description && !q.question)
+    );
+    if (invalidQuestion) {
+      return errorResponse(res, 'Each question must include a description or question text.', 400);
+    }
+  }
+
+  const hasRoleOrJd =
+    (typeof roleId === 'string' && roleId.trim().length > 0) ||
+    (typeof roleTitle === 'string' && roleTitle.trim().length > 0) ||
+    (typeof rawJd === 'string' && rawJd.trim().length >= 5) ||
+    (Array.isArray(questions) && questions.length > 0);
+
+  if (!hasRoleOrJd) {
+    return errorResponse(
+      res,
+      'Provide a roleId, roleTitle, jobDescription, or questions list to start an interview session.',
+      400
+    );
+  }
+
+  if (interviewMode !== undefined && interviewMode !== null) {
+    if (
+      typeof interviewMode !== 'string' ||
+      !ALLOWED_INTERVIEW_MODES.includes(interviewMode.trim().toLowerCase())
+    ) {
+      return errorResponse(
+        res,
+        `Invalid interviewMode. Allowed values are: ${ALLOWED_INTERVIEW_MODES.join(', ')}.`,
+        400
+      );
+    }
+    req.body.interviewMode = interviewMode.trim().toLowerCase();
+  }
+
+  if (persona !== undefined && persona !== null) {
+    if (typeof persona !== 'string' || !ALLOWED_PERSONAS.includes(persona.trim().toLowerCase())) {
+      return errorResponse(
+        res,
+        `Invalid persona. Allowed values are: ${ALLOWED_PERSONAS.join(', ')}.`,
+        400
+      );
+    }
+    req.body.persona = persona.trim().toLowerCase();
+  }
+
+  if (focusType !== undefined && focusType !== null) {
+    if (typeof focusType !== 'string' || !ALLOWED_FOCUS_TYPES.includes(focusType.trim().toLowerCase())) {
+      return errorResponse(
+        res,
+        `Invalid focusType. Allowed values are: ${ALLOWED_FOCUS_TYPES.join(', ')}.`,
+        400
+      );
+    }
+    req.body.focusType = focusType.trim().toLowerCase();
+  }
+
+  if (difficulty !== undefined && difficulty !== null) {
+    if (typeof difficulty !== 'string' || !ALLOWED_DIFFICULTIES.includes(difficulty.trim().toLowerCase())) {
+      return errorResponse(
+        res,
+        `Invalid difficulty. Allowed values are: ${ALLOWED_DIFFICULTIES.join(', ')}.`,
+        400
+      );
+    }
+    req.body.difficulty = difficulty.trim().toLowerCase();
+  }
+
+  if (questionCount !== undefined && questionCount !== null) {
+    const parsedCount = Number(questionCount);
+    if (!Number.isInteger(parsedCount) || parsedCount < 1 || parsedCount > 10) {
+      return errorResponse(res, 'Question count must be an integer between 1 and 10.', 400);
+    }
+  }
+
+  if (candidateName !== undefined && candidateName !== null && typeof candidateName !== 'string') {
+    return errorResponse(res, 'Candidate name must be a string.', 400);
+  }
+
+  return next();
+};
+
+/**
+ * Validates autosave / progress update payloads for an active Mock Interview session.
+ */
+const validateUpdateSessionProgress = (req, res, next) => {
+  const {
+    responses,
+    currentQuestionIndex,
+    durationSeconds,
+    interviewMode,
+    persona,
+    status,
+  } = req.body || {};
+
+  if (
+    responses === undefined &&
+    currentQuestionIndex === undefined &&
+    durationSeconds === undefined &&
+    interviewMode === undefined &&
+    persona === undefined &&
+    status === undefined
+  ) {
+    return errorResponse(res, 'At least one session progress field must be provided.', 400);
+  }
+
+  if (responses !== undefined && !isPlainObject(responses)) {
+    return errorResponse(res, 'Responses must be a key-value map object.', 400);
+  }
+
+  if (currentQuestionIndex !== undefined) {
+    const idx = Number(currentQuestionIndex);
+    if (!Number.isInteger(idx) || idx < 0) {
+      return errorResponse(res, 'currentQuestionIndex must be a non-negative integer.', 400);
+    }
+  }
+
+  if (durationSeconds !== undefined) {
+    const secs = Number(durationSeconds);
+    if (!Number.isFinite(secs) || secs < 0) {
+      return errorResponse(res, 'durationSeconds must be a non-negative number.', 400);
+    }
+  }
+
+  if (interviewMode !== undefined) {
+    if (
+      typeof interviewMode !== 'string' ||
+      !ALLOWED_INTERVIEW_MODES.includes(interviewMode.trim().toLowerCase())
+    ) {
+      return errorResponse(
+        res,
+        `Invalid interviewMode. Allowed values are: ${ALLOWED_INTERVIEW_MODES.join(', ')}.`,
+        400
+      );
+    }
+    req.body.interviewMode = interviewMode.trim().toLowerCase();
+  }
+
+  if (persona !== undefined) {
+    if (typeof persona !== 'string' || !ALLOWED_PERSONAS.includes(persona.trim().toLowerCase())) {
+      return errorResponse(
+        res,
+        `Invalid persona. Allowed values are: ${ALLOWED_PERSONAS.join(', ')}.`,
+        400
+      );
+    }
+    req.body.persona = persona.trim().toLowerCase();
+  }
+
+  if (status !== undefined) {
+    if (
+      typeof status !== 'string' ||
+      !ALLOWED_SESSION_STATUSES.includes(status.trim().toLowerCase())
+    ) {
+      return errorResponse(
+        res,
+        `Invalid status. Allowed values are: ${ALLOWED_SESSION_STATUSES.join(', ')}.`,
+        400
+      );
+    }
+    req.body.status = status.trim().toLowerCase();
+  }
+
+  return next();
+};
+
+/**
+ * Validates candidate answer submission for an AI Agent conversational turn.
+ */
+const validateSessionTurn = (req, res, next) => {
+  const { answer, candidateAnswer, questionIndex, durationSeconds } = req.body || {};
+  const rawAnswer = answer !== undefined ? answer : candidateAnswer;
+
+  if (typeof rawAnswer !== 'string' || !rawAnswer.trim()) {
+    return errorResponse(res, 'Candidate answer is required and must be a non-empty string.', 400);
+  }
+
+  if (rawAnswer.trim().length > 12000) {
+    return errorResponse(res, 'Candidate answer cannot exceed 12,000 characters.', 400);
+  }
+
+  if (questionIndex !== undefined && questionIndex !== null) {
+    const idx = Number(questionIndex);
+    if (!Number.isInteger(idx) || idx < 0) {
+      return errorResponse(res, 'questionIndex must be a non-negative integer.', 400);
+    }
+  }
+
+  if (durationSeconds !== undefined && durationSeconds !== null) {
+    const secs = Number(durationSeconds);
+    if (!Number.isFinite(secs) || secs < 0) {
+      return errorResponse(res, 'durationSeconds must be a non-negative number.', 400);
+    }
+  }
+
+  req.body.answer = rawAnswer.trim();
+  return next();
+};
+
+/**
+ * Validates hint request payloads for an active Mock Interview session.
+ */
+const validateSessionHint = (req, res, next) => {
+  const { partialAnswer, questionIndex } = req.body || {};
+
+  if (partialAnswer !== undefined && partialAnswer !== null) {
+    if (typeof partialAnswer !== 'string') {
+      return errorResponse(res, 'partialAnswer must be a string.', 400);
+    }
+    if (partialAnswer.length > 4000) {
+      return errorResponse(res, 'partialAnswer cannot exceed 4,000 characters.', 400);
+    }
+  }
+
+  if (questionIndex !== undefined && questionIndex !== null) {
+    const idx = Number(questionIndex);
+    if (!Number.isInteger(idx) || idx < 0) {
+      return errorResponse(res, 'questionIndex must be a non-negative integer.', 400);
+    }
+  }
+
+  return next();
+};
+
+/**
+ * Validates session completion / submission payloads.
+ */
+const validateCompleteSession = (req, res, next) => {
+  const { responses, durationSeconds } = req.body || {};
+
+  if (responses !== undefined && responses !== null && !isPlainObject(responses)) {
+    return errorResponse(res, 'Responses must be a key-value map object.', 400);
+  }
+
+  if (durationSeconds !== undefined && durationSeconds !== null) {
+    const secs = Number(durationSeconds);
+    if (!Number.isFinite(secs) || secs < 0) {
+      return errorResponse(res, 'durationSeconds must be a non-negative number.', 400);
+    }
+  }
+
+  return next();
+};
+
 module.exports = {
   ALLOWED_CATEGORIES,
   validateCreateRole,
@@ -544,5 +831,10 @@ module.exports = {
   validateSaveJobDescription,
   validateAnalyzeJobDescription,
   validateGenerateQuestions,
+  validateStartSession,
+  validateUpdateSessionProgress,
+  validateSessionTurn,
+  validateSessionHint,
+  validateCompleteSession,
 };
 

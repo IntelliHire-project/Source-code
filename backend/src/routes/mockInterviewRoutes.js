@@ -9,6 +9,11 @@ const {
   validateSaveJobDescription,
   validateAnalyzeJobDescription,
   validateGenerateQuestions,
+  validateStartSession,
+  validateUpdateSessionProgress,
+  validateSessionTurn,
+  validateSessionHint,
+  validateCompleteSession,
 } = require('../middlewares/mockInterviewValidation');
 const {
   createJobRoleHandler,
@@ -36,6 +41,17 @@ const {
   analyzeJobDescriptionHandler,
   generateQuestionsFromJobDescriptionHandler,
 } = require('../controllers/mockInterviewJobDescriptionController');
+const {
+  startInterviewSessionHandler,
+  getInterviewSessionsHandler,
+  getInterviewSessionByIdHandler,
+  saveSessionProgressHandler,
+  submitSessionTurnHandler,
+  getSessionHintHandler,
+  completeInterviewSessionHandler,
+  abandonInterviewSessionHandler,
+  deleteInterviewSessionHandler,
+} = require('../controllers/mockInterviewSessionController');
 
 const router = express.Router();
 
@@ -114,6 +130,22 @@ router.get('/job-description/:id', optionalAuth, getJobDescriptionByIdHandler);
 router.put('/job-description/:id', optionalAuth, validateUserRoleAccess, validateUpdateJobDescription, updateJobDescriptionHandler);
 router.patch('/job-description/:id', optionalAuth, validateUserRoleAccess, validateUpdateJobDescription, updateJobDescriptionHandler);
 router.delete('/job-description/:id', optionalAuth, validateUserRoleAccess, deleteJobDescriptionHandler);
+
+// 4b. Mock Interview Session API endpoints (Must precede parameterized /:id routes)
+router.post('/sessions/start', optionalAuth, validateUserRoleAccess, validateStartSession, startInterviewSessionHandler);
+router.post('/sessions', optionalAuth, validateUserRoleAccess, validateStartSession, startInterviewSessionHandler);
+router.get('/sessions', optionalAuth, validateUserRoleAccess, getInterviewSessionsHandler);
+router.get('/sessions/:id', optionalAuth, validateUserRoleAccess, getInterviewSessionByIdHandler);
+router.put('/sessions/:id', optionalAuth, validateUserRoleAccess, validateUpdateSessionProgress, saveSessionProgressHandler);
+router.patch('/sessions/:id', optionalAuth, validateUserRoleAccess, validateUpdateSessionProgress, saveSessionProgressHandler);
+router.delete('/sessions/:id', optionalAuth, validateUserRoleAccess, deleteInterviewSessionHandler);
+router.post('/sessions/:id/respond', optionalAuth, validateUserRoleAccess, validateSessionTurn, submitSessionTurnHandler);
+router.post('/sessions/:id/turn', optionalAuth, validateUserRoleAccess, validateSessionTurn, submitSessionTurnHandler);
+router.post('/sessions/:id/hint', optionalAuth, validateUserRoleAccess, validateSessionHint, getSessionHintHandler);
+router.post('/sessions/:id/complete', optionalAuth, validateUserRoleAccess, validateCompleteSession, completeInterviewSessionHandler);
+router.post('/sessions/:id/submit', optionalAuth, validateUserRoleAccess, validateCompleteSession, completeInterviewSessionHandler);
+router.post('/sessions/:id/abandon', optionalAuth, validateUserRoleAccess, abandonInterviewSessionHandler);
+router.post('/sessions/:id/end', optionalAuth, validateUserRoleAccess, abandonInterviewSessionHandler);
 
 // 5. Roles subpath endpoints (e.g. /mock-interviews/roles)
 router.post('/roles', optionalAuth, validateUserRoleAccess, validateCreateRole, createJobRoleHandler);
