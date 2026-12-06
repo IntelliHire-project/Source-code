@@ -577,6 +577,38 @@ const initializeDatabase = async () => {
       );
     `);
 
+    // ----------------------------------------------------
+    // Audit Log Table
+    // ----------------------------------------------------
+    await client.query(`
+      CREATE TABLE IF NOT EXISTS audit_logs (
+        id BIGSERIAL PRIMARY KEY,
+        event_id TEXT NOT NULL UNIQUE,
+        event_type TEXT NOT NULL,
+        action_type TEXT NOT NULL,
+        module TEXT NOT NULL,
+        severity TEXT NOT NULL DEFAULT 'info' CHECK (severity IN ('info', 'low', 'medium', 'high', 'critical')),
+        status TEXT NOT NULL DEFAULT 'success' CHECK (status IN ('success', 'failure', 'warning', 'pending')),
+        actor_user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+        actor_name TEXT NOT NULL DEFAULT 'System',
+        actor_email TEXT,
+        actor_role TEXT NOT NULL DEFAULT 'system' CHECK (actor_role IN ('admin', 'recruiter', 'candidate', 'panel', 'system', 'anonymous')),
+        target_type TEXT,
+        target_id TEXT,
+        target_label TEXT,
+        ip_address TEXT,
+        user_agent TEXT,
+        request_method TEXT,
+        request_path TEXT,
+        correlation_id TEXT,
+        description TEXT,
+        changes JSONB NOT NULL DEFAULT '{}'::jsonb,
+        metadata JSONB NOT NULL DEFAULT '{}'::jsonb,
+        occurred_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      );
+    `);
+
     // Seed default roles if not existing
     await client.query(`
       INSERT INTO mock_interview_roles (role_id, title, description, category, icon, is_custom, skills)
@@ -644,6 +676,15 @@ const initializeDatabase = async () => {
       CREATE INDEX IF NOT EXISTS idx_mock_sessions_role_id ON mock_interview_sessions(role_id);
       CREATE INDEX IF NOT EXISTS idx_mock_sessions_status ON mock_interview_sessions(status);
       CREATE INDEX IF NOT EXISTS idx_mock_sessions_created_at ON mock_interview_sessions(created_at);
+      CREATE INDEX IF NOT EXISTS idx_audit_logs_event_id ON audit_logs(event_id);
+      CREATE INDEX IF NOT EXISTS idx_audit_logs_occurred_at ON audit_logs(occurred_at DESC);
+      CREATE INDEX IF NOT EXISTS idx_audit_logs_actor_user_id ON audit_logs(actor_user_id);
+      CREATE INDEX IF NOT EXISTS idx_audit_logs_actor_role ON audit_logs(actor_role);
+      CREATE INDEX IF NOT EXISTS idx_audit_logs_module ON audit_logs(module);
+      CREATE INDEX IF NOT EXISTS idx_audit_logs_event_type ON audit_logs(event_type);
+      CREATE INDEX IF NOT EXISTS idx_audit_logs_status ON audit_logs(status);
+      CREATE INDEX IF NOT EXISTS idx_audit_logs_severity ON audit_logs(severity);
+      CREATE INDEX IF NOT EXISTS idx_audit_logs_target ON audit_logs(target_type, target_id);
     `);
   } finally {
     client.release();
