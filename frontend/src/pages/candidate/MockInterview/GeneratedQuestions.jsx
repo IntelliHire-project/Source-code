@@ -336,6 +336,8 @@ export default function GeneratedQuestions() {
   const handleStartInterview = (question, mode = 'text') => {
     navigate('/candidate/mock-interviews/session', {
       state: {
+        roleId,
+        category: roleCategory,
         roleTitle:
           roleName !== 'Selected Role'
             ? `${roleName} Interview`
@@ -345,14 +347,23 @@ export default function GeneratedQuestions() {
         selectedQuestion: question,
         questionsList: questions.map((q) => ({
           id: q.id,
+          number: q.number,
+          title: q.title,
+          topic: q.topic || 'Scenario Based',
           category: q.topic || 'Scenario Based',
+          difficulty: q.difficulty || 'Medium',
+          duration: q.duration || '5 min',
+          jdReference: q.jdReference || null,
+          description: q.description,
           question: q.description,
           hint:
             q.hint ||
             `Focus on technical depth, trade-off analysis, and clear communication strategy for ${q.topic}.`,
         })),
-        startIndex: question ? questions.findIndex((q) => q.id === question.id) : 0,
+        startIndex: question ? Math.max(0, questions.findIndex((q) => q.id === question.id)) : 0,
         interviewMode: mode,
+        focusType,
+        difficulty: difficultyFilter,
         jobDescription,
         jdAnalysis,
       },
