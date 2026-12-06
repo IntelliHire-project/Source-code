@@ -182,7 +182,13 @@ const findAssessmentByIdOrCode = async (identifier, executor = db) => {
       a.*, 
       u.full_name AS author_name, 
       r.company_name,
-      v.title AS vacancy_title
+      v.title AS vacancy_title,
+      (
+        SELECT COUNT(*)::int
+        FROM assessment_invitations ai
+        WHERE ai.assessment_id = a.id
+          AND LOWER(ai.status) <> 'skipped'
+      ) AS invited_count
     FROM assessments a
     LEFT JOIN users u ON a.user_id = u.id
     LEFT JOIN recruiters r ON a.recruiter_id = r.id
@@ -288,7 +294,13 @@ const findAllAssessments = async (filters = {}, executor = db) => {
       a.*, 
       u.full_name AS author_name, 
       r.company_name,
-      v.title AS vacancy_title
+      v.title AS vacancy_title,
+      (
+        SELECT COUNT(*)::int
+        FROM assessment_invitations ai
+        WHERE ai.assessment_id = a.id
+          AND LOWER(ai.status) <> 'skipped'
+      ) AS invited_count
     FROM assessments a
     LEFT JOIN users u ON a.user_id = u.id
     LEFT JOIN recruiters r ON a.recruiter_id = r.id

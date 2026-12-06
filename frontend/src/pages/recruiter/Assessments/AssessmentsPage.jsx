@@ -1,7 +1,7 @@
 import React, { useMemo, useState, useEffect, useCallback } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { fetchQuestions, deleteQuestion, createQuestion } from '../../../api/questionApi';
-import { fetchAssessments, deleteAssessment, createAssessment } from '../../../api/assessmentApi';
+import { fetchAssessments, deleteAssessment, createAssessment, fetchAssessmentSubmissions, evaluateSubmission } from '../../../api/assessmentApi';
 import {
   AlertCircle,
   Award,
@@ -1182,7 +1182,10 @@ function AssessmentsTab() {
 ───────────────────────────────────────────────────────────────── */
 
 function CandidateResultsTab() {
-  const [candidates, setCandidates] = useState(CANDIDATES);
+  const navigate = useNavigate();
+  const [candidates, setCandidates] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
   const [query, setQuery] = useState('');
   const [gradingCandidate, setGradingCandidate] = useState(null);
   const [manualScores, setManualScores] = useState({});
@@ -1190,15 +1193,82 @@ function CandidateResultsTab() {
   const [recommendation, setRecommendation] = useState('');
   const [notice, setNotice] = useState('');
 
-  const filtered = candidates.filter(c => `${c.name} ${c.role}`.toLowerCase().includes(query.toLowerCase()));
+  const normalizeSubmission = useCallback((sub, idx) => {
+    const rawResponses = Array.isArray(sub.questionResults)
+      ? sub.questionResults
+      : (Array.isArray(sub.responses) ? sub.responses : []);
+
+    const mappedResponses = rawResponses.map((r, rIdx) => {
+      const typeStr = String(r.rawType || r.type || 'Short Answer');
+      const normalizedType = typeStr.toLowerCase().includes('mcq')
+        ? 'MCQ'
+        : (typeStr.toLowerCase() === 'coding' ? 'Coding' : 'Short Answer');
+
+      return {
+        id: r.id || `Q-${rIdx + 1}`,
+        question: r.prompt || r.title || r.question || `Question ${rIdx + 1}`,
+        type: normalizedType,
+        answer: String(r.submittedCode || r.candidateAnswer || r.answer || ''),
+        correct: Boolean(r.isCorrect),
+        points: Number(r.points) || 0,
+        maxPoints: Number(r.maxPoints) || 10,
+        rubric: r.rubric || 'Evaluate technical clarity, accuracy, and edge-case handling.',
+        manualScore: r.manualScore != null ? Number(r.manualScore) : null,
+        evaluatorComment: r.evaluatorComment || '',
+      };
+    });
+
+    const completedDate = sub.submittedAt
+      ? new Date(sub.submittedAt).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })
+      : '—';
+
+    return {
+      id: sub.id || sub.submissionCode,
+      name: sub.candidateName || sub.name || 'Candidate',
+      initials: sub.initials || 'CA',
+      role: sub.jobRole || sub.assessmentTitle || 'Software Engineer',
+      assessmentTitle: sub.assessmentTitle || '',
+      completedDate,
+      autoScore: sub.autoScore != null ? Number(sub.autoScore) : 0,
+      manualStatus: sub.status === 'Graded' ? 'Graded' : 'Needs Grading',
+      finalScore: sub.finalScore != null ? Number(sub.finalScore) : null,
+      recommendation: sub.recommendation || 'Pending',
+      cvMatchRank: sub.cvMatchRank || idx + 1,
+      responses: mappedResponses,
+    };
+  }, []);
+
+  const loadSubmissions = useCallback(async () => {
+    try {
+      setLoading(true);
+      const res = await fetchAssessmentSubmissions();
+      const rawSubs = res?.submissions || res?.data?.submissions || [];
+      setCandidates(rawSubs.map(normalizeSubmission));
+    } catch (err) {
+      console.error('Failed to load candidate submissions:', err);
+      setNotice(err.response?.data?.message || 'Failed to load candidate submissions.');
+      setTimeout(() => setNotice(''), 4000);
+    } finally {
+      setLoading(false);
+    }
+  }, [normalizeSubmission]);
+
+  useEffect(() => {
+    loadSubmissions();
+  }, [loadSubmissions]);
+
+  const filtered = candidates.filter(c => `${c.name} ${c.role} ${c.assessmentTitle || ''}`.toLowerCase().includes(query.toLowerCase()));
 
   const totalInvited = candidates.length;
   const completed = candidates.filter(c => c.manualStatus === 'Graded' || c.autoScore != null).length;
   const pendingReview = candidates.filter(c => c.manualStatus === 'Needs Grading').length;
-  const avgScore = Math.round(candidates.filter(c => c.finalScore != null).reduce((acc, c) => acc + c.finalScore, 0) / (candidates.filter(c => c.finalScore != null).length || 1));
+  const gradedWithScore = candidates.filter(c => c.finalScore != null);
+  const avgScore = gradedWithScore.length > 0
+    ? Math.round(gradedWithScore.reduce((acc, c) => acc + c.finalScore, 0) / gradedWithScore.length)
+    : 0;
 
   const STATS = [
-    { label: 'Total Invited', value: totalInvited, icon: Users, color: 'navy' },
+    { label: 'Total Submissions', value: totalInvited, icon: Users, color: 'navy' },
     { label: 'Completed', value: completed, icon: CheckCircle2, color: 'success' },
     { label: 'Pending Manual Review', value: pendingReview, icon: AlertCircle, color: 'warning' },
     { label: 'Avg. Score', value: `${avgScore}%`, icon: BarChart3, color: 'gold' },
@@ -1231,22 +1301,32 @@ function CandidateResultsTab() {
     setRecommendation(c.recommendation || 'Pending');
   };
 
-  const saveGrades = () => {
-    const totalAuto = gradingCandidate.responses.filter(r => r.type === 'MCQ').reduce((a, r) => a + (r.correct ? r.points : 0), 0);
-    const totalManual = Object.values(manualScores).reduce((a, v) => a + (+v || 0), 0);
-    const totalPossible = gradingCandidate.responses.reduce((a, r) => a + r.maxPoints, 0);
-    const finalScore = Math.round(((totalAuto + totalManual) / totalPossible) * 100);
-    setCandidates(candidates.map(c => c.id === gradingCandidate.id
-      ? {
-        ...c, manualStatus: 'Graded', finalScore,
-        recommendation: recommendation === 'Pending' ? (finalScore >= 70 ? 'Shortlist' : 'Reject') : recommendation,
-        responses: c.responses.map(r => r.type !== 'MCQ' ? { ...r, manualScore: +manualScores[r.id] || 0, evaluatorComment: comments[r.id] || '' } : r),
+  const saveGrades = async () => {
+    if (!gradingCandidate || saving) return;
+    setSaving(true);
+    try {
+      const res = await evaluateSubmission(gradingCandidate.id, {
+        manualScores,
+        comments,
+        recommendation,
+      });
+      const updated = res?.submission ? normalizeSubmission(res.submission, 0) : null;
+      if (updated) {
+        setCandidates(prev => prev.map(c => (c.id === gradingCandidate.id ? updated : c)));
+      } else {
+        await loadSubmissions();
       }
-      : c
-    ));
-    setGradingCandidate(null);
-    setNotice(`Technical evaluation finalized for ${gradingCandidate.name}! Official Score: ${finalScore}% · Report unlocked.`);
-    setTimeout(() => setNotice(''), 6000);
+      const scoreLabel = updated?.finalScore != null ? `${updated.finalScore}%` : 'Updated';
+      setGradingCandidate(null);
+      setNotice(`Technical evaluation finalized for ${gradingCandidate.name}! Official Score: ${scoreLabel} · Report unlocked.`);
+      setTimeout(() => setNotice(''), 6000);
+    } catch (err) {
+      console.error('Failed to save evaluation:', err);
+      setNotice(err.response?.data?.message || 'Failed to save candidate evaluation.');
+      setTimeout(() => setNotice(''), 4000);
+    } finally {
+      setSaving(false);
+    }
   };
 
   return (
@@ -1271,7 +1351,9 @@ function CandidateResultsTab() {
           <input value={query} onChange={e => setQuery(e.target.value)} placeholder="Search candidates by name or role..." />
         </label>
         <button className="am-btn am-btn--ghost"><Download size={15} /> Export Results</button>
-        <button className="am-btn am-btn--ghost"><RefreshCw size={15} /> Refresh</button>
+        <button className="am-btn am-btn--ghost" onClick={loadSubmissions} disabled={loading}>
+          <RefreshCw size={15} /> {loading ? 'Refreshing...' : 'Refresh'}
+        </button>
       </div>
 
       {notice && <div className="am-notice"><CheckCircle2 size={16} /> {notice}<button onClick={() => setNotice('')}><X size={14} /></button></div>}
@@ -1327,13 +1409,29 @@ function CandidateResultsTab() {
                 </td>
                 <td><RecommendationBadge rec={c.recommendation} /></td>
                 <td style={{ textAlign: 'center' }}>
-                  <button className="am-btn am-btn--review" onClick={() => openGrading(c)}>
-                    <Eye size={14} /> {c.manualStatus === 'Graded' ? 'View Report' : 'Review & Evaluate'}
-                  </button>
+                  <div style={{ display: 'flex', gap: '6px', justifyContent: 'center' }}>
+                    <button className="am-btn am-btn--review" onClick={() => openGrading(c)}>
+                      <Eye size={14} /> {c.manualStatus === 'Graded' ? 'Evaluate' : 'Review & Evaluate'}
+                    </button>
+                    <button
+                      className="am-btn am-btn--ghost"
+                      style={{ padding: '6px 10px', fontSize: '12px' }}
+                      onClick={() => navigate(`/recruiter/assessments/report/${c.id}`)}
+                      title="Open Full Candidate Evaluation Dossier"
+                    >
+                      Dossier
+                    </button>
+                  </div>
                 </td>
               </tr>
             ))}
-            {!filtered.length && (
+            {loading && (
+              <tr><td colSpan={8} className="am-table-empty">
+                <Loader2 size={28} className="spin" style={{ margin: '0 auto 8px' }} />
+                <span>Loading candidate submissions...</span>
+              </td></tr>
+            )}
+            {!loading && !filtered.length && (
               <tr><td colSpan={8} className="am-table-empty">
                 <Users size={32} />
                 <strong>No candidates found</strong>

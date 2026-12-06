@@ -9,7 +9,10 @@ const {
   getRoleIntegratedJobDescription,
   attachJobDescriptionToSelectedRole,
   updateSelectedRoleJobDescription,
+  updateJobDescriptionAnalysis,
 } = require('../models/mockInterviewJobDescriptionModel');
+const { analyzeJobDescription } = require('../services/mockInterviewJdAnalysisService');
+const { generateQuestionsFromJobDescription } = require('../services/mockInterviewQuestionGeneratorService');
 const { successResponse, errorResponse } = require('../utils/response');
 
 /**
@@ -252,6 +255,68 @@ const updateSelectedRoleJobDescriptionHandler = async (req, res) => {
   }
 };
 
+/**
+ * Analyzes a mock interview job description using AI and returns structured insights
+ * plus tailored interview questions.
+ * POST /api/mock-interviews/job-descriptions/analyze or POST /api/mock-interviews/job-description/analyze
+ */
+const analyzeJobDescriptionHandler = async (req, res) => {
+  try {
+    const { jobDescription, description, content, jdId, id } = req.body || {};
+    const text = jobDescription || description || content;
+
+    if (!text || typeof text !== 'string' || !text.trim()) {
+      return errorResponse(res, 'Job description is required for analysis.', 400);
+    }
+
+    const analysis = await analyzeJobDescription(req.body);
+    const targetJdId = jdId || id;
+    if (targetJdId && typeof updateJobDescriptionAnalysis === 'function') {
+      await updateJobDescriptionAnalysis(targetJdId, analysis, req.user).catch(() => {});
+    }
+
+    return successResponse(res, 'Job description analyzed successfully.', { analysis }, 200);
+  } catch (error) {
+    console.error('Error analyzing job description:', error);
+    const statusCode = error.statusCode || error.status || 500;
+    return errorResponse(res, error.message || 'Failed to analyze job description.', statusCode);
+  }
+};
+
+/**
+ * Generates tailored mock interview questions integrated with a job description
+ * and its AI analysis (skills, responsibilities, and experience requirements).
+ * POST /api/mock-interviews/questions/generate or POST /api/mock-interviews/job-descriptions/generate-questions
+ */
+const generateQuestionsFromJobDescriptionHandler = async (req, res) => {
+  try {
+    const result = await generateQuestionsFromJobDescription(req.body || {});
+    const targetJdId = req.body?.jdId || req.body?.id;
+    if (targetJdId && result.analysis && typeof updateJobDescriptionAnalysis === 'function') {
+      await updateJobDescriptionAnalysis(targetJdId, result.analysis, req.user).catch(() => {});
+    }
+
+    return successResponse(
+      res,
+      'Mock interview questions generated successfully.',
+      {
+        questions: result.questions,
+        analysis: result.analysis,
+        roleProfile: result.roleProfile,
+        generationSource: result.generationSource,
+        parameters: result.parameters,
+        agentProfile: result.agentProfile,
+        generatedAt: result.generatedAt,
+      },
+      200
+    );
+  } catch (error) {
+    console.error('Error generating mock interview questions:', error);
+    const statusCode = error.statusCode || error.status || 500;
+    return errorResponse(res, error.message || 'Failed to generate mock interview questions.', statusCode);
+  }
+};
+
 module.exports = {
   createJobDescriptionHandler,
   getJobDescriptionsHandler,
@@ -263,5 +328,7 @@ module.exports = {
   getRoleIntegratedJobDescriptionHandler,
   attachJobDescriptionToSelectedRoleHandler,
   updateSelectedRoleJobDescriptionHandler,
+  analyzeJobDescriptionHandler,
+  generateQuestionsFromJobDescriptionHandler,
 };
 

@@ -1,4 +1,8 @@
 const { GoogleGenAI } = require('@google/genai');
+const {
+  buildJdAnalysisPrompt,
+  buildQuestionGenerationPrompt,
+} = require('../config/mockInterviewPrompts');
 
 let aiClient = null;
 const getAIClient = () => {
@@ -146,7 +150,155 @@ ${JSON.stringify(input)}
   return reply;
 };
 
+/**
+ * Analyzes a mock interview job description using Gemini and returns structured
+ * competencies, focus areas, preparation guidance, and tailored interview questions.
+ * @param {object} input
+ * @returns {Promise<object>}
+ */
+const analyzeMockInterviewJobDescription = async (input) => {
+  const client = getAIClient();
+
+  if (!client) {
+    const error = new Error('AI job description analysis is unavailable because the AI service is not configured.');
+    error.status = 503;
+    throw error;
+  }
+
+  const prompt = buildJdAnalysisPrompt(input);
+
+  const response = await callWithModelFallback(client, {
+    contents: prompt,
+    config: { responseMimeType: 'application/json' },
+  });
+
+  const rawText = (response?.text || '').replace(/```json/gi, '').replace(/```/g, '').trim();
+  const parsed = JSON.parse(rawText);
+
+  if (!parsed || typeof parsed !== 'object' || !Array.isArray(parsed.technicalSkills) || !Array.isArray(parsed.recommendedQuestions)) {
+    throw new Error('AI service returned invalid job description analysis.');
+  }
+
+  return parsed;
+};
+
+/**
+ * Generates tailored mock interview questions directly grounded in a job description
+ * and its extracted skills, responsibilities, and experience requirements.
+ * @param {object} input
+ * @param {object} [agentOptions] Optional AI agent system instruction and temperature
+ * @returns {Promise<object>}
+ */
+const generateMockInterviewQuestions = async (input, agentOptions = {}) => {
+  const client = getAIClient();
+
+  if (!client) {
+    const error = new Error('AI question generation is unavailable because the AI service is not configured.');
+    error.status = 503;
+    throw error;
+  }
+
+  const questionCount = Number(input?.questionCount) > 0 ? Math.min(10, Number(input.questionCount)) : 5;
+  const focusType = input?.focusType || 'balanced';
+  const difficulty = input?.difficulty || 'mixed';
+  const roleLabel = input?.roleProfile?.title || input?.roleTitle || input?.jdAnalysis?.detectedRole || 'Target Role';
+
+  const prompt = buildQuestionGenerationPrompt(input, {
+    questionCount,
+    focusType,
+    difficulty,
+    roleLabel,
+  });
+
+  const config = { responseMimeType: 'application/json' };
+  if (typeof agentOptions?.systemInstruction === 'string' && agentOptions.systemInstruction.trim()) {
+    config.systemInstruction = agentOptions.systemInstruction.trim();
+  }
+  if (typeof agentOptions?.temperature === 'number' && !Number.isNaN(agentOptions.temperature)) {
+    config.temperature = agentOptions.temperature;
+  }
+
+  const response = await callWithModelFallback(client, {
+    contents: prompt,
+    config,
+  });
+
+  const rawText = (response?.text || '').replace(/```json/gi, '').replace(/```/g, '').trim();
+  const parsed = JSON.parse(rawText);
+
+  if (!parsed || typeof parsed !== 'object' || !Array.isArray(parsed.questions) || parsed.questions.length === 0) {
+    throw new Error('AI service returned invalid generated questions.');
+  }
+
+  return parsed;
+};
+
+/**
+ * Executes a configured Mock Interview AI Agent prompt against Gemini with system instruction
+ * and model fallback support.
+ * @param {object} options
+ * @param {string} [options.systemInstruction]
+ * @param {string} options.prompt
+ * @param {string} [options.responseMimeType='application/json']
+ * @param {number} [options.temperature]
+ * @returns {Promise<object>}
+ */
+const runMockInterviewAgentPrompt = async ({
+  systemInstruction,
+  prompt,
+  responseMimeType = 'application/json',
+  temperature,
+} = {}) => {
+  const client = getAIClient();
+
+  if (!client) {
+    const error = new Error('Mock interview AI agent is unavailable because the AI service is not configured.');
+    error.status = 503;
+    throw error;
+  }
+
+  if (!prompt || typeof prompt !== 'string' || !prompt.trim()) {
+    const error = new Error('Agent prompt is required.');
+    error.status = 400;
+    throw error;
+  }
+
+  const config = {};
+  if (systemInstruction && typeof systemInstruction === 'string' && systemInstruction.trim()) {
+    config.systemInstruction = systemInstruction.trim();
+  }
+  if (responseMimeType) {
+    config.responseMimeType = responseMimeType;
+  }
+  if (typeof temperature === 'number' && !Number.isNaN(temperature)) {
+    config.temperature = temperature;
+  }
+
+  const response = await callWithModelFallback(client, {
+    contents: prompt,
+    config,
+  });
+
+  const rawText = (response?.text || '').trim();
+  if (!rawText) {
+    const error = new Error('The mock interview AI agent returned an empty response.');
+    error.status = 502;
+    throw error;
+  }
+
+  if (responseMimeType === 'application/json') {
+    const cleanedJson = rawText.replace(/```json/gi, '').replace(/```/g, '').trim();
+    const parsed = JSON.parse(cleanedJson);
+    return { text: rawText, parsed };
+  }
+
+  return { text: rawText, parsed: null };
+};
+
 module.exports = {
   generateCVInsights,
   chatWithCVAssistant,
+  analyzeMockInterviewJobDescription,
+  generateMockInterviewQuestions,
+  runMockInterviewAgentPrompt,
 };

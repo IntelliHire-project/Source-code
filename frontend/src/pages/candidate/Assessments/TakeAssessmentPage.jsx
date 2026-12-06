@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import {
   Clock,
@@ -16,8 +16,10 @@ import {
   ArrowLeft,
   Lock,
   Sparkles,
-  Info
+  Info,
+  Loader2
 } from 'lucide-react';
+import { getAssessmentById, submitAssessment } from '../../../api/assessmentApi';
 import './TakeAssessmentPage.css';
 
 /* ── MULTI-LANGUAGE STARTER TEMPLATES ── */
@@ -182,27 +184,114 @@ export default function TakeAssessmentPage() {
   const { assessmentId } = useParams();
   const navigate = useNavigate();
 
-  // Load assessment metadata or fallback to default
-  const assessmentData = useMemo(() => {
-    return SAMPLE_ASSESSMENTS[assessmentId] || SAMPLE_ASSESSMENTS['A-001'];
-  }, [assessmentId]);
+  const [assessmentData, setAssessmentData] = useState(
+    SAMPLE_ASSESSMENTS[assessmentId] || SAMPLE_ASSESSMENTS['A-001']
+  );
+  const [loadingAssessment, setLoadingAssessment] = useState(true);
 
   // Assessment flow states
   const [showInstructions, setShowInstructions] = useState(true);
   const [currentQIndex, setCurrentQIndex] = useState(0);
   const [userAnswers, setUserAnswers] = useState({});
   const [flaggedQuestions, setFlaggedQuestions] = useState({});
-  const [timeLeftSeconds, setTimeLeftSeconds] = useState(assessmentData.durationMinutes * 60);
+  const [timeLeftSeconds, setTimeLeftSeconds] = useState(45 * 60);
   const [isTimerRunning, setIsTimerRunning] = useState(false);
   const [autoSaveStatus, setAutoSaveStatus] = useState('Saved');
   const [showSubmitModal, setShowSubmitModal] = useState(false);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [submitError, setSubmitError] = useState('');
   const [isSubmitted, setIsSubmitted] = useState(false);
+  const [submissionResult, setSubmissionResult] = useState(null);
 
   // Coding execution simulator states
   const [codeConsoleOut, setCodeConsoleOut] = useState('');
   const [isRunningCode, setIsRunningCode] = useState(false);
 
-  const currentQuestion = assessmentData.questions[currentQIndex];
+  // Fetch live assessment from backend
+  useEffect(() => {
+    let isMounted = true;
+
+    const loadAssessment = async () => {
+      try {
+        setLoadingAssessment(true);
+        const res = await getAssessmentById(assessmentId);
+        const raw = res?.assessment || res?.data?.assessment;
+
+        if (raw && isMounted) {
+          const rawQuestions = Array.isArray(raw.questions) && raw.questions.length > 0
+            ? raw.questions
+            : SAMPLE_ASSESSMENTS['A-001'].questions;
+
+          const normalizedQuestions = rawQuestions.map((q, idx) => {
+            const rawType = String(q.type || 'text').toLowerCase();
+            let normType = 'text';
+            if (rawType === 'multi') normType = 'multi';
+            else if (rawType === 'mcq' || rawType === 'multiple choice') normType = 'mcq';
+            else if (rawType === 'coding') normType = 'coding';
+
+            return {
+              id: q.id != null ? String(q.id) : `Q-${idx + 1}`,
+              title: q.title || `Question ${idx + 1}`,
+              category: q.category || q.section || 'Technical',
+              type: normType,
+              points: Number(q.points) || 10,
+              prompt: q.prompt || q.text || q.question || q.title || '',
+              options: Array.isArray(q.options) && q.options.length > 0
+                ? q.options
+                : (normType === 'mcq' || normType === 'multi'
+                  ? ['Option A', 'Option B', 'Option C', 'Option D']
+                  : []),
+              defaultCode: q.defaultCode || q.boilerplate || LANGUAGE_TEMPLATES.javascript,
+              language: (q.language || 'javascript').toLowerCase(),
+              publicTestCases: q.publicTestCases || q.testCases || [],
+              hiddenTestCasesCount: q.hiddenTestCasesCount || 3,
+              inputFormat: q.inputFormat,
+              outputFormat: q.outputFormat,
+              constraints: q.constraints,
+              sampleTestOutput: q.sampleTestOutput,
+            };
+          });
+
+          const durationMins = Number(raw.duration) || 60;
+          const formatted = {
+            id: raw.assessmentCode || raw.id,
+            title: raw.title || raw.name || 'Technical Assessment',
+            jobRole: raw.jobRole || raw.role || 'Software Engineering',
+            company: raw.company || 'IntelliHire Partner',
+            durationMinutes: durationMins,
+            passingScore: Number(raw.passingScore || raw.passing) || 70,
+            totalPoints: Number(raw.totalPoints) || normalizedQuestions.reduce((s, q) => s + q.points, 0),
+            instructions: SAMPLE_ASSESSMENTS['A-001'].instructions,
+            questions: normalizedQuestions,
+          };
+
+          setAssessmentData(formatted);
+          setTimeLeftSeconds(durationMins * 60);
+        }
+      } catch (err) {
+        console.warn('Using fallback sample assessment data:', err.message);
+        const fallback = SAMPLE_ASSESSMENTS[assessmentId] || SAMPLE_ASSESSMENTS['A-001'];
+        if (isMounted) {
+          setAssessmentData(fallback);
+          setTimeLeftSeconds(fallback.durationMinutes * 60);
+        }
+      } finally {
+        if (isMounted) setLoadingAssessment(false);
+      }
+    };
+
+    if (assessmentId) {
+      loadAssessment();
+    } else {
+      setLoadingAssessment(false);
+    }
+
+    return () => {
+      isMounted = false;
+    };
+  }, [assessmentId]);
+
+  const currentQuestion = assessmentData.questions[currentQIndex] || assessmentData.questions[0];
 
   // Timer Countdown Effect
   useEffect(() => {
@@ -291,12 +380,52 @@ export default function TakeAssessmentPage() {
   const flaggedCount = Object.values(flaggedQuestions).filter(Boolean).length;
   const unansweredCount = totalQuestions - answeredCount;
 
-  // Submit Handler
-  const handleFinalSubmit = () => {
-    setIsTimerRunning(false);
-    setShowSubmitModal(false);
-    setIsSubmitted(true);
+  // Submit Handler (persists answers & triggers backend auto-grading)
+  const handleFinalSubmit = async () => {
+    if (isSubmitting) return;
+    setIsSubmitting(true);
+    setSubmitError('');
+
+    const totalSeconds = (assessmentData.durationMinutes || 60) * 60;
+    const timeSpentSeconds = Math.max(1, totalSeconds - timeLeftSeconds);
+
+    try {
+      const targetId = assessmentData.id || assessmentId;
+      const res = await submitAssessment(targetId, {
+        answers: userAnswers,
+        timeSpentSeconds,
+      });
+      if (res?.submission) {
+        setSubmissionResult(res.submission);
+      }
+      setIsTimerRunning(false);
+      setShowSubmitModal(false);
+      setIsSubmitted(true);
+    } catch (err) {
+      console.error('Failed to submit assessment:', err);
+      // Allow UI completion for preview/mock IDs when backend cannot match sample ID
+      if (err?.response?.status === 404 && SAMPLE_ASSESSMENTS[assessmentId]) {
+        setIsTimerRunning(false);
+        setShowSubmitModal(false);
+        setIsSubmitted(true);
+      } else {
+        setSubmitError(err?.response?.data?.message || 'Failed to submit assessment. Please try again.');
+      }
+    } finally {
+      setIsSubmitting(false);
+    }
   };
+
+  if (loadingAssessment) {
+    return (
+      <div className="cap-wrapper" style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', minHeight: '100vh' }}>
+        <div style={{ textAlign: 'center', color: '#9ca3af' }}>
+          <Loader2 size={36} style={{ margin: '0 auto 14px', color: '#818cf8', animation: 'spin 1s linear infinite' }} />
+          <p>Loading assessment session...</p>
+        </div>
+      </div>
+    );
+  }
 
   if (isSubmitted) {
     return (
@@ -331,8 +460,14 @@ export default function TakeAssessmentPage() {
               <div className="cap-summary-label">Time Spent</div>
             </div>
             <div className="cap-summary-card">
-              <div className="cap-summary-num" style={{ color: '#f59e0b' }}>Needs Review</div>
-              <div className="cap-summary-label">Evaluation Status</div>
+              <div className="cap-summary-num" style={{ color: submissionResult?.status === 'Graded' ? '#34d399' : '#f59e0b' }}>
+                {submissionResult?.status === 'Graded' && submissionResult?.finalScore != null
+                  ? `${submissionResult.finalScore}%`
+                  : (submissionResult?.status || 'Needs Review')}
+              </div>
+              <div className="cap-summary-label">
+                {submissionResult?.status === 'Graded' ? 'Final Score (Auto-Graded)' : 'Evaluation Status'}
+              </div>
             </div>
           </div>
 
@@ -694,6 +829,12 @@ export default function TakeAssessmentPage() {
             <div className="cap-modal-body">
               <p>Are you sure you want to finalize and submit your assessment answers?</p>
 
+              {submitError && (
+                <div style={{ background: 'rgba(239, 68, 68, 0.12)', border: '1px solid rgba(239, 68, 68, 0.3)', color: '#f87171', padding: '10px 12px', borderRadius: '8px', fontSize: '13px', marginBottom: '12px' }}>
+                  {submitError}
+                </div>
+              )}
+
               <div className="cap-modal-summary">
                 <div className="cap-summary-card">
                   <div className="cap-summary-num" style={{ color: '#34d399' }}>{answeredCount}</div>
@@ -711,11 +852,11 @@ export default function TakeAssessmentPage() {
             </div>
 
             <div className="cap-modal-footer">
-              <button className="cap-btn-sec" onClick={() => setShowSubmitModal(false)}>
+              <button className="cap-btn-sec" disabled={isSubmitting} onClick={() => setShowSubmitModal(false)}>
                 Back to Test
               </button>
-              <button className="cap-btn-submit" onClick={handleFinalSubmit}>
-                Confirm Final Submission
+              <button className="cap-btn-submit" disabled={isSubmitting} onClick={handleFinalSubmit}>
+                {isSubmitting ? 'Submitting...' : 'Confirm Final Submission'}
               </button>
             </div>
           </div>
