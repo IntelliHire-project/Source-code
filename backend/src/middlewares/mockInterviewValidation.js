@@ -549,6 +549,7 @@ const validateStartSession = (req, res, next) => {
   const {
     roleId,
     roleTitle,
+    jdId,
     jobDescription,
     description,
     content,
@@ -587,13 +588,15 @@ const validateStartSession = (req, res, next) => {
   const hasRoleOrJd =
     (typeof roleId === 'string' && roleId.trim().length > 0) ||
     (typeof roleTitle === 'string' && roleTitle.trim().length > 0) ||
+    Boolean(jdId) ||
+    Boolean(req.user && req.user.id) ||
     (typeof rawJd === 'string' && rawJd.trim().length >= 5) ||
     (Array.isArray(questions) && questions.length > 0);
 
   if (!hasRoleOrJd) {
     return errorResponse(
       res,
-      'Provide a roleId, roleTitle, jobDescription, or questions list to start an interview session.',
+      'Provide a roleId, roleTitle, jdId, jobDescription, or questions list to start an interview session.',
       400
     );
   }
@@ -821,6 +824,63 @@ const validateCompleteSession = (req, res, next) => {
   return next();
 };
 
+/**
+ * Validates payloads for loading or refreshing JD-based questions into an active session.
+ */
+const validateLoadSessionJdQuestions = (req, res, next) => {
+  const {
+    jobDescription,
+    description,
+    content,
+    questionCount,
+    focusType,
+    difficulty,
+  } = req.body || {};
+
+  const rawJd =
+    jobDescription !== undefined ? jobDescription : description !== undefined ? description : content;
+
+  if (rawJd !== undefined && rawJd !== null) {
+    if (typeof rawJd !== 'string') {
+      return errorResponse(res, 'Job description must be a string.', 400);
+    }
+    if (rawJd.trim().length > 50000) {
+      return errorResponse(res, 'Job description cannot exceed 50,000 characters.', 400);
+    }
+  }
+
+  if (questionCount !== undefined && questionCount !== null) {
+    const parsedCount = Number(questionCount);
+    if (!Number.isInteger(parsedCount) || parsedCount < 1 || parsedCount > 10) {
+      return errorResponse(res, 'Question count must be an integer between 1 and 10.', 400);
+    }
+  }
+
+  if (focusType !== undefined && focusType !== null) {
+    if (typeof focusType !== 'string' || !ALLOWED_FOCUS_TYPES.includes(focusType.trim().toLowerCase())) {
+      return errorResponse(
+        res,
+        `Invalid focusType. Allowed values are: ${ALLOWED_FOCUS_TYPES.join(', ')}.`,
+        400
+      );
+    }
+    req.body.focusType = focusType.trim().toLowerCase();
+  }
+
+  if (difficulty !== undefined && difficulty !== null) {
+    if (typeof difficulty !== 'string' || !ALLOWED_DIFFICULTIES.includes(difficulty.trim().toLowerCase())) {
+      return errorResponse(
+        res,
+        `Invalid difficulty. Allowed values are: ${ALLOWED_DIFFICULTIES.join(', ')}.`,
+        400
+      );
+    }
+    req.body.difficulty = difficulty.trim().toLowerCase();
+  }
+
+  return next();
+};
+
 module.exports = {
   ALLOWED_CATEGORIES,
   validateCreateRole,
@@ -836,5 +896,6 @@ module.exports = {
   validateSessionTurn,
   validateSessionHint,
   validateCompleteSession,
+  validateLoadSessionJdQuestions,
 };
 

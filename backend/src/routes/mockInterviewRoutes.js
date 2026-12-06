@@ -14,6 +14,7 @@ const {
   validateSessionTurn,
   validateSessionHint,
   validateCompleteSession,
+  validateLoadSessionJdQuestions,
 } = require('../middlewares/mockInterviewValidation');
 const {
   createJobRoleHandler,
@@ -50,6 +51,7 @@ const {
   getSessionHintHandler,
   completeInterviewSessionHandler,
   abandonInterviewSessionHandler,
+  loadJdQuestionsIntoSessionHandler,
   deleteInterviewSessionHandler,
 } = require('../controllers/mockInterviewSessionController');
 
@@ -146,6 +148,8 @@ router.post('/sessions/:id/complete', optionalAuth, validateUserRoleAccess, vali
 router.post('/sessions/:id/submit', optionalAuth, validateUserRoleAccess, validateCompleteSession, completeInterviewSessionHandler);
 router.post('/sessions/:id/abandon', optionalAuth, validateUserRoleAccess, abandonInterviewSessionHandler);
 router.post('/sessions/:id/end', optionalAuth, validateUserRoleAccess, abandonInterviewSessionHandler);
+router.post('/sessions/:id/load-jd-questions', optionalAuth, validateUserRoleAccess, validateLoadSessionJdQuestions, loadJdQuestionsIntoSessionHandler);
+router.post('/sessions/:id/questions/load-jd', optionalAuth, validateUserRoleAccess, validateLoadSessionJdQuestions, loadJdQuestionsIntoSessionHandler);
 
 // 5. Roles subpath endpoints (e.g. /mock-interviews/roles)
 router.post('/roles', optionalAuth, validateUserRoleAccess, validateCreateRole, createJobRoleHandler);

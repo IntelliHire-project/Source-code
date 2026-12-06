@@ -14,6 +14,7 @@ import {
   Sparkles,
   Send,
   Volume2,
+  RefreshCw,
 } from 'lucide-react';
 import {
   startMockInterviewSession,
@@ -23,6 +24,8 @@ import {
   requestMockInterviewSessionHint,
   completeMockInterviewSession,
   abandonMockInterviewSession,
+  loadJdQuestionsIntoSession,
+  generateMockInterviewQuestions,
 } from '../../../api/mockInterviewApi';
 import './MockInterviewSession.css';
 
@@ -66,6 +69,74 @@ const DEFAULT_SESSION_QUESTIONS = [
 ];
 
 const SESSION_DURATION_SECONDS = 15 * 60;
+const ACTIVE_SESSION_STORAGE_KEY = 'mock_interview_active_session_id';
+
+const normalizeQuestionItem = (q, idx) => ({
+  ...q,
+  id: q?.id ?? idx + 1,
+  number: q?.number ?? idx + 1,
+  title: q?.title || `Question ${idx + 1}`,
+  category: q?.category || q?.topic || 'Core Competency',
+  topic: q?.topic || q?.category || 'Core Competency',
+  difficulty: q?.difficulty || null,
+  duration: q?.duration || null,
+  jdReference: q?.jdReference || null,
+  question: (q?.question || q?.description || '').trim(),
+  description: (q?.description || q?.question || '').trim(),
+  hint: q?.hint || 'Structure your answer with concrete examples and trade-offs.',
+});
+
+const buildEmptyResponses = (questions) => {
+  const initialMap = {};
+  (Array.isArray(questions) ? questions : []).forEach((_, idx) => {
+    initialMap[idx] = '';
+  });
+  return initialMap;
+};
+
+const readCachedJdSessionContext = () => {
+  if (typeof sessionStorage === 'undefined') {
+    return {
+      jobDescription: '',
+      jdAnalysis: null,
+      selectedRole: null,
+      cachedQuestions: null,
+    };
+  }
+  let jobDescription = '';
+  let jdAnalysis = null;
+  let selectedRole = null;
+  let cachedQuestions = null;
+
+  try {
+    jobDescription = (sessionStorage.getItem('mock_interview_job_description') || '').trim();
+  } catch {}
+  try {
+    const rawAnalysis = sessionStorage.getItem('mock_interview_jd_analysis');
+    if (rawAnalysis) jdAnalysis = JSON.parse(rawAnalysis);
+  } catch {}
+  try {
+    const rawRole = sessionStorage.getItem('mock_interview_selected_role');
+    if (rawRole) selectedRole = JSON.parse(rawRole);
+  } catch {}
+  try {
+    const rawQuestions = sessionStorage.getItem('mock_interview_generated_questions');
+    if (rawQuestions) {
+      const parsed = JSON.parse(rawQuestions);
+      if (Array.isArray(parsed?.questions) && parsed.questions.length > 0) {
+        const matchesRole =
+          !selectedRole?.roleId || !parsed?.roleId || parsed.roleId === selectedRole.roleId;
+        const matchesJd =
+          !jobDescription || !parsed?.jobDescription || parsed.jobDescription === jobDescription;
+        if (matchesRole && matchesJd) {
+          cachedQuestions = parsed.questions.map(normalizeQuestionItem);
+        }
+      }
+    }
+  } catch {}
+
+  return { jobDescription, jdAnalysis, selectedRole, cachedQuestions };
+};
 
 export default function MockInterviewSession() {
   const location = useLocation();
@@ -79,35 +150,58 @@ export default function MockInterviewSession() {
     }
   }, [pageCtx]);
 
-  const resumeSessionId = location.state?.sessionId || searchParams.get('sessionId') || null;
-  const initialRoleTitle = location.state?.roleTitle || 'Technical Strategy Lead Interview';
+  const hasExplicitQuestions =
+    Array.isArray(location.state?.questionsList) && location.state.questionsList.length > 0;
+  const cachedContext = readCachedJdSessionContext();
+
+  let storedActiveSessionId = null;
+  try {
+    storedActiveSessionId =
+      !hasExplicitQuestions && typeof sessionStorage !== 'undefined'
+        ? sessionStorage.getItem(ACTIVE_SESSION_STORAGE_KEY)
+        : null;
+  } catch {}
+
+  const resumeSessionId =
+    location.state?.sessionId || searchParams.get('sessionId') || storedActiveSessionId || null;
+  const initialRoleId = location.state?.roleId || cachedContext.selectedRole?.roleId || null;
+  const initialCategory = location.state?.category || cachedContext.selectedRole?.category || null;
+  const initialJobDescription =
+    (location.state?.jobDescription || cachedContext.jobDescription || '').trim();
+  const initialJdAnalysis = location.state?.jdAnalysis || cachedContext.jdAnalysis || null;
+  const initialRoleTitle =
+    location.state?.roleTitle ||
+    (cachedContext.selectedRole?.roleTitle
+      ? `${cachedContext.selectedRole.roleTitle} Interview`
+      : initialJdAnalysis?.detectedRole
+        ? `${initialJdAnalysis.detectedRole} Interview`
+        : 'Technical Strategy Lead Interview');
   const initialCandidateName = location.state?.candidateName || 'Candidate';
   const initialMode = location.state?.interviewMode || 'text';
-  const initialQuestions =
-    Array.isArray(location.state?.questionsList) && location.state.questionsList.length > 0
-      ? location.state.questionsList
-      : DEFAULT_SESSION_QUESTIONS;
+
+  const resolvedStartingQuestions = hasExplicitQuestions
+    ? location.state.questionsList.map(normalizeQuestionItem)
+    : cachedContext.cachedQuestions || DEFAULT_SESSION_QUESTIONS;
+  const hasSeededJdQuestions = hasExplicitQuestions || Boolean(cachedContext.cachedQuestions);
   const initialIndex = location.state?.startIndex ?? 0;
 
   const [sessionId, setSessionId] = useState(null);
   const [sessionCode, setSessionCode] = useState(null);
+  const [roleId, setRoleId] = useState(initialRoleId);
   const [roleTitle, setRoleTitle] = useState(initialRoleTitle);
+  const [jobDescription, setJobDescription] = useState(initialJobDescription);
+  const [jdAnalysis, setJdAnalysis] = useState(initialJdAnalysis);
   const [candidateName, setCandidateName] = useState(initialCandidateName);
   const [interviewMode, setInterviewMode] = useState(initialMode);
   const [persona, setPersona] = useState(location.state?.persona || 'balanced');
-  const [questionsList, setQuestionsList] = useState(initialQuestions);
+  const [questionsList, setQuestionsList] = useState(resolvedStartingQuestions);
   const [currentIndex, setCurrentIndex] = useState(
-    initialIndex >= 0 && initialIndex < initialQuestions.length ? initialIndex : 0
+    initialIndex >= 0 && initialIndex < resolvedStartingQuestions.length ? initialIndex : 0
   );
-  const [responses, setResponses] = useState(() => {
-    const initialMap = {};
-    initialQuestions.forEach((_, idx) => {
-      initialMap[idx] = '';
-    });
-    return initialMap;
-  });
+  const [responses, setResponses] = useState(() => buildEmptyResponses(resolvedStartingQuestions));
 
   const [isInitializing, setIsInitializing] = useState(false);
+  const [isLoadingJdQuestions, setIsLoadingJdQuestions] = useState(false);
   const [isAutoSaving, setIsAutoSaving] = useState(false);
   const [saveLabel, setSaveLabel] = useState('Auto-saved');
   const [showHintModal, setShowHintModal] = useState(false);
@@ -175,57 +269,58 @@ export default function MockInterviewSession() {
           const res = await getMockInterviewSessionById(resumeSessionId);
           if (cancelled || !res?.session) return;
           const s = res.session;
-          setSessionId(s.id);
-          setSessionCode(s.sessionCode);
-          if (s.roleTitle) setRoleTitle(s.roleTitle);
-          if (s.candidateName) setCandidateName(s.candidateName);
-          if (s.interviewMode) setInterviewMode(s.interviewMode);
-          if (s.persona) setPersona(s.persona);
-          if (Array.isArray(s.questions) && s.questions.length > 0) {
-            setQuestionsList(
-              s.questions.map((q, idx) => ({
-                ...q,
-                id: q.id ?? idx + 1,
-                category: q.category || q.topic || 'Core Competency',
-                question: q.question || q.description || '',
-                hint: q.hint || 'Structure your answer with concrete examples and trade-offs.',
-              }))
-            );
+          if (s.status === 'in_progress') {
+            setSessionId(s.id);
+            setSessionCode(s.sessionCode);
+            if (s.roleId) setRoleId(s.roleId);
+            if (s.roleTitle) setRoleTitle(s.roleTitle);
+            if (s.jobDescription) setJobDescription(s.jobDescription);
+            if (s.jdAnalysis) setJdAnalysis(s.jdAnalysis);
+            if (s.candidateName) setCandidateName(s.candidateName);
+            if (s.interviewMode) setInterviewMode(s.interviewMode);
+            if (s.persona) setPersona(s.persona);
+            if (Array.isArray(s.questions) && s.questions.length > 0) {
+              const normalized = s.questions.map(normalizeQuestionItem);
+              setQuestionsList(normalized);
+              setResponses({
+                ...buildEmptyResponses(normalized),
+                ...(s.responses && typeof s.responses === 'object' ? s.responses : {}),
+              });
+            } else if (s.responses && typeof s.responses === 'object') {
+              setResponses((prev) => ({ ...prev, ...s.responses }));
+            }
+            if (Number.isInteger(s.currentQuestionIndex)) {
+              setCurrentIndex(s.currentQuestionIndex);
+            }
+            if (Number(s.durationSeconds) > 0) {
+              const elapsed = Number(s.durationSeconds);
+              setElapsedSeconds(elapsed);
+              setTimeLeft(Math.max(0, SESSION_DURATION_SECONDS - elapsed));
+            }
+            const lastAi = Array.isArray(s.conversationHistory)
+              ? [...s.conversationHistory].reverse().find((m) => m.role === 'ai')
+              : null;
+            if (lastAi) {
+              setAgentTurn({
+                action: lastAi.action || 'opening',
+                interviewerMessage: lastAi.text,
+                followUpQuestion: lastAi.followUpQuestion || null,
+                microFeedback: lastAi.microFeedback || null,
+                answerSignal: lastAi.answerSignal || null,
+              });
+            }
+            return;
           }
-          if (s.responses && typeof s.responses === 'object') {
-            setResponses((prev) => ({ ...prev, ...s.responses }));
-          }
-          if (Number.isInteger(s.currentQuestionIndex)) {
-            setCurrentIndex(s.currentQuestionIndex);
-          }
-          if (Number(s.durationSeconds) > 0) {
-            const elapsed = Number(s.durationSeconds);
-            setElapsedSeconds(elapsed);
-            setTimeLeft(Math.max(0, SESSION_DURATION_SECONDS - elapsed));
-          }
-          const lastAi = Array.isArray(s.conversationHistory)
-            ? [...s.conversationHistory].reverse().find((m) => m.role === 'ai')
-            : null;
-          if (lastAi) {
-            setAgentTurn({
-              action: lastAi.action || 'opening',
-              interviewerMessage: lastAi.text,
-              followUpQuestion: lastAi.followUpQuestion || null,
-              microFeedback: lastAi.microFeedback || null,
-              answerSignal: lastAi.answerSignal || null,
-            });
-          }
-          return;
         }
 
         const res = await startMockInterviewSession({
-          roleId: location.state?.roleId || undefined,
+          roleId: initialRoleId || undefined,
           roleTitle: initialRoleTitle,
-          category: location.state?.category || undefined,
+          category: initialCategory || undefined,
           candidateName: initialCandidateName,
-          jobDescription: location.state?.jobDescription || undefined,
-          jdAnalysis: location.state?.jdAnalysis || undefined,
-          questions: initialQuestions,
+          jobDescription: initialJobDescription || undefined,
+          jdAnalysis: initialJdAnalysis || undefined,
+          questions: hasSeededJdQuestions ? resolvedStartingQuestions : undefined,
           interviewMode: initialMode,
           persona,
           focusType: location.state?.focusType || 'balanced',
@@ -235,6 +330,27 @@ export default function MockInterviewSession() {
         if (cancelled || !res?.session) return;
         setSessionId(res.session.id);
         setSessionCode(res.session.sessionCode);
+        try {
+          if (typeof sessionStorage !== 'undefined') {
+            sessionStorage.setItem(
+              ACTIVE_SESSION_STORAGE_KEY,
+              String(res.session.sessionCode || res.session.id)
+            );
+          }
+        } catch {}
+
+        if (res.session.roleId) setRoleId(res.session.roleId);
+        if (res.session.jobDescription) setJobDescription(res.session.jobDescription);
+        if (res.session.jdAnalysis) setJdAnalysis(res.session.jdAnalysis);
+
+        if (!hasSeededJdQuestions && Array.isArray(res.session.questions) && res.session.questions.length > 0) {
+          const loadedQuestions = res.session.questions.map(normalizeQuestionItem);
+          setQuestionsList(loadedQuestions);
+          setResponses(buildEmptyResponses(loadedQuestions));
+          setCurrentIndex(0);
+          if (res.session.roleTitle) setRoleTitle(res.session.roleTitle);
+        }
+
         if (res.opening) {
           setAgentTurn({
             action: 'opening',
@@ -459,6 +575,76 @@ export default function MockInterviewSession() {
     persistProgress(responses, currentIndex, { persona: nextPersona });
   };
 
+  const handleLoadJdQuestions = async () => {
+    setIsLoadingJdQuestions(true);
+    setAgentError(null);
+    const excludeDescriptions = questionsList
+      .map((q) => q?.description || q?.question)
+      .filter(Boolean);
+
+    try {
+      let nextQuestions = null;
+      let nextOpening = null;
+      let nextAnalysis = jdAnalysis;
+
+      if (sessionId) {
+        const res = await loadJdQuestionsIntoSession(sessionId, {
+          roleId: roleId || undefined,
+          roleTitle,
+          jobDescription: jobDescription || undefined,
+          jdAnalysis: jdAnalysis || undefined,
+          questionCount: questionsList.length || 5,
+          focusType: location.state?.focusType || 'balanced',
+          difficulty: location.state?.difficulty || 'mixed',
+          excludeDescriptions,
+          variantSeed: Date.now() % 1000,
+        });
+        if (Array.isArray(res?.questions) && res.questions.length > 0) {
+          nextQuestions = res.questions.map(normalizeQuestionItem);
+        }
+        nextOpening = res?.opening || null;
+        if (res?.analysis) nextAnalysis = res.analysis;
+      } else {
+        const res = await generateMockInterviewQuestions({
+          roleId: roleId || undefined,
+          roleTitle,
+          jobDescription: jobDescription || undefined,
+          jdAnalysis: jdAnalysis || undefined,
+          questionCount: questionsList.length || 5,
+          focusType: location.state?.focusType || 'balanced',
+          difficulty: location.state?.difficulty || 'mixed',
+          excludeDescriptions,
+          variantSeed: Date.now() % 1000,
+        });
+        if (Array.isArray(res?.questions) && res.questions.length > 0) {
+          nextQuestions = res.questions.map(normalizeQuestionItem);
+        }
+        if (res?.analysis) nextAnalysis = res.analysis;
+      }
+
+      if (nextQuestions && nextQuestions.length > 0) {
+        setQuestionsList(nextQuestions);
+        setResponses(buildEmptyResponses(nextQuestions));
+        setCurrentIndex(0);
+        setAiHint(null);
+        if (nextAnalysis) setJdAnalysis(nextAnalysis);
+        if (nextOpening) {
+          setAgentTurn({
+            action: 'opening',
+            interviewerMessage: nextOpening.interviewerMessage,
+            followUpQuestion: null,
+            microFeedback: nextOpening.sessionBrief,
+            answerSignal: null,
+          });
+        }
+      }
+    } catch (err) {
+      setAgentError(err.response?.data?.message || 'Could not load JD-based questions right now.');
+    } finally {
+      setIsLoadingJdQuestions(false);
+    }
+  };
+
   // Calculate overall completion based on answered questions
   const answeredCount = Object.values(responses).filter((r) => r && r.trim().length > 0).length;
   const completionPercent = Math.round((answeredCount / totalQ) * 100);
@@ -512,6 +698,11 @@ export default function MockInterviewSession() {
     } finally {
       setIsSubmittingFinal(false);
       setShowSubmitConfirm(false);
+      try {
+        if (typeof sessionStorage !== 'undefined') {
+          sessionStorage.removeItem(ACTIVE_SESSION_STORAGE_KEY);
+        }
+      } catch {}
       navigate('/candidate/mock-interviews/feedback', {
         state: {
           roleTitle,
@@ -532,6 +723,11 @@ export default function MockInterviewSession() {
 
   const handleEndEarly = async () => {
     if (window.confirm('Are you sure you want to end this interview session early?')) {
+      try {
+        if (typeof sessionStorage !== 'undefined') {
+          sessionStorage.removeItem(ACTIVE_SESSION_STORAGE_KEY);
+        }
+      } catch {}
       if (sessionId) {
         await abandonMockInterviewSession(sessionId, {
           responses,
@@ -557,6 +753,18 @@ export default function MockInterviewSession() {
         </div>
 
         <div className="session-header-right">
+          {(jobDescription || roleId) && (
+            <button
+              type="button"
+              className="load-jd-questions-btn"
+              onClick={handleLoadJdQuestions}
+              disabled={isLoadingJdQuestions || isInitializing}
+              title="Load fresh questions grounded in your Job Description"
+            >
+              <RefreshCw size={14} className={isLoadingJdQuestions ? 'spinning' : ''} />
+              <span>{isLoadingJdQuestions ? 'Loading JD Questions...' : 'Load JD Questions'}</span>
+            </button>
+          )}
           <div className="persona-selector-wrap">
             <label htmlFor="ai-persona-select" className="persona-label">
               AI Style:
@@ -606,7 +814,19 @@ export default function MockInterviewSession() {
         {/* Main Question & Response Card */}
         <div className="main-question-card">
           <div className="card-top-row">
-            <div className="category-pill">{currentQ.category || 'Scenario Based'}</div>
+            <div className="card-badges-left">
+              <div className="category-pill">{currentQ.category || 'Scenario Based'}</div>
+              {currentQ.jdReference && (
+                <span className="session-jd-ref-pill" title="Targeted Job Description Requirement">
+                  {currentQ.jdReference}
+                </span>
+              )}
+              {currentQ.difficulty && (
+                <span className={`session-diff-pill ${String(currentQ.difficulty).toLowerCase()}`}>
+                  {currentQ.difficulty}
+                </span>
+              )}
+            </div>
             <button
               type="button"
               className="hint-help-btn"

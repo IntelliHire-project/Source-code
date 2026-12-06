@@ -435,6 +435,93 @@ const updateInterviewSession = async (idOrCode, data = {}, user = null, executor
 };
 
 /**
+ * Replaces a session's question set with newly loaded JD-based questions and updates JD context.
+ */
+const replaceSessionQuestions = async (idOrCode, data = {}, user = null, executor = db) => {
+  const existing = await findInterviewSessionById(idOrCode, executor);
+  assertSessionAccess(existing, user, 'update');
+
+  const questions = Array.isArray(data.questions) ? data.questions : existing.questions;
+  const roleId = data.roleId !== undefined ? data.roleId : existing.roleId;
+  const roleTitle =
+    typeof data.roleTitle === 'string' && data.roleTitle.trim()
+      ? data.roleTitle.trim()
+      : existing.roleTitle;
+  const category =
+    typeof data.category === 'string' && data.category.trim()
+      ? data.category.trim().toLowerCase()
+      : existing.category;
+  const jobDescription =
+    data.jobDescription !== undefined ? String(data.jobDescription || '').trim() : existing.jobDescription;
+  const jdAnalysis = data.jdAnalysis !== undefined ? data.jdAnalysis : existing.jdAnalysis;
+  const focusType = data.focusType || existing.focusType;
+  const difficulty = data.difficulty || existing.difficulty;
+  const conversationHistory = Array.isArray(data.conversationHistory)
+    ? data.conversationHistory
+    : existing.conversationHistory;
+
+  try {
+    const query = `
+      UPDATE mock_interview_sessions
+      SET
+        questions = $1::jsonb,
+        role_id = $2,
+        role_title = $3,
+        category = $4,
+        job_description = $5,
+        jd_analysis = $6::jsonb,
+        focus_type = $7,
+        difficulty = $8,
+        responses = '{}'::jsonb,
+        current_question_index = 0,
+        follow_up_counts = '{}'::jsonb,
+        question_evaluations = '[]'::jsonb,
+        conversation_history = $9::jsonb,
+        updated_at = NOW()
+      WHERE id = $10
+      RETURNING *;
+    `;
+    const values = [
+      JSON.stringify(questions),
+      roleId,
+      roleTitle,
+      category,
+      jobDescription,
+      jdAnalysis ? JSON.stringify(jdAnalysis) : null,
+      focusType,
+      difficulty,
+      JSON.stringify(conversationHistory),
+      existing.id,
+    ];
+    const result = await executor.query(query, values);
+    if (result && result.rows && result.rows.length > 0) {
+      return formatSessionRow(result.rows[0]);
+    }
+  } catch (err) {
+    console.warn('Database query failed in replaceSessionQuestions, updating in-memory store:', err.message);
+  }
+
+  const updated = {
+    ...existing,
+    questions,
+    roleId,
+    roleTitle,
+    category,
+    jobDescription,
+    jdAnalysis,
+    focusType,
+    difficulty,
+    responses: {},
+    currentQuestionIndex: 0,
+    followUpCounts: {},
+    questionEvaluations: [],
+    conversationHistory,
+    updatedAt: new Date().toISOString(),
+  };
+  return saveInMemorySession(updated);
+};
+
+/**
  * Persists a candidate turn and AI agent response onto the session.
  */
 const appendSessionTurn = async (idOrCode, turnData = {}, user = null, executor = db) => {
@@ -642,6 +729,7 @@ module.exports = {
   findAllInterviewSessions,
   findInterviewSessionById,
   updateInterviewSession,
+  replaceSessionQuestions,
   appendSessionTurn,
   completeInterviewSession,
   abandonInterviewSession,

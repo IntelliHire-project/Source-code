@@ -3,12 +3,18 @@ const {
   findAllInterviewSessions,
   findInterviewSessionById,
   updateInterviewSession,
+  replaceSessionQuestions,
   appendSessionTurn,
   completeInterviewSession,
   abandonInterviewSession,
   deleteInterviewSession,
   assertSessionAccess,
 } = require('../models/mockInterviewSessionModel');
+const {
+  findJobDescriptionById,
+  findLatestJobDescription,
+} = require('../models/mockInterviewJobDescriptionModel');
+const { getSelectedRole } = require('../models/mockInterviewRoleModel');
 const { createMockInterviewAgent } = require('../services/mockInterviewAgentService');
 const {
   generateQuestionsFromJobDescription,
@@ -57,6 +63,59 @@ const handleSessionError = (res, error, fallbackMessage) => {
 };
 
 /**
+ * Resolves JD text, saved JD analysis, and role metadata from request body,
+ * stored job descriptions, or the candidate's selected role.
+ */
+const resolveSessionJdContext = async (body = {}, user = null, existingSession = null) => {
+  const userId = user && user.id ? user.id : null;
+  let jobDescription = String(
+    body.jobDescription || body.description || body.content || existingSession?.jobDescription || ''
+  ).trim();
+  let jdAnalysis =
+    body.jdAnalysis && typeof body.jdAnalysis === 'object'
+      ? body.jdAnalysis
+      : existingSession?.jdAnalysis || null;
+  let roleId = body.roleId || existingSession?.roleId || null;
+  let roleTitle = body.roleTitle || existingSession?.roleTitle || null;
+  let category = body.category || existingSession?.category || null;
+  let skills = Array.isArray(body.skills) ? body.skills : [];
+
+  let savedJd = null;
+  if (body.jdId) {
+    savedJd = await findJobDescriptionById(body.jdId).catch(() => null);
+  } else if (!jobDescription && userId) {
+    savedJd = await findLatestJobDescription(userId).catch(() => null);
+  }
+
+  if (savedJd) {
+    if (!jobDescription && savedJd.jobDescription) jobDescription = savedJd.jobDescription;
+    if (!jdAnalysis && savedJd.analysis) jdAnalysis = savedJd.analysis;
+    if (!roleId && savedJd.roleId) roleId = savedJd.roleId;
+    if (!roleTitle && savedJd.title) roleTitle = savedJd.title;
+    if (skills.length === 0 && Array.isArray(savedJd.skills)) skills = savedJd.skills;
+  }
+
+  if ((!jobDescription || !roleId) && userId) {
+    const selectedRole = await getSelectedRole(userId).catch(() => null);
+    if (selectedRole) {
+      if (!roleId && selectedRole.roleId) roleId = selectedRole.roleId;
+      if (!roleTitle && selectedRole.roleTitle) roleTitle = selectedRole.roleTitle;
+      if (!category && selectedRole.category) category = selectedRole.category;
+      if (!jobDescription && selectedRole.jobDescription) jobDescription = selectedRole.jobDescription;
+    }
+  }
+
+  return {
+    jobDescription,
+    jdAnalysis,
+    roleId,
+    roleTitle,
+    category,
+    skills,
+  };
+};
+
+/**
  * Starts a new Mock Interview session, auto-generating questions if omitted,
  * initializing the AI Agent, and recording the opening interviewer turn.
  * POST /api/mock-interviews/sessions or POST /api/mock-interviews/sessions/start
@@ -64,22 +123,22 @@ const handleSessionError = (res, error, fallbackMessage) => {
 const startInterviewSessionHandler = async (req, res) => {
   try {
     const body = req.body || {};
-    const rawJd = body.jobDescription || body.description || body.content || '';
-    const jobDescription = String(rawJd).trim();
+    const resolvedContext = await resolveSessionJdContext(body, req.user);
+    const jobDescription = resolvedContext.jobDescription;
     const candidateName =
       (body.candidateName && String(body.candidateName).trim()) ||
       (req.user && req.user.fullName) ||
       'Candidate';
 
     let roleProfile = await resolveRoleProfile({
-      roleId: body.roleId,
-      roleTitle: body.roleTitle,
+      roleId: resolvedContext.roleId,
+      roleTitle: resolvedContext.roleTitle,
       roleDescription: body.roleDescription,
-      category: body.category,
-      skills: body.skills,
+      category: resolvedContext.category,
+      skills: resolvedContext.skills,
     });
 
-    let jdAnalysis = body.jdAnalysis && typeof body.jdAnalysis === 'object' ? body.jdAnalysis : null;
+    let jdAnalysis = resolvedContext.jdAnalysis;
     let questions = Array.isArray(body.questions)
       ? body.questions.map(normalizeSessionQuestion).filter((q) => q.description)
       : [];
@@ -91,7 +150,7 @@ const startInterviewSessionHandler = async (req, res) => {
         jobDescription,
         jdAnalysis,
         roleId: roleProfile.roleId,
-        roleTitle: roleProfile.title || body.roleTitle,
+        roleTitle: roleProfile.title || resolvedContext.roleTitle,
         roleDescription: roleProfile.description,
         category: roleProfile.category,
         skills: roleProfile.skills,
@@ -110,7 +169,7 @@ const startInterviewSessionHandler = async (req, res) => {
     }
 
     const resolvedRoleTitle =
-      (body.roleTitle && String(body.roleTitle).trim()) ||
+      (resolvedContext.roleTitle && String(resolvedContext.roleTitle).trim()) ||
       roleProfile.title ||
       jdAnalysis?.detectedRole ||
       'Mock Interview';
@@ -426,6 +485,117 @@ const abandonInterviewSessionHandler = async (req, res) => {
 };
 
 /**
+ * Loads or refreshes JD-based questions into an existing active interview session.
+ * POST /api/mock-interviews/sessions/:id/load-jd-questions
+ */
+const loadJdQuestionsIntoSessionHandler = async (req, res) => {
+  try {
+    const { id } = req.params;
+    const session = await findInterviewSessionById(id);
+    assertSessionAccess(session, req.user, 'update');
+
+    if (session.status !== 'in_progress') {
+      return errorResponse(
+        res,
+        `Cannot load questions into a session with status '${session.status}'.`,
+        400
+      );
+    }
+
+    const body = req.body || {};
+    const resolvedContext = await resolveSessionJdContext(body, req.user, session);
+    const roleProfile = await resolveRoleProfile({
+      roleId: resolvedContext.roleId,
+      roleTitle: resolvedContext.roleTitle,
+      roleDescription: body.roleDescription,
+      category: resolvedContext.category,
+      skills: resolvedContext.skills,
+    });
+
+    const generated = await generateQuestionsFromJobDescription({
+      jobDescription: resolvedContext.jobDescription,
+      jdAnalysis: resolvedContext.jdAnalysis,
+      roleId: roleProfile.roleId,
+      roleTitle: roleProfile.title || resolvedContext.roleTitle,
+      roleDescription: roleProfile.description,
+      category: roleProfile.category,
+      skills: roleProfile.skills,
+      questionCount: body.questionCount || session.questions?.length || 5,
+      focusType: body.focusType || session.focusType || 'balanced',
+      difficulty: body.difficulty || session.difficulty || 'mixed',
+      interviewMode: session.interviewMode || 'text',
+      persona: session.persona || 'balanced',
+      candidateName: session.candidateName,
+      excludeDescriptions: Array.isArray(body.excludeDescriptions) ? body.excludeDescriptions : [],
+      variantSeed: body.variantSeed || 0,
+    });
+
+    const normalizedQuestions = generated.questions.map(normalizeSessionQuestion);
+    const resolvedRoleTitle =
+      (resolvedContext.roleTitle && String(resolvedContext.roleTitle).trim()) ||
+      generated.roleProfile?.title ||
+      generated.analysis?.detectedRole ||
+      session.roleTitle;
+
+    const agent = createMockInterviewAgent({
+      candidateName: session.candidateName,
+      roleProfile: generated.roleProfile || roleProfile,
+      roleTitle: resolvedRoleTitle,
+      jobDescription: resolvedContext.jobDescription,
+      jdAnalysis: generated.analysis || resolvedContext.jdAnalysis,
+      questions: normalizedQuestions,
+      interviewMode: session.interviewMode,
+      persona: session.persona,
+      focusType: generated.parameters?.focusType || session.focusType,
+      difficulty: generated.parameters?.difficulty || session.difficulty,
+    });
+
+    const opening = await agent.startSession({
+      firstQuestion: normalizedQuestions[0] || null,
+      totalQuestions: normalizedQuestions.length,
+    });
+
+    const updatedHistory = [
+      {
+        role: 'ai',
+        questionIndex: 0,
+        action: 'opening',
+        text: opening.interviewerMessage,
+        greeting: opening.greeting,
+        sessionBrief: opening.sessionBrief,
+        timestamp: new Date().toISOString(),
+      },
+    ];
+
+    const updatedSession = await replaceSessionQuestions(
+      session.id,
+      {
+        questions: normalizedQuestions,
+        roleId: (generated.roleProfile || roleProfile)?.roleId || session.roleId,
+        roleTitle: resolvedRoleTitle,
+        category: (generated.roleProfile || roleProfile)?.category || session.category,
+        jobDescription: resolvedContext.jobDescription,
+        jdAnalysis: generated.analysis || resolvedContext.jdAnalysis,
+        focusType: generated.parameters?.focusType || session.focusType,
+        difficulty: generated.parameters?.difficulty || session.difficulty,
+        conversationHistory: updatedHistory,
+      },
+      req.user
+    );
+
+    return successResponse(res, 'JD-based questions loaded into interview session.', {
+      session: updatedSession,
+      questions: normalizedQuestions,
+      analysis: generated.analysis,
+      generationSource: generated.generationSource,
+      opening,
+    });
+  } catch (error) {
+    return handleSessionError(res, error, 'Failed to load JD-based questions into session');
+  }
+};
+
+/**
  * Deletes a mock interview session.
  * DELETE /api/mock-interviews/sessions/:id
  */
@@ -448,5 +618,6 @@ module.exports = {
   getSessionHintHandler,
   completeInterviewSessionHandler,
   abandonInterviewSessionHandler,
+  loadJdQuestionsIntoSessionHandler,
   deleteInterviewSessionHandler,
 };

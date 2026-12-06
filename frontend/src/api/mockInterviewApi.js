@@ -328,6 +328,20 @@ export const abandonMockInterviewSession = async (sessionId, data = {}) => {
 };
 
 /**
+ * Loads or refreshes JD-based questions into an active mock interview session.
+ * @param {string|number} sessionId
+ * @param {object} [payload] - { jdId, jobDescription, roleId, roleTitle, focusType, difficulty, questionCount, excludeDescriptions, variantSeed }
+ * @returns {Promise<object>}
+ */
+export const loadJdQuestionsIntoSession = async (sessionId, payload = {}) => {
+  const response = await apiInstance.post(
+    `/mock-interviews/sessions/${encodeURIComponent(sessionId)}/load-jd-questions`,
+    payload
+  );
+  return response.data;
+};
+
+/**
  * Deletes a mock interview session.
  * @param {string|number} sessionId
  * @returns {Promise<object>}
