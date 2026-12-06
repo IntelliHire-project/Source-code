@@ -1,5 +1,5 @@
-import React, { useContext, useEffect } from 'react';
-import { useLocation, useNavigate } from 'react-router-dom';
+import React, { useContext, useEffect, useState } from 'react';
+import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { CandidatePageContext } from '../CandidateDashboard/CandidateDashboard';
 import {
   CheckCircle2,
@@ -10,12 +10,52 @@ import {
   Download,
   ArrowLeft,
   Award,
+  ListChecks,
 } from 'lucide-react';
+import { getMockInterviewSessionById } from '../../../api/mockInterviewApi';
 import './InterviewPerformanceAnalysis.css';
+
+const DEFAULT_EVALUATION = {
+  overallScore: 84,
+  skillsDistribution: {
+    technical: 88,
+    communication: 82,
+    leadership: 76,
+    systemDesign: 90,
+  },
+  coreStrengths: [
+    'Demonstrated proficiency in core architectural principles during the technical deep-dive.',
+    'Articulated complex concepts clearly and adapted explanations based on interviewer prompts.',
+    'Strong evidence of structured problem solving throughout the session.',
+  ],
+  areasForImprovement: [
+    'Include specific quantitative metrics when discussing scalability and performance.',
+    'Use the STAR method consistently for behavioral and ownership examples.',
+    'Address failure modes and edge cases earlier in system design walkthroughs.',
+  ],
+  feedbackSummary:
+    'Strong foundational command of role-specific concepts and technical reasoning. Refining metric-driven storytelling and explicit trade-off comparisons will elevate readiness for senior interviews.',
+  improvementSuggestions: [
+    {
+      title: 'Quantify Technical & Delivery Impact',
+      description: 'Focus on articulating concrete latency, reliability, or throughput results from past projects.',
+      priority: 'High',
+    },
+  ],
+  estimatedScoreGain: 12,
+  questionEvaluations: [],
+};
+
+const clampPercent = (val, fallback = 75) => {
+  const n = Number(val);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.max(10, Math.min(100, Math.round(n)));
+};
 
 export default function InterviewPerformanceAnalysis() {
   const location = useLocation();
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
   const pageCtx = useContext(CandidatePageContext);
 
   useEffect(() => {
@@ -24,11 +64,78 @@ export default function InterviewPerformanceAnalysis() {
     }
   }, [pageCtx]);
 
-  const roleTitle = location.state?.roleTitle || 'Senior Software Engineer Feedback';
-  const sessionId = location.state?.sessionId || '#INT-99218';
-  const dateStr = location.state?.dateStr || 'October 24, 2023';
-  const candidateName = location.state?.candidateName || 'Marcus Chen';
-  const finalScore = location.state?.score || 84;
+  const lookupSessionId =
+    location.state?.sessionNumericId ||
+    location.state?.sessionId ||
+    searchParams.get('sessionId') ||
+    null;
+
+  const [roleTitle, setRoleTitle] = useState(
+    location.state?.roleTitle || 'Mock Interview Feedback'
+  );
+  const [sessionId, setSessionId] = useState(location.state?.sessionId || '#INT-99218');
+  const [dateStr, setDateStr] = useState(
+    location.state?.dateStr ||
+      new Date().toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' })
+  );
+  const [candidateName, setCandidateName] = useState(
+    location.state?.candidateName || 'Candidate'
+  );
+  const [evaluation, setEvaluation] = useState(
+    location.state?.evaluation && typeof location.state.evaluation === 'object'
+      ? location.state.evaluation
+      : {
+          ...DEFAULT_EVALUATION,
+          overallScore:
+            location.state?.score !== undefined
+              ? clampPercent(location.state.score, 84)
+              : DEFAULT_EVALUATION.overallScore,
+        }
+  );
+  const [isLoadingSession, setIsLoadingSession] = useState(false);
+
+  useEffect(() => {
+    if (location.state?.evaluation || !lookupSessionId || String(lookupSessionId) === '#INT-99218') {
+      return;
+    }
+
+    let cancelled = false;
+    setIsLoadingSession(true);
+
+    getMockInterviewSessionById(lookupSessionId)
+      .then((res) => {
+        if (cancelled || !res?.session) return;
+        const s = res.session;
+        if (s.roleTitle) setRoleTitle(s.roleTitle);
+        if (s.sessionCode) setSessionId(s.sessionCode);
+        if (s.candidateName) setCandidateName(s.candidateName);
+        if (s.completedAt || s.updatedAt) {
+          setDateStr(
+            new Date(s.completedAt || s.updatedAt).toLocaleDateString('en-US', {
+              month: 'long',
+              day: 'numeric',
+              year: 'numeric',
+            })
+          );
+        }
+        if (s.evaluation && typeof s.evaluation === 'object') {
+          setEvaluation(s.evaluation);
+        } else if (s.overallScore !== null && s.overallScore !== undefined) {
+          setEvaluation((prev) => ({
+            ...prev,
+            overallScore: clampPercent(s.overallScore, prev.overallScore),
+          }));
+        }
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (!cancelled) setIsLoadingSession(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [lookupSessionId, location.state?.evaluation]);
 
   const handleDownloadReport = () => {
     window.print();
@@ -41,6 +148,43 @@ export default function InterviewPerformanceAnalysis() {
   const handleReturnDashboard = () => {
     navigate('/candidate/dashboard');
   };
+
+  const finalScore = clampPercent(
+    evaluation?.overallScore ?? location.state?.score,
+    84
+  );
+  const dist = evaluation?.skillsDistribution || DEFAULT_EVALUATION.skillsDistribution;
+  const techPct = clampPercent(dist.technical, finalScore);
+  const commPct = clampPercent(dist.communication, finalScore);
+  const leadPct = clampPercent(dist.leadership, Math.max(40, finalScore - 5));
+  const sysPct = clampPercent(dist.systemDesign, finalScore);
+
+  // Dynamic SVG radar coordinates (center 150,120; max radius 80)
+  const maxRadarRadius = 80;
+  const topY = Math.round(120 - (techPct / 100) * maxRadarRadius);
+  const rightX = Math.round(150 + (commPct / 100) * maxRadarRadius);
+  const bottomY = Math.round(120 + (leadPct / 100) * maxRadarRadius);
+  const leftX = Math.round(150 - (sysPct / 100) * maxRadarRadius);
+  const radarPoints = `150,${topY} ${rightX},120 150,${bottomY} ${leftX},120`;
+
+  const coreStrengths =
+    Array.isArray(evaluation?.coreStrengths) && evaluation.coreStrengths.length > 0
+      ? evaluation.coreStrengths
+      : DEFAULT_EVALUATION.coreStrengths;
+  const areasForImprovement =
+    Array.isArray(evaluation?.areasForImprovement) && evaluation.areasForImprovement.length > 0
+      ? evaluation.areasForImprovement
+      : DEFAULT_EVALUATION.areasForImprovement;
+  const feedbackSummary =
+    evaluation?.feedbackSummary || DEFAULT_EVALUATION.feedbackSummary;
+  const suggestions =
+    Array.isArray(evaluation?.improvementSuggestions) && evaluation.improvementSuggestions.length > 0
+      ? evaluation.improvementSuggestions
+      : DEFAULT_EVALUATION.improvementSuggestions;
+  const estimatedScoreGain = evaluation?.estimatedScoreGain || 12;
+  const questionEvaluations = Array.isArray(evaluation?.questionEvaluations)
+    ? evaluation.questionEvaluations
+    : [];
 
   // SVG calculations for score gauge
   const radius = 64;
@@ -62,8 +206,6 @@ export default function InterviewPerformanceAnalysis() {
           <span className="bc-separator">/</span>
           <span className="bc-active">{roleTitle}</span>
         </div>
-
-
       </div>
 
       <div className="analysis-content">
@@ -73,11 +215,12 @@ export default function InterviewPerformanceAnalysis() {
             <h1 className="analysis-title">Interview Performance Analysis</h1>
             <p className="analysis-meta">
               Session ID: <span className="highlight-id">{sessionId}</span> &bull; Date: {dateStr}
+              {isLoadingSession ? ' • Loading evaluation...' : ''}
             </p>
           </div>
           <div className="candidate-pool-badge">
             <Award size={14} />
-            <span>Final Candidate Pool</span>
+            <span>{finalScore >= 75 ? 'Interview Ready' : 'Developing Readiness'}</span>
           </div>
         </div>
 
@@ -88,7 +231,7 @@ export default function InterviewPerformanceAnalysis() {
             <div className="score-card-header">
               <h3 className="score-title">Overall Technical Score</h3>
               <p className="score-subtitle">
-                Based on algorithmic efficiency and architectural depth
+                Based on technical depth, clarity, and job description alignment
               </p>
             </div>
 
@@ -124,55 +267,34 @@ export default function InterviewPerformanceAnalysis() {
             <h3 className="skills-title">Skills Distribution</h3>
             <div className="radar-chart-container">
               <svg className="radar-svg" viewBox="0 0 300 240">
-                {/* Background Grid Lines */}
-                <polygon
-                  points="150,40 230,120 150,200 70,120"
-                  fill="none"
-                  stroke="#282a35"
-                  strokeWidth="1"
-                />
-                <polygon
-                  points="150,65 210,120 150,175 90,120"
-                  fill="none"
-                  stroke="#242630"
-                  strokeWidth="1"
-                />
-                <polygon
-                  points="150,90 190,120 150,150 110,120"
-                  fill="none"
-                  stroke="#242630"
-                  strokeWidth="1"
-                />
-                {/* Axes */}
+                <polygon points="150,40 230,120 150,200 70,120" fill="none" stroke="#282a35" strokeWidth="1" />
+                <polygon points="150,65 210,120 150,175 90,120" fill="none" stroke="#242630" strokeWidth="1" />
+                <polygon points="150,90 190,120 150,150 110,120" fill="none" stroke="#242630" strokeWidth="1" />
                 <line x1="150" y1="40" x2="150" y2="200" stroke="#282a35" strokeWidth="1" />
                 <line x1="70" y1="120" x2="230" y2="120" stroke="#282a35" strokeWidth="1" />
 
-                {/* Filled Skill Polygon Data */}
-                {/* Points calculated for 88% Tech (top), 82% Comm (right), 76% Lead (bottom), 90% System (left) */}
                 <polygon
-                  points="150,49 215,120 150,181 78,120"
+                  points={radarPoints}
                   fill="rgba(234, 179, 8, 0.35)"
                   stroke="#facc15"
                   strokeWidth="2.5"
                 />
-                {/* Vertices */}
-                <circle cx="150" cy="49" r="4" fill="#ffc107" />
-                <circle cx="215" cy="120" r="4" fill="#ffc107" />
-                <circle cx="150" cy="181" r="4" fill="#ffc107" />
-                <circle cx="78" cy="120" r="4" fill="#ffc107" />
+                <circle cx="150" cy={topY} r="4" fill="#ffc107" />
+                <circle cx={rightX} cy="120" r="4" fill="#ffc107" />
+                <circle cx="150" cy={bottomY} r="4" fill="#ffc107" />
+                <circle cx={leftX} cy="120" r="4" fill="#ffc107" />
 
-                {/* Axis Labels */}
                 <text x="150" y="28" textAnchor="middle" className="radar-label">
-                  TECHNICAL
+                  TECHNICAL ({techPct}%)
                 </text>
                 <text x="242" y="124" textAnchor="start" className="radar-label">
-                  COMMUNICATION
+                  COMM ({commPct}%)
                 </text>
                 <text x="150" y="218" textAnchor="middle" className="radar-label">
-                  LEADERSHIP
+                  LEADERSHIP ({leadPct}%)
                 </text>
                 <text x="58" y="124" textAnchor="end" className="radar-label">
-                  SYSTEM DESIGN
+                  SYSTEM ({sysPct}%)
                 </text>
               </svg>
             </div>
@@ -181,47 +303,27 @@ export default function InterviewPerformanceAnalysis() {
 
         {/* Middle Row: Core Strengths & Areas for Improvement */}
         <div className="comparison-cards-grid">
-          {/* Core Strengths */}
           <div className="feedback-block strengths-block">
             <div className="block-header strengths-header">
               <CheckCircle2 size={18} className="block-icon success-icon" />
               <h4>Core Strengths</h4>
             </div>
             <ul className="feedback-list">
-              <li>
-                Demonstrated exceptional proficiency in distributed systems architecture during the technical deep-dive.
-              </li>
-              <li>
-                Articulated complex concepts clearly and adapted explanations based on interviewer feedback.
-              </li>
-              <li>
-                Strong evidence of collaborative problem solving and active listening skills throughout the session.
-              </li>
-              <li>
-                Showcased high ownership mentality when discussing past project failures and lessons learned.
-              </li>
+              {coreStrengths.map((item, idx) => (
+                <li key={idx}>{item}</li>
+              ))}
             </ul>
           </div>
 
-          {/* Areas for Improvement */}
           <div className="feedback-block improvement-block">
             <div className="block-header improvement-header">
               <XCircle size={18} className="block-icon alert-icon" />
               <h4>Areas for Improvement</h4>
             </div>
             <ul className="feedback-list">
-              <li>
-                Initial response to high-level scalability questions lacked specific quantitative metrics.
-              </li>
-              <li>
-                Could improve the structure of responses using the STAR method for behavioral questions.
-              </li>
-              <li>
-                Technical walkthrough of data consistency models was slightly disorganized in the middle segment.
-              </li>
-              <li>
-                Took longer than expected to identify edge cases in the live coding exercise.
-              </li>
+              {areasForImprovement.map((item, idx) => (
+                <li key={idx}>{item}</li>
+              ))}
             </ul>
           </div>
         </div>
@@ -230,11 +332,9 @@ export default function InterviewPerformanceAnalysis() {
         <div className="narrative-card">
           <div className="narrative-header">
             <MessageSquare size={18} className="narrative-icon" />
-            <h3>Feedback Summary</h3>
+            <h3>Feedback Summary ({candidateName})</h3>
           </div>
-          <p className="narrative-body">
-            {candidateName} displayed a strong command of system design principles, particularly in high-availability environments. His explanation of database sharding and replica management was insightful and technically sound. While his technical depth is undeniable, there was a slight delay in communicating architectural tradeoffs when pressed on cost versus performance. Overall, he demonstrates the seniority level expected for a Level 6 Software Engineer, with minor refinements needed in rapid scenario-based decision making.
-          </p>
+          <p className="narrative-body">{feedbackSummary}</p>
         </div>
 
         {/* Actionable Improvement Suggestions Card */}
@@ -244,17 +344,55 @@ export default function InterviewPerformanceAnalysis() {
             <div>
               <h3>Improvement Suggestions</h3>
               <p className="suggestions-sub">
-                Refining these areas will increase your score by an estimated 12 points in the next session.
+                Refining these areas can raise your score by an estimated {estimatedScoreGain} points in your next session.
               </p>
             </div>
           </div>
 
-          <div className="suggestions-inner-box">
-            <p>
-              Focus on articulating quantitative results from previous projects. Practice explaining 'CAP theorem' tradeoffs in under 2 minutes. Review 'B-tree vs LSM-tree' storage engine differences for low-latency write scenarios...
-            </p>
+          <div className="suggestions-list-stack">
+            {suggestions.map((sug, idx) => (
+              <div key={idx} className="suggestions-inner-box">
+                {sug.title && (
+                  <div className="suggestion-item-head">
+                    <strong>{sug.title}</strong>
+                    {sug.priority && <span className="suggestion-priority-tag">{sug.priority}</span>}
+                  </div>
+                )}
+                <p>{sug.description || sug}</p>
+              </div>
+            ))}
           </div>
         </div>
+
+        {/* Question-by-Question Breakdown */}
+        {questionEvaluations.length > 0 && (
+          <div className="question-breakdown-card">
+            <div className="narrative-header">
+              <ListChecks size={18} className="narrative-icon" />
+              <h3>Question-by-Question Breakdown</h3>
+            </div>
+            <div className="question-breakdown-grid">
+              {questionEvaluations.map((qe, idx) => (
+                <div key={idx} className="qe-item-card">
+                  <div className="qe-item-head">
+                    <span className="qe-topic">{qe.topic || `Question ${idx + 1}`}</span>
+                    <span className="qe-score-pill">{qe.score ?? finalScore}/100</span>
+                  </div>
+                  {Array.isArray(qe.strengths) && qe.strengths.length > 0 && (
+                    <p className="qe-line">
+                      <strong>Strength:</strong> {qe.strengths[0]}
+                    </p>
+                  )}
+                  {Array.isArray(qe.areasToImprove) && qe.areasToImprove.length > 0 && (
+                    <p className="qe-line muted">
+                      <strong>Next Step:</strong> {qe.areasToImprove[0]}
+                    </p>
+                  )}
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
 
         {/* Bottom Action Controls */}
         <div className="analysis-actions-bar">

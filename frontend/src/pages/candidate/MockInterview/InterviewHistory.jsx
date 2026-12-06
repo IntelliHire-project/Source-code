@@ -8,86 +8,64 @@ import {
   Clock,
   Search,
   ChevronDown,
-  Calendar,
   ExternalLink,
   ChevronLeft,
   ChevronRight,
   Filter,
-  Download,
   Check,
+  Play,
+  Trash2,
 } from 'lucide-react';
+import {
+  fetchMockInterviewSessions,
+  deleteMockInterviewSession,
+} from '../../../api/mockInterviewApi';
 import './InterviewHistory.css';
 
 const ROLE_OPTIONS = [
-  { id: 'all',      label: 'All Roles' },
-  { id: 'frontend', label: 'Frontend Engineer' },
-  { id: 'designer', label: 'Product Designer' },
-  { id: 'fullstack',label: 'Fullstack Developer' },
-  { id: 'devops',   label: 'DevOps Lead' },
-  { id: 'ux',       label: 'UX Researcher' },
+  { id: 'all', label: 'All Roles' },
+  { id: 'backend', label: 'Backend Developer' },
+  { id: 'frontend', label: 'Frontend Developer' },
+  { id: 'uiux', label: 'UI/UX Designer' },
+  { id: 'qa', label: 'QA Engineer' },
+  { id: 'data', label: 'Data Analyst' },
 ];
 
-const DATE_OPTIONS = [
-  { id: 'all',       label: 'All Time' },
-  { id: 'thisMonth', label: 'This Month' },
-  { id: 'last3',     label: 'Last 3 Months' },
-  { id: 'last6',     label: 'Last 6 Months' },
-  { id: 'thisYear',  label: 'This Year' },
+const STATUS_OPTIONS = [
+  { id: 'all', label: 'All Statuses' },
+  { id: 'completed', label: 'Completed' },
+  { id: 'in_progress', label: 'In Progress' },
+  { id: 'abandoned', label: 'Ended Early' },
 ];
 
-const EVALUATIONS_DATA = [
-  {
-    id: 1,
-    candidateName: 'Alex Rivera',
-    avatar: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=120&q=80',
-    jobRole: 'Senior Frontend Engineer',
-    date: 'Oct 24, 2023',
-    score: 92,
-    status: 'Hired',
-    statusClass: 'status-hired',
-  },
-  {
-    id: 2,
-    candidateName: 'Sarah Chen',
-    avatar: 'https://images.unsplash.com/photo-1517841905240-472988babdf9?auto=format&fit=crop&w=120&q=80',
-    jobRole: 'Product Designer',
-    date: 'Oct 22, 2023',
-    score: 78,
-    status: 'Round 2',
-    statusClass: 'status-round2',
-  },
-  {
-    id: 3,
-    candidateName: 'Michael Scott',
-    avatar: 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?auto=format&fit=crop&w=120&q=80',
-    jobRole: 'Fullstack Developer',
-    date: 'Oct 20, 2023',
-    score: 45,
-    scoreClass: 'score-low',
-    status: 'Rejected',
-    statusClass: 'status-rejected',
-  },
-  {
-    id: 4,
-    candidateName: 'Jordan Lee',
-    avatar: 'https://images.unsplash.com/photo-1500648767791-00dcc994a43e?auto=format&fit=crop&w=120&q=80',
-    jobRole: 'DevOps Lead',
-    date: 'Oct 18, 2023',
-    score: 88,
-    status: 'Offer Sent',
-    statusClass: 'status-offer',
-  },
-  {
-    id: 5,
-    candidateName: 'Emily Blunt',
-    avatar: 'https://images.unsplash.com/photo-1494790108377-be9c29b29330?auto=format&fit=crop&w=120&q=80',
-    jobRole: 'UX Researcher',
-    date: 'Oct 15, 2023',
-    score: 81,
-    status: 'Pending',
-    statusClass: 'status-pending',
-  },
-];
+const PAGE_SIZE = 6;
+
+const formatSessionDate = (dateVal) => {
+  if (!dateVal) return '—';
+  try {
+    return new Date(dateVal).toLocaleDateString('en-US', {
+      month: 'short',
+      day: 'numeric',
+      year: 'numeric',
+    });
+  } catch {
+    return '—';
+  }
+};
+
+const formatDurationLabel = (seconds) => {
+  const secs = Number(seconds) || 0;
+  if (secs <= 0) return '—';
+  const mins = Math.floor(secs / 60);
+  const rem = secs % 60;
+  return mins > 0 ? `${mins}m ${rem}s` : `${rem}s`;
+};
+
+const statusBadgeMeta = (status) => {
+  if (status === 'completed') return { label: 'Completed', className: 'status-hired' };
+  if (status === 'in_progress') return { label: 'In Progress', className: 'status-round2' };
+  return { label: 'Ended Early', className: 'status-rejected' };
+};
 
 export default function InterviewHistory() {
   const navigate = useNavigate();
@@ -98,64 +76,152 @@ export default function InterviewHistory() {
       pageCtx.setPageLabel('MOCK INTERVIEWS');
     }
   }, [pageCtx]);
-  const [searchQuery, setSearchQuery]   = useState('');
-  const [currentPage, setCurrentPage]   = useState(1);
-  const [selectedRole, setSelectedRole]  = useState('all');
-  const [selectedDate, setSelectedDate]  = useState('thisMonth');
-  const [showRoleDD, setShowRoleDD]      = useState(false);
-  const [showDateDD, setShowDateDD]      = useState(false);
+
+  const [sessions, setSessions] = useState([]);
+  const [isLoading, setIsLoading] = useState(true);
+  const [deletingId, setDeletingId] = useState(null);
+
+  const [searchQuery, setSearchQuery] = useState('');
+  const [currentPage, setCurrentPage] = useState(1);
+  const [selectedRole, setSelectedRole] = useState('all');
+  const [selectedStatus, setSelectedStatus] = useState('all');
+  const [showRoleDD, setShowRoleDD] = useState(false);
+  const [showStatusDD, setShowStatusDD] = useState(false);
   const roleRef = useRef(null);
-  const dateRef = useRef(null);
+  const statusRef = useRef(null);
 
   useEffect(() => {
     const close = (e) => {
       if (roleRef.current && !roleRef.current.contains(e.target)) setShowRoleDD(false);
-      if (dateRef.current && !dateRef.current.contains(e.target)) setShowDateDD(false);
+      if (statusRef.current && !statusRef.current.contains(e.target)) setShowStatusDD(false);
     };
     document.addEventListener('mousedown', close);
     return () => document.removeEventListener('mousedown', close);
   }, []);
 
-  const activeRoleLabel = ROLE_OPTIONS.find(r => r.id === selectedRole)?.label || 'All Roles';
-  const activeDateLabel = DATE_OPTIONS.find(d => d.id === selectedDate)?.label || 'This Month';
+  useEffect(() => {
+    let cancelled = false;
+    setIsLoading(true);
+    fetchMockInterviewSessions()
+      .then((res) => {
+        if (!cancelled && Array.isArray(res?.sessions)) {
+          setSessions(res.sessions);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setSessions([]);
+      })
+      .finally(() => {
+        if (!cancelled) setIsLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
-  const filteredEvaluations = EVALUATIONS_DATA.filter((item) => {
-    const q = searchQuery.toLowerCase();
-    const matchSearch = item.candidateName.toLowerCase().includes(q) || item.jobRole.toLowerCase().includes(q);
+  const activeRoleLabel = ROLE_OPTIONS.find((r) => r.id === selectedRole)?.label || 'All Roles';
+  const activeStatusLabel = STATUS_OPTIONS.find((s) => s.id === selectedStatus)?.label || 'All Statuses';
+
+  const filteredSessions = sessions.filter((item) => {
+    const q = searchQuery.toLowerCase().trim();
+    const matchSearch =
+      !q ||
+      String(item.roleTitle || '').toLowerCase().includes(q) ||
+      String(item.sessionCode || '').toLowerCase().includes(q) ||
+      String(item.candidateName || '').toLowerCase().includes(q);
     const matchRole =
       selectedRole === 'all' ||
-      item.jobRole.toLowerCase().includes(ROLE_OPTIONS.find(r => r.id === selectedRole)?.label.split(' ')[0].toLowerCase() || '');
-    return matchSearch && matchRole;
+      item.roleId === selectedRole ||
+      String(item.roleTitle || '').toLowerCase().includes(selectedRole);
+    const matchStatus = selectedStatus === 'all' || item.status === selectedStatus;
+    return matchSearch && matchRole && matchStatus;
   });
+
+  const totalPages = Math.max(1, Math.ceil(filteredSessions.length / PAGE_SIZE));
+  const safePage = Math.min(currentPage, totalPages);
+  const pagedSessions = filteredSessions.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE);
+
+  const completedSessions = sessions.filter((s) => s.status === 'completed' && s.overallScore !== null);
+  const avgScore =
+    completedSessions.length > 0
+      ? (
+          completedSessions.reduce((sum, s) => sum + Number(s.overallScore || 0), 0) /
+          completedSessions.length
+        ).toFixed(1)
+      : '—';
+  const activeRoundsCount = sessions.filter((s) => s.status === 'in_progress').length;
 
   const handleNewInterview = () => {
     navigate('/candidate/mock-interviews/roleselection');
   };
 
-  const handleViewDetails = (item) => {
-    navigate('/candidate/mock-interviews/feedback', {
+  const handleResumeSession = (item) => {
+    navigate('/candidate/mock-interviews/session', {
       state: {
-        roleTitle: `${item.jobRole} Feedback`,
+        sessionId: item.sessionCode || item.id,
+        roleTitle: item.roleTitle,
         candidateName: item.candidateName,
-        score: item.score,
-        sessionId: `#INT-${99200 + item.id}`,
-        dateStr: item.date,
+        interviewMode: item.interviewMode,
       },
     });
   };
 
+  const handleViewDetails = (item) => {
+    navigate('/candidate/mock-interviews/feedback', {
+      state: {
+        roleTitle: item.roleTitle,
+        candidateName: item.candidateName,
+        score: item.overallScore,
+        evaluation: item.evaluation || null,
+        sessionId: item.sessionCode || `#INT-${item.id}`,
+        sessionNumericId: item.id,
+        dateStr: formatSessionDate(item.completedAt || item.updatedAt),
+      },
+    });
+  };
+
+  const handleDeleteSession = async (item) => {
+    if (!window.confirm(`Delete mock interview session ${item.sessionCode || item.id}?`)) {
+      return;
+    }
+    setDeletingId(item.id);
+    try {
+      await deleteMockInterviewSession(item.id);
+      setSessions((prev) => prev.filter((s) => s.id !== item.id));
+    } catch (err) {
+      console.warn('Could not delete session:', err.message);
+    } finally {
+      setDeletingId(null);
+    }
+  };
+
+  // Build SVG trend line points from up to 6 most recent completed sessions
+  const trendSessions = [...completedSessions].slice(0, 6).reverse();
+  const trendPoints = trendSessions.map((s, idx) => {
+    const x =
+      trendSessions.length === 1
+        ? 160
+        : Math.round(40 + (idx / (trendSessions.length - 1)) * 240);
+    const score = Math.max(0, Math.min(100, Number(s.overallScore) || 0));
+    const y = Math.round(145 - (score / 100) * 125);
+    return { x, y, label: formatSessionDate(s.completedAt || s.updatedAt).split(',')[0] };
+  });
+
+  const polylinePath =
+    trendPoints.length > 1
+      ? trendPoints.map((p, idx) => `${idx === 0 ? 'M' : 'L'} ${p.x},${p.y}`).join(' ')
+      : 'M 40,80 Q 120,60 200,50 T 280,35';
+
   return (
     <div className="interview-history-container">
-
-
       {/* Main Content Workspace */}
       <div className="history-main-content">
         {/* Page Header */}
         <div className="history-page-header">
           <div className="header-titles">
-            <h1 className="page-main-title">Interview History</h1>
+            <h1 className="page-main-title">Interview Session History</h1>
             <p className="page-sub-title">
-              Review past performance, scores, and candidate progression.
+              Resume in-progress mock interviews, review AI evaluation reports, and track score progression.
             </p>
           </div>
           <button type="button" className="new-interview-btn" onClick={handleNewInterview}>
@@ -164,18 +230,18 @@ export default function InterviewHistory() {
           </button>
         </div>
 
-        {/* 4 KPI Summary Cards */}
+        {/* KPI Summary Cards */}
         <div className="kpi-cards-grid">
           <div className="kpi-card">
             <div className="kpi-header">
-              <span className="kpi-label">TOTAL INTERVIEWS</span>
+              <span className="kpi-label">TOTAL SESSIONS</span>
               <div className="kpi-icon-box">
                 <Users size={16} />
               </div>
             </div>
             <div className="kpi-value-row">
-              <span className="kpi-value">1,284</span>
-              <span className="kpi-trend positive">+12%</span>
+              <span className="kpi-value">{sessions.length}</span>
+              <span className="kpi-trend positive">{completedSessions.length} completed</span>
             </div>
           </div>
 
@@ -187,20 +253,20 @@ export default function InterviewHistory() {
               </div>
             </div>
             <div className="kpi-value-row">
-              <span className="kpi-value">78.4</span>
-              <span className="kpi-trend positive">+5.2%</span>
+              <span className="kpi-value">{avgScore}</span>
+              <span className="kpi-trend positive">out of 100</span>
             </div>
           </div>
 
           <div className="kpi-card">
             <div className="kpi-header">
-              <span className="kpi-label">ACTIVE ROUNDS</span>
+              <span className="kpi-label">IN-PROGRESS SESSIONS</span>
               <div className="kpi-icon-box">
                 <Clock size={16} />
               </div>
             </div>
             <div className="kpi-value-row">
-              <span className="kpi-value">42</span>
+              <span className="kpi-value">{activeRoundsCount}</span>
             </div>
           </div>
         </div>
@@ -211,18 +277,24 @@ export default function InterviewHistory() {
             <Search size={16} className="search-icon" />
             <input
               type="text"
-              placeholder="Search by candidate or job role..."
+              placeholder="Search by job role or session code..."
               value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
+              onChange={(e) => {
+                setSearchQuery(e.target.value);
+                setCurrentPage(1);
+              }}
             />
           </div>
 
           <div className="filters-right-group">
-            {/* All Roles dropdown */}
+            {/* Roles dropdown */}
             <div className="filter-dropdown-wrap" ref={roleRef}>
               <div
                 className={`filter-dropdown ${showRoleDD ? 'open' : ''}`}
-                onClick={() => { setShowRoleDD(p => !p); setShowDateDD(false); }}
+                onClick={() => {
+                  setShowRoleDD((p) => !p);
+                  setShowStatusDD(false);
+                }}
               >
                 <Briefcase size={15} />
                 <span>{activeRoleLabel}</span>
@@ -230,11 +302,15 @@ export default function InterviewHistory() {
               </div>
               {showRoleDD && (
                 <ul className="fd-menu">
-                  {ROLE_OPTIONS.map(opt => (
+                  {ROLE_OPTIONS.map((opt) => (
                     <li
                       key={opt.id}
                       className={`fd-option ${selectedRole === opt.id ? 'active' : ''}`}
-                      onClick={() => { setSelectedRole(opt.id); setShowRoleDD(false); }}
+                      onClick={() => {
+                        setSelectedRole(opt.id);
+                        setShowRoleDD(false);
+                        setCurrentPage(1);
+                      }}
                     >
                       {opt.label}
                       {selectedRole === opt.id && <Check size={13} />}
@@ -244,96 +320,145 @@ export default function InterviewHistory() {
               )}
             </div>
 
-            {/* This Month dropdown */}
-            <div className="filter-dropdown-wrap" ref={dateRef}>
+            {/* Status dropdown */}
+            <div className="filter-dropdown-wrap" ref={statusRef}>
               <div
-                className={`filter-dropdown ${showDateDD ? 'open' : ''}`}
-                onClick={() => { setShowDateDD(p => !p); setShowRoleDD(false); }}
+                className={`filter-dropdown ${showStatusDD ? 'open' : ''}`}
+                onClick={() => {
+                  setShowStatusDD((p) => !p);
+                  setShowRoleDD(false);
+                }}
               >
-                <Calendar size={15} />
-                <span>{activeDateLabel}</span>
-                <ChevronDown size={14} className={`fd-chevron ${showDateDD ? 'rotated' : ''}`} />
+                <Filter size={15} />
+                <span>{activeStatusLabel}</span>
+                <ChevronDown size={14} className={`fd-chevron ${showStatusDD ? 'rotated' : ''}`} />
               </div>
-              {showDateDD && (
+              {showStatusDD && (
                 <ul className="fd-menu">
-                  {DATE_OPTIONS.map(opt => (
+                  {STATUS_OPTIONS.map((opt) => (
                     <li
                       key={opt.id}
-                      className={`fd-option ${selectedDate === opt.id ? 'active' : ''}`}
-                      onClick={() => { setSelectedDate(opt.id); setShowDateDD(false); }}
+                      className={`fd-option ${selectedStatus === opt.id ? 'active' : ''}`}
+                      onClick={() => {
+                        setSelectedStatus(opt.id);
+                        setShowStatusDD(false);
+                        setCurrentPage(1);
+                      }}
                     >
                       {opt.label}
-                      {selectedDate === opt.id && <Check size={13} />}
+                      {selectedStatus === opt.id && <Check size={13} />}
                     </li>
                   ))}
                 </ul>
               )}
             </div>
-
-
           </div>
         </div>
 
-
-
         {/* Workspace Layout Grid: Left Table & Right Analytics */}
         <div className="history-content-grid">
-          {/* Left Table Section */}
           <div className="evaluations-table-card">
             <div className="table-card-header">
-              <h3 className="card-heading">Recent Evaluations</h3>
+              <h3 className="card-heading">Mock Interview Sessions</h3>
             </div>
 
             <div className="table-responsive-wrapper">
               <table className="evaluations-table">
                 <thead>
                   <tr>
-                    <th>CANDIDATE</th>
+                    <th>SESSION</th>
                     <th>JOB ROLE</th>
-                    <th>INTERVIEW DATE</th>
+                    <th>DATE</th>
+                    <th>STATUS</th>
                     <th>SCORE</th>
-                    <th>ACTION</th>
+                    <th>ACTIONS</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {filteredEvaluations.map((item) => (
-                    <tr key={item.id}>
-                      <td>
-                        <div className="candidate-cell">
-                          <img
-                            src={item.avatar}
-                            alt={item.candidateName}
-                            className="candidate-avatar"
-                          />
-                          <span className="candidate-name-text">{item.candidateName}</span>
-                        </div>
-                      </td>
-                      <td className="role-text">{item.jobRole}</td>
-                      <td className="date-text">{item.date}</td>
-                      <td>
-                        <span className={`score-badge ${item.scoreClass || ''}`}>
-                          {item.score}
-                        </span>
-                      </td>
-
-                      <td>
-                        <button
-                          type="button"
-                          className="view-details-btn"
-                          onClick={() => handleViewDetails(item)}
-                        >
-                          View Details
-                        </button>
+                  {isLoading ? (
+                    <tr>
+                      <td colSpan={6} className="empty-sessions-cell">
+                        Loading your mock interview sessions...
                       </td>
                     </tr>
-                  ))}
+                  ) : pagedSessions.length === 0 ? (
+                    <tr>
+                      <td colSpan={6} className="empty-sessions-cell">
+                        No mock interview sessions found. Start a new mock interview to begin practicing.
+                      </td>
+                    </tr>
+                  ) : (
+                    pagedSessions.map((item) => {
+                      const badge = statusBadgeMeta(item.status);
+                      const hasScore = item.overallScore !== null && item.overallScore !== undefined;
+                      const scoreClass =
+                        hasScore && Number(item.overallScore) < 60 ? 'score-low' : '';
+                      return (
+                        <tr key={item.id}>
+                          <td>
+                            <div className="session-id-cell">
+                              <span className="session-code-text">{item.sessionCode}</span>
+                              <span className="session-mode-sub">
+                                {(item.interviewMode || 'text').toUpperCase()} &bull; {formatDurationLabel(item.durationSeconds)}
+                              </span>
+                            </div>
+                          </td>
+                          <td className="role-text">{item.roleTitle}</td>
+                          <td className="date-text">
+                            {formatSessionDate(item.completedAt || item.updatedAt || item.createdAt)}
+                          </td>
+                          <td>
+                            <span className={`session-status-pill ${badge.className}`}>
+                              {badge.label}
+                            </span>
+                          </td>
+                          <td>
+                            <span className={`score-badge ${scoreClass}`}>
+                              {hasScore ? item.overallScore : '—'}
+                            </span>
+                          </td>
+                          <td>
+                            <div className="session-row-actions">
+                              {item.status === 'in_progress' ? (
+                                <button
+                                  type="button"
+                                  className="view-details-btn resume-btn"
+                                  onClick={() => handleResumeSession(item)}
+                                >
+                                  <Play size={12} />
+                                  Resume
+                                </button>
+                              ) : (
+                                <button
+                                  type="button"
+                                  className="view-details-btn"
+                                  onClick={() => handleViewDetails(item)}
+                                >
+                                  View Report
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                className="session-delete-btn"
+                                title="Delete Session"
+                                disabled={deletingId === item.id}
+                                onClick={() => handleDeleteSession(item)}
+                              >
+                                <Trash2 size={14} />
+                              </button>
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })
+                  )}
                 </tbody>
               </table>
             </div>
 
             <div className="table-card-footer">
               <span className="showing-records-text">
-                Showing 1-{filteredEvaluations.length} of 124 interviews
+                Showing {pagedSessions.length} of {filteredSessions.length} sessions
               </span>
 
               <div className="pagination-controls">
@@ -341,36 +466,25 @@ export default function InterviewHistory() {
                   type="button"
                   className="page-btn"
                   onClick={() => setCurrentPage((p) => Math.max(p - 1, 1))}
-                  disabled={currentPage === 1}
+                  disabled={safePage === 1}
                 >
                   <ChevronLeft size={14} />
                 </button>
-                <button
-                  type="button"
-                  className={`page-btn ${currentPage === 1 ? 'active' : ''}`}
-                  onClick={() => setCurrentPage(1)}
-                >
-                  1
-                </button>
-                <button
-                  type="button"
-                  className={`page-btn ${currentPage === 2 ? 'active' : ''}`}
-                  onClick={() => setCurrentPage(2)}
-                >
-                  2
-                </button>
-                <button
-                  type="button"
-                  className={`page-btn ${currentPage === 3 ? 'active' : ''}`}
-                  onClick={() => setCurrentPage(3)}
-                >
-                  3
-                </button>
-                <span className="page-ellipsis">&hellip;</span>
+                {Array.from({ length: totalPages }, (_, idx) => idx + 1).map((pageNum) => (
+                  <button
+                    key={pageNum}
+                    type="button"
+                    className={`page-btn ${safePage === pageNum ? 'active' : ''}`}
+                    onClick={() => setCurrentPage(pageNum)}
+                  >
+                    {pageNum}
+                  </button>
+                ))}
                 <button
                   type="button"
                   className="page-btn"
-                  onClick={() => setCurrentPage((p) => p + 1)}
+                  onClick={() => setCurrentPage((p) => Math.min(p + 1, totalPages))}
+                  disabled={safePage === totalPages}
                 >
                   <ChevronRight size={14} />
                 </button>
@@ -380,85 +494,70 @@ export default function InterviewHistory() {
 
           {/* Right Analytics Panel */}
           <div className="analytics-right-panel">
-            {/* Performance Trend Card */}
             <div className="trend-card">
               <div className="trend-card-header">
                 <div className="trend-title-group">
                   <TrendingUp size={16} className="trend-header-icon" />
                   <h4>PERFORMANCE TREND</h4>
                 </div>
-                <p className="trend-subtitle">Candidate average score over last 6 months</p>
+                <p className="trend-subtitle">
+                  {trendPoints.length > 0
+                    ? `Score progression across your last ${trendPoints.length} completed session(s)`
+                    : 'Complete a mock interview session to plot your score trend'}
+                </p>
               </div>
 
-              {/* Area Chart SVG */}
               <div className="area-chart-wrapper">
                 <svg className="trend-svg" viewBox="0 0 320 160">
-                  <defs>
-                    <linearGradient id="goldGradient" x1="0" y1="0" x2="0" y2="1">
-                      <stop offset="0%" stopColor="#ffc107" stopOpacity="0.4" />
-                      <stop offset="100%" stopColor="#ffc107" stopOpacity="0.0" />
-                    </linearGradient>
-                  </defs>
-
-                  {/* Grid Lines */}
                   <line x1="30" y1="20" x2="300" y2="20" stroke="#252731" strokeDasharray="3 3" />
                   <text x="20" y="24" className="y-axis-label">100</text>
-
                   <line x1="30" y1="55" x2="300" y2="55" stroke="#252731" strokeDasharray="3 3" />
                   <text x="20" y="59" className="y-axis-label">75</text>
-
                   <line x1="30" y1="90" x2="300" y2="90" stroke="#252731" strokeDasharray="3 3" />
                   <text x="20" y="94" className="y-axis-label">50</text>
-
                   <line x1="30" y1="125" x2="300" y2="125" stroke="#252731" strokeDasharray="3 3" />
                   <text x="20" y="129" className="y-axis-label">25</text>
-
                   <line x1="30" y1="145" x2="300" y2="145" stroke="#252731" />
                   <text x="20" y="148" className="y-axis-label">0</text>
 
-                  {/* Filled Gradient Path */}
                   <path
-                    d="M 40,80 Q 80,60 120,70 T 200,35 T 280,25 L 280,145 L 40,145 Z"
-                    fill="url(#goldGradient)"
-                  />
-                  {/* Smooth Curve Line */}
-                  <path
-                    d="M 40,80 Q 80,60 120,70 T 200,35 T 280,25"
+                    d={polylinePath}
                     fill="none"
                     stroke="#ffc107"
                     strokeWidth="2.5"
+                    strokeDasharray={trendPoints.length === 0 ? '4 4' : undefined}
                   />
-
-                  {/* X Axis Labels */}
-                  <text x="40" y="158" className="x-axis-label">Jun</text>
-                  <text x="88" y="158" className="x-axis-label">Jul</text>
-                  <text x="136" y="158" className="x-axis-label">Aug</text>
-                  <text x="184" y="158" className="x-axis-label">Sep</text>
-                  <text x="232" y="158" className="x-axis-label">Oct</text>
-                  <text x="280" y="158" className="x-axis-label">Nov</text>
+                  {trendPoints.map((pt, idx) => (
+                    <g key={idx}>
+                      <circle cx={pt.x} cy={pt.y} r="4" fill="#ffc107" />
+                      <text x={pt.x} y="158" className="x-axis-label">
+                        {pt.label}
+                      </text>
+                    </g>
+                  ))}
                 </svg>
               </div>
 
               <div className="trend-stats-rows">
                 <div className="stat-subrow">
                   <div className="stat-sublabel-group">
-                    <span className="stat-sublabel">QUARTERLY AVG</span>
-                    <span className="stat-subval">82.1</span>
+                    <span className="stat-sublabel">COMPLETED SESSIONS</span>
+                    <span className="stat-subval">{completedSessions.length}</span>
                   </div>
-                  <span className="stat-badge-small positive">+14%</span>
+                  <span className="stat-badge-small positive">Tracked</span>
                 </div>
 
                 <div className="stat-subrow">
                   <div className="stat-sublabel-group">
-                    <span className="stat-sublabel">INDUSTRY BENCHMARK</span>
-                    <span className="stat-subval">74.5</span>
+                    <span className="stat-sublabel">AVERAGE SCORE</span>
+                    <span className="stat-subval">{avgScore}</span>
                   </div>
-                  <span className="stat-badge-small ahead">Ahead</span>
+                  <span className="stat-badge-small ahead">
+                    {avgScore !== '—' && Number(avgScore) >= 75 ? 'On Track' : 'Building'}
+                  </span>
                 </div>
               </div>
             </div>
-
-
           </div>
         </div>
       </div>
@@ -466,12 +565,12 @@ export default function InterviewHistory() {
       {/* Footer */}
       <footer className="history-footer">
         <span className="footer-copyright">
-          <strong>IntelliHire</strong> &copy; 2023 TalentGold Intelligence Platform. All rights reserved.
+          <strong>IntelliHire</strong> &copy; 2026 TalentGold Intelligence Platform. All rights reserved.
         </span>
         <div className="footer-links">
-          <button type="button" className="footer-link">Privacy Policy</button>
-          <button type="button" className="footer-link">Terms of Service</button>
-          <button type="button" className="footer-link">Support</button>
+          <button type="button" className="footer-link" onClick={handleNewInterview}>
+            Start Mock Interview
+          </button>
         </div>
       </footer>
     </div>

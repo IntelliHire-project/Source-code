@@ -227,6 +227,130 @@ export const generateMockInterviewQuestions = async (payload) => {
   return response.data;
 };
 
+/**
+ * Starts a new mock interview session (generates questions if omitted and opens the AI Agent).
+ * @param {object} payload - { roleId, roleTitle, category, jobDescription, jdAnalysis, questions, interviewMode, persona, focusType, difficulty, questionCount, candidateName }
+ * @returns {Promise<object>}
+ */
+export const startMockInterviewSession = async (payload) => {
+  const response = await apiInstance.post('/mock-interviews/sessions/start', payload);
+  return response.data;
+};
+
+/**
+ * Fetches mock interview sessions for the current candidate.
+ * @param {object} [params] - { status, roleId, search, page, limit }
+ * @returns {Promise<object>}
+ */
+export const fetchMockInterviewSessions = async (params = {}) => {
+  const response = await apiInstance.get('/mock-interviews/sessions', { params });
+  return response.data;
+};
+
+/**
+ * Retrieves a single mock interview session by numeric ID or sessionCode.
+ * @param {string|number} sessionId
+ * @returns {Promise<object>}
+ */
+export const getMockInterviewSessionById = async (sessionId) => {
+  const response = await apiInstance.get(`/mock-interviews/sessions/${encodeURIComponent(sessionId)}`);
+  return response.data;
+};
+
+/**
+ * Autosaves session progress (responses, currentQuestionIndex, durationSeconds, interviewMode, persona).
+ * @param {string|number} sessionId
+ * @param {object} progressData
+ * @returns {Promise<object>}
+ */
+export const saveMockInterviewSessionProgress = async (sessionId, progressData) => {
+  const response = await apiInstance.patch(
+    `/mock-interviews/sessions/${encodeURIComponent(sessionId)}`,
+    progressData
+  );
+  return response.data;
+};
+
+/**
+ * Submits a candidate answer turn to the AI Agent for an active session.
+ * @param {string|number} sessionId
+ * @param {object} turnData - { answer, questionIndex, durationSeconds, evaluateAnswer }
+ * @returns {Promise<object>}
+ */
+export const submitMockInterviewSessionTurn = async (sessionId, turnData) => {
+  const response = await apiInstance.post(
+    `/mock-interviews/sessions/${encodeURIComponent(sessionId)}/respond`,
+    turnData
+  );
+  return response.data;
+};
+
+/**
+ * Requests a contextual coaching hint from the AI Agent for the active session question.
+ * @param {string|number} sessionId
+ * @param {object} [hintParams] - { questionIndex, partialAnswer }
+ * @returns {Promise<object>}
+ */
+export const requestMockInterviewSessionHint = async (sessionId, hintParams = {}) => {
+  const response = await apiInstance.post(
+    `/mock-interviews/sessions/${encodeURIComponent(sessionId)}/hint`,
+    hintParams
+  );
+  return response.data;
+};
+
+/**
+ * Completes and evaluates a mock interview session via the AI Agent.
+ * @param {string|number} sessionId
+ * @param {object} [completionData] - { responses, durationSeconds }
+ * @returns {Promise<object>}
+ */
+export const completeMockInterviewSession = async (sessionId, completionData = {}) => {
+  const response = await apiInstance.post(
+    `/mock-interviews/sessions/${encodeURIComponent(sessionId)}/complete`,
+    completionData
+  );
+  return response.data;
+};
+
+/**
+ * Ends an active mock interview session early without full evaluation.
+ * @param {string|number} sessionId
+ * @param {object} [data] - { responses, durationSeconds, currentQuestionIndex }
+ * @returns {Promise<object>}
+ */
+export const abandonMockInterviewSession = async (sessionId, data = {}) => {
+  const response = await apiInstance.post(
+    `/mock-interviews/sessions/${encodeURIComponent(sessionId)}/abandon`,
+    data
+  );
+  return response.data;
+};
+
+/**
+ * Loads or refreshes JD-based questions into an active mock interview session.
+ * @param {string|number} sessionId
+ * @param {object} [payload] - { jdId, jobDescription, roleId, roleTitle, focusType, difficulty, questionCount, excludeDescriptions, variantSeed }
+ * @returns {Promise<object>}
+ */
+export const loadJdQuestionsIntoSession = async (sessionId, payload = {}) => {
+  const response = await apiInstance.post(
+    `/mock-interviews/sessions/${encodeURIComponent(sessionId)}/load-jd-questions`,
+    payload
+  );
+  return response.data;
+};
+
+/**
+ * Deletes a mock interview session.
+ * @param {string|number} sessionId
+ * @returns {Promise<object>}
+ */
+export const deleteMockInterviewSession = async (sessionId) => {
+  const response = await apiInstance.delete(`/mock-interviews/sessions/${encodeURIComponent(sessionId)}`);
+  return response.data;
+};
+
 
 
 
