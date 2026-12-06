@@ -61,6 +61,37 @@ describe("generateCVInsights", () => {
     expect(prompt).toContain("Do not analyze the entire CV unless asked.");
   });
 
+  test.each([
+    ["insights", "generateCVInsights", { text: JSON.stringify({ strengths: [], weaknesses: [], suggestions: [], presentKeywords: [] }) }],
+    ["chat", "chatWithCVAssistant", { text: "Highlight your React work." }],
+  ])("%s tries Flash Lite first and falls back to Flash", async (_, method, response) => {
+    const originalModel = process.env.GEMINI_MODEL;
+    delete process.env.GEMINI_MODEL;
+    let generate;
+    try {
+      jest.isolateModules(() => {
+        generate = require("../../services/geminiService")[method];
+      });
+    } finally {
+      if (originalModel === undefined) delete process.env.GEMINI_MODEL;
+      else process.env.GEMINI_MODEL = originalModel;
+    }
+    process.env.GEMINI_API_KEY = "test-key";
+    mockGenerateContent.mockRejectedValueOnce(Object.assign(new Error("Rate limited"), { status: 429 }));
+    mockGenerateContent.mockResolvedValueOnce(response);
+    const warn = jest.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      await generate(input);
+      expect(mockGenerateContent.mock.calls.map(([options]) => options.model)).toEqual([
+        "gemini-3.1-flash-lite",
+        "gemini-3.8-flash",
+      ]);
+    } finally {
+      warn.mockRestore();
+      mockGenerateContent.mockReset();
+    }
+  });
+
   test("chat fails rather than producing a generic reply without an AI service", async () => {
     delete process.env.GEMINI_API_KEY;
     await expect(chatWithCVAssistant(input)).rejects.toMatchObject({ status: 503 });

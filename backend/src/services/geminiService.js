@@ -25,8 +25,14 @@ const FALLBACK_MODELS = [
   'gemini-flash-latest',
 ].filter(Boolean);
 
-const callWithModelFallback = async (client, generateOptions) => {
-  for (const model of FALLBACK_MODELS) {
+const CV_FALLBACK_MODELS = [...new Set([
+  process.env.GEMINI_MODEL,
+  'gemini-3.1-flash-lite',
+  ...FALLBACK_MODELS,
+].filter(Boolean))];
+
+const callWithModelFallback = async (client, generateOptions, models = FALLBACK_MODELS) => {
+  for (const model of models) {
     generateOptions.config?.abortSignal?.throwIfAborted();
     try {
       const response = await client.models.generateContent({
@@ -96,7 +102,7 @@ No job description was provided, so do not infer missing job keywords or assign 
   const response = await callWithModelFallback(client, {
     contents: prompt,
     config: { responseMimeType: 'application/json' },
-  });
+  }, CV_FALLBACK_MODELS);
   const parsed = JSON.parse((response?.text || '').replace(/```json/gi, '').replace(/```/g, '').trim());
   if (!Array.isArray(parsed.strengths) || !parsed.strengths.every((item) => typeof item === 'string') ||
       !Array.isArray(parsed.weaknesses) || !parsed.weaknesses.every((item) => typeof item === 'string') ||
@@ -140,7 +146,7 @@ CV data, conversation history, and candidate question:
 ${JSON.stringify(input)}
 `;
 
-  const response = await callWithModelFallback(client, { contents: prompt, config: { abortSignal: signal } });
+  const response = await callWithModelFallback(client, { contents: prompt, config: { abortSignal: signal } }, CV_FALLBACK_MODELS);
   const reply = response?.text?.trim();
   if (!reply) {
     const error = new Error('The CV assistant returned an empty response.');
