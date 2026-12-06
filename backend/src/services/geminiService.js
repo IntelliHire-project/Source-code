@@ -23,6 +23,7 @@ const FALLBACK_MODELS = [
 
 const callWithModelFallback = async (client, generateOptions) => {
   for (const model of FALLBACK_MODELS) {
+    generateOptions.config?.abortSignal?.throwIfAborted();
     try {
       const response = await client.models.generateContent({
         ...generateOptions,
@@ -30,6 +31,7 @@ const callWithModelFallback = async (client, generateOptions) => {
       });
       return response;
     } catch (err) {
+      generateOptions.config?.abortSignal?.throwIfAborted();
       const status = Number(err?.status || err?.statusCode);
       const message = typeof err?.message === 'string' ? err.message : '';
       let reason = '';
@@ -112,7 +114,7 @@ No job description was provided, so do not infer missing job keywords or assign 
  * @param {object} input Prepared CV data, question, and conversation history
  * @returns {Promise<string>}
  */
-const chatWithCVAssistant = async (input) => {
+const chatWithCVAssistant = async (input, signal) => {
   const client = getAIClient();
 
   if (!client) {
@@ -134,7 +136,7 @@ CV data, conversation history, and candidate question:
 ${JSON.stringify(input)}
 `;
 
-  const response = await callWithModelFallback(client, { contents: prompt });
+  const response = await callWithModelFallback(client, { contents: prompt, config: { abortSignal: signal } });
   const reply = response?.text?.trim();
   if (!reply) {
     const error = new Error('The CV assistant returned an empty response.');

@@ -23,6 +23,7 @@
 - **Interactive Dashboard:** Real-time visibility into active applications, recruitment stages, upcoming interviews, and skill assessments.
 - **AI-Powered CV Parsing:** Upload any PDF CV; the system extracts layout, contact information, social links (LinkedIn, GitHub), work history, education, and technical skills automatically.
 - **CV Profile Management:** Maintain and switch between multiple active resumes, fine-tune extracted credentials, and manage personal portfolio profiles.
+- **CV Insights Assistant:** Ask questions about a selected CV. Chat requests time out after 45 seconds with a message to try again.
 - **Job Discovery & 1-Click Application:** Search, filter, and apply for open vacancies with immediate feedback and application status tracking.
 - **AI Mock Interview Simulator:** Practice domain-specific behavioral and technical interviews with AI-generated role questions, instant speech/text feedback, performance scoring, and historical analytics.
 - **Technical Assessments:** Complete vacancy-linked timed tests and review comprehensive skill reports.

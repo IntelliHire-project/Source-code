@@ -74,6 +74,19 @@ describe('CV insights', () => {
     log.mockRestore();
   });
 
+  test('shows a clear message when the assistant request times out', async () => {
+    getCandidateCVs.mockResolvedValue({ cvs: [{ id: 5, cv_name: 'Resume.pdf', is_active: true }] });
+    getCVInsightsApi.mockResolvedValue({ insights: { strengths: [], weaknesses: [], suggestions: [], presentKeywords: [], missingKeywords: [] } });
+    chatWithCVApi.mockRejectedValue({ response: { status: 504, data: 'Gateway Timeout' } });
+    const log = jest.spyOn(console, 'error').mockImplementation(() => {});
+    renderPage();
+    await screen.findByText('Resume.pdf');
+    fireEvent.change(screen.getByPlaceholderText('Ask about your CV...'), { target: { value: 'Improve my summary' } });
+    fireEvent.click(screen.getByLabelText('Send message'));
+    expect(await screen.findByText('The CV assistant took too long to respond. Please try again.')).toBeTruthy();
+    log.mockRestore();
+  });
+
   test('keeps long replies visible while limiting the history sent with the next question', async () => {
     getCandidateCVs.mockResolvedValue({ cvs: [{ id: 5, cv_name: 'Resume.pdf', is_active: true }] });
     getCVInsightsApi.mockResolvedValue({ insights: { strengths: [], weaknesses: [], suggestions: [], presentKeywords: [], missingKeywords: [] } });

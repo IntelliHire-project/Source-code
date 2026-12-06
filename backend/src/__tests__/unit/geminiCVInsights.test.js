@@ -72,6 +72,19 @@ describe("generateCVInsights", () => {
     await expect(chatWithCVAssistant(input)).rejects.toMatchObject({ status: 502 });
   });
 
+  test("stops model fallback when a chat request is cancelled", async () => {
+    process.env.GEMINI_API_KEY = "test-key";
+    const controller = new AbortController();
+    const error = new Error("Chat timed out");
+    mockGenerateContent.mockImplementationOnce(async ({ config }) => {
+      expect(config.abortSignal).toBe(controller.signal);
+      controller.abort(error);
+      throw error;
+    });
+    await expect(chatWithCVAssistant(input, controller.signal)).rejects.toBe(error);
+    expect(mockGenerateContent).toHaveBeenCalledTimes(1);
+  });
+
   test.each([
     ["insights", generateCVInsights],
     ["chat", chatWithCVAssistant],

@@ -5,6 +5,8 @@ const { buildCVInsightsInput } = require("../services/cvInsightsInput");
 const { generateCVInsights, chatWithCVAssistant } = require("../services/geminiService");
 const { successResponse, errorResponse } = require("../utils/response");
 
+const CHAT_TIMEOUT_MS = 45_000;
+
 const getCVSourceHash = (cv, text) =>
   createHash("sha256").update(JSON.stringify([cv.cv_url || "", text])).digest("hex");
 
@@ -92,35 +94,58 @@ const chatWithCV = async (req, res, next) => {
       return errorResponse(res, "Invalid chat history.", 400);
     }
 
-    const candidate = await candidateModel.findCandidateByUserId(req.user.id);
-    if (!candidate) {
-      return errorResponse(res, "Candidate profile not found.", 404);
+    const controller = new AbortController();
+    const timeoutError = new Error("The CV assistant took too long to respond. Please try again.");
+    timeoutError.status = 504;
+    let timer;
+
+    try {
+      const request = (async () => {
+        const candidate = await candidateModel.findCandidateByUserId(req.user.id);
+        controller.signal.throwIfAborted();
+        if (!candidate) {
+          return errorResponse(res, "Candidate profile not found.", 404);
+        }
+
+        const cv = await candidateModel.findCVById(cvId, candidate.id);
+        controller.signal.throwIfAborted();
+        if (!cv) {
+          return errorResponse(res, "CV not found.", 404);
+        }
+
+        let cvText = cv.raw_text;
+        if (!cvText && cv.cv_url) {
+          cvText = await extractTextFromUrl(cv.cv_url, controller.signal);
+          controller.signal.throwIfAborted();
+          if (cvText) {
+            await candidateModel.updateCVRawText(cv.id, candidate.id, cvText);
+            controller.signal.throwIfAborted();
+          }
+        }
+
+        const input = await buildCVInsightsInput(cvText, candidate, {
+          message: message.trim(),
+          history: history.map(({ role, text }) => ({ role, text })),
+        }, controller.signal);
+        controller.signal.throwIfAborted();
+        const reply = await chatWithCVAssistant(input, controller.signal);
+        controller.signal.throwIfAborted();
+
+        return successResponse(res, "Chat response generated successfully.", {
+          reply,
+          cvId: cv.id,
+        });
+      })();
+      const timeout = new Promise((_, reject) => {
+        timer = setTimeout(() => {
+          controller.abort(timeoutError);
+          reject(timeoutError);
+        }, CHAT_TIMEOUT_MS);
+      });
+      return await Promise.race([request, timeout]);
+    } finally {
+      clearTimeout(timer);
     }
-
-    const cv = await candidateModel.findCVById(cvId, candidate.id);
-    if (!cv) {
-      return errorResponse(res, "CV not found.", 404);
-    }
-
-    // Ensure raw text is available
-    let cvText = cv.raw_text;
-    if (!cvText && cv.cv_url) {
-      cvText = await extractTextFromUrl(cv.cv_url);
-      if (cvText) {
-        await candidateModel.updateCVRawText(cv.id, candidate.id, cvText);
-      }
-    }
-
-    const input = await buildCVInsightsInput(cvText, candidate, {
-      message: message.trim(),
-      history: history.map(({ role, text }) => ({ role, text })),
-    });
-    const reply = await chatWithCVAssistant(input);
-
-    return successResponse(res, "Chat response generated successfully.", {
-      reply,
-      cvId: cv.id,
-    });
   } catch (error) {
     next(error);
   }

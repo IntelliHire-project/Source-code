@@ -500,7 +500,9 @@ function CVInsights() {
       console.error('CV assistant request failed:', err);
       setFeedback({
         type: 'error',
-        message: err.response?.data?.message || 'The CV assistant is unavailable. Please try again.',
+        message: err.response?.status === 504
+          ? 'The CV assistant took too long to respond. Please try again.'
+          : err.response?.data?.message || 'The CV assistant is unavailable. Please try again.',
       });
     } finally {
       if (requestId === chatRequestRef.current) setIsChatTyping(false);

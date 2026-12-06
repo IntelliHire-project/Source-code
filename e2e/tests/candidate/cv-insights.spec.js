@@ -220,6 +220,19 @@ test.describe('Candidate CV Insights — Frontend UI & Interactions', () => {
     await expect(aiMessages.last()).toBeVisible({ timeout: 10_000 });
   });
 
+  test('should explain when the CV Assistant times out', async ({ page }) => {
+    // Simulate a gateway timeout and check the message shown to the candidate.
+    await page.route('**/api/auth/candidate/cvs/*/chat', async (route) => {
+      await route.fulfill({ status: 504, contentType: 'text/html', body: 'Gateway Timeout' });
+    });
+    await loginAndNavigateToInsights(page);
+    await page.locator('.chat-panel__input').fill('Review my CV');
+    await page.locator('.chat-panel__send-btn').click();
+    await expect(page.locator('.cv-insights__alert--error'))
+      .toContainText('The CV assistant took too long to respond. Please try again.');
+    await expect(page.locator('.chat-message--ai')).toHaveCount(1);
+  });
+
   test('should populate input and prompt when clicking a suggestion chip', async ({ page }) => {
     await loginAndNavigateToInsights(page);
 
