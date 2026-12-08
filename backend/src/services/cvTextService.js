@@ -23,15 +23,15 @@ const extractTextFromBuffer = async (buffer) => {
  * @param {string} url
  * @returns {Promise<string>}
  */
-const extractTextFromUrl = async (url) => {
+const extractTextFromUrl = async (url, signal) => {
   return new Promise((resolve) => {
     try {
       if (!url) return resolve('');
       const client = url.startsWith('https') ? https : http;
-      client.get(url, (res) => {
+      client.get(url, { signal }, (res) => {
         // Handle potential redirects (e.g. HTTP 301, 302)
         if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
-          return resolve(extractTextFromUrl(res.headers.location));
+          return resolve(extractTextFromUrl(res.headers.location, signal));
         }
         if (res.statusCode !== 200) {
           console.warn(`Failed to fetch PDF from URL, status code: ${res.statusCode}`);

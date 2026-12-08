@@ -115,7 +115,6 @@ export function InsightList({ type, items, presentKeywords, missingKeywords }) {
       {items.map((item, i) => {
         const isSuggestion = type === 'suggestions';
         const itemText = isSuggestion ? item.text : item;
-        const itemLink = isSuggestion ? item.link : null;
 
         let icon;
         if (type === 'strengths') {
@@ -138,9 +137,6 @@ export function InsightList({ type, items, presentKeywords, missingKeywords }) {
             <div className={`insight-item__icon ${iconClass}`}>{icon}</div>
             <div className="insight-item__text">
               <span>{itemText}</span>
-              {itemLink && (
-                <button className="insight-item__link">{itemLink}</button>
-              )}
             </div>
           </div>
         );
@@ -500,7 +496,9 @@ function CVInsights() {
       console.error('CV assistant request failed:', err);
       setFeedback({
         type: 'error',
-        message: err.response?.data?.message || 'The CV assistant is unavailable. Please try again.',
+        message: err.response?.status === 504
+          ? 'The CV assistant took too long to respond. Please try again.'
+          : err.response?.data?.message || 'The CV assistant is unavailable. Please try again.',
       });
     } finally {
       if (requestId === chatRequestRef.current) setIsChatTyping(false);
@@ -636,7 +634,7 @@ function CVInsights() {
           <div className="cv-insights__analysis-header">
             <Sparkles size={20} className="cv-insights__analysis-header-icon" />
             <h2>AI Analysis</h2>
-            <span className="cv-insights__analysis-header-badge">POWERED BY INTELLI·AI</span>
+            <span className="cv-insights__analysis-header-badge">POWERED BY GOOGLE GEMINI</span>
           </div>
 
           <div className="cv-insights__tabs">

@@ -1,14 +1,15 @@
 /**
- * End-to-end and integration test suite for the IntelliHire CV Insights feature.
- * Validates document switching, ATS analysis display, file upload constraints,
- * conversational AI assistant, and backend API security.
+ * Tests CV Insights, the CV Assistant, and the related API.
+ * UI tests use sample responses; the live AI tests use real services.
  */
 
 const { test, expect } = require('@playwright/test');
+const fs = require('fs');
+const path = require('path');
 const { DEMO_CANDIDATE_EMAIL, DEMO_CANDIDATE_PASSWORD, BASE_URL } = require('../helpers/api');
 
 /**
- * Signs in as a candidate and navigates to the CV Insights page.
+ * Sign in with the demo candidate and open CV Insights.
  */
 async function loginAndNavigateToInsights(page) {
   await page.goto('/signin');
@@ -23,22 +24,85 @@ async function loginAndNavigateToInsights(page) {
 }
 
 /**
- * Obtains a candidate JWT token directly via REST API for API-level assertions.
+ * Wait for the initial analysis to finish before checking another message.
  */
-async function getCandidateToken() {
+async function waitForInitialAnalysisToSettle(page) {
+  // The loading indicator may have already disappeared.
+  await page
+    .locator('.cv-insights__skeleton')
+    .first()
+    .waitFor({ state: 'visible', timeout: 5_000 })
+    .catch(() => {});
+
+  await expect(page.locator('.cv-insights__skeleton')).toHaveCount(0, { timeout: 15_000 });
+}
+
+/**
+ * Return sample insights so UI checks do not depend on AI availability.
+ */
+async function stubCVInsightsApi(page, insightsOverrides = {}) {
+  const insights = {
+    strengths: ['Demonstrates measurable impact in previous engineering roles.'],
+    weaknesses: ['CV lacks a dedicated professional summary section.'],
+    suggestions: [
+      { text: 'Add a concise professional summary at the top of the CV.' },
+    ],
+    presentKeywords: ['JavaScript', 'React', 'Node.js'],
+    missingKeywords: [],
+    ...insightsOverrides,
+  };
+
+  await page.route('**/api/auth/candidate/cvs/*/insights*', async (route) => {
+    if (route.request().method() !== 'GET') {
+      await route.continue();
+      return;
+    }
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        working: true,
+        message: 'Stubbed CV insights for deterministic UI rendering.',
+        insights,
+        cvId: 1,
+        cached: false,
+      }),
+    });
+  });
+}
+
+/**
+ * Sign in through the API and get a token for backend tests.
+ */
+async function getCandidateToken(email = DEMO_CANDIDATE_EMAIL, password = DEMO_CANDIDATE_PASSWORD) {
   const res = await fetch(`${BASE_URL}/auth/login`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
-      email: DEMO_CANDIDATE_EMAIL,
-      password: DEMO_CANDIDATE_PASSWORD,
+      email,
+      password,
     }),
   });
+  expect(res.ok, `Candidate login failed with HTTP ${res.status}`).toBe(true);
   const data = await res.json();
+  expect(data.token).toBeTruthy();
   return data.token;
 }
 
 test.describe('Candidate CV Insights — Frontend UI & Interactions', () => {
+  // Use two sample CVs and sample insights to test the page without changing an account.
+  test.beforeEach(async ({ page }) => {
+    await page.route('**/api/auth/candidate/cvs', async (route) => {
+      if (route.request().method() !== 'GET') return route.continue();
+      await route.fulfill({
+        json: { cvs: [
+          { id: 42, cv_name: 'First.pdf', is_active: true },
+          { id: 43, cv_name: 'Second.pdf', is_active: false },
+        ] },
+      });
+    });
+    await stubCVInsightsApi(page);
+  });
 
   test('should load CV Insights page with toolbar, AI analysis panel, and chat assistant', async ({ page }) => {
     await loginAndNavigateToInsights(page);
@@ -48,7 +112,7 @@ test.describe('Candidate CV Insights — Frontend UI & Interactions', () => {
     await expect(page.locator('.cv-insights__upload-btn')).toBeVisible();
 
     await expect(page.getByRole('heading', { name: 'AI Analysis' })).toBeVisible();
-    await expect(page.locator('.cv-insights__analysis-header-badge')).toContainText('POWERED BY INTELLI·AI');
+    await expect(page.locator('.cv-insights__analysis-header-badge')).toContainText('POWERED BY GOOGLE GEMINI');
 
     await expect(page.getByRole('heading', { name: 'Ask the CV Assistant' })).toBeVisible();
     await expect(page.locator('.chat-panel__input')).toBeVisible();
@@ -68,6 +132,7 @@ test.describe('Candidate CV Insights — Frontend UI & Interactions', () => {
     const optionCount = await options.count();
     expect(optionCount).toBeGreaterThan(0);
 
+    // This checks the page selection, not the account's active CV.
     if (optionCount > 1) {
       const secondOptionName = await options.nth(1).locator('.cv-insights__cv-option-name').textContent();
       await options.nth(1).click();
@@ -91,45 +156,33 @@ test.describe('Candidate CV Insights — Frontend UI & Interactions', () => {
   });
 
   test('should switch between analysis tabs and render corresponding insight items', async ({ page }) => {
+    await stubCVInsightsApi(page);
     await loginAndNavigateToInsights(page);
 
-    // Strengths tab is active by default
+    // Check each tab displays the sample insights.
     const strengthsTab = page.locator('.cv-insights__tab', { hasText: 'Strengths' });
     await expect(strengthsTab).toHaveClass(/cv-insights__tab--active/);
     await expect(page.locator('.insight-item').first()).toBeVisible();
 
-    // Weaknesses tab
     const weaknessesTab = page.locator('.cv-insights__tab', { hasText: 'Weaknesses' });
     await weaknessesTab.click();
     await expect(weaknessesTab).toHaveClass(/cv-insights__tab--active/);
     await expect(page.locator('.insight-item__icon--weakness').first()).toBeVisible();
 
-    // Suggestions tab
     const suggestionsTab = page.locator('.cv-insights__tab', { hasText: 'Suggestions' });
     await suggestionsTab.click();
     await expect(suggestionsTab).toHaveClass(/cv-insights__tab--active/);
     await expect(page.locator('.insight-item__icon--suggestion').first()).toBeVisible();
+    await expect(page.locator('.insight-item__text').first()).toHaveText('Add a concise professional summary at the top of the CV.');
 
-    // Keyword Gaps tab
     const keywordsTab = page.locator('.cv-insights__tab', { hasText: 'Keyword Gaps' });
     await keywordsTab.click();
     await expect(keywordsTab).toHaveClass(/cv-insights__tab--active/);
 
     await expect(page.locator('.tag-pill--present').first()).toBeVisible();
-    await expect(page.locator('.tag-pill--missing').first()).toBeVisible();
-  });
-
-  test('should render interactive CTA links in suggestions tab', async ({ page }) => {
-    await loginAndNavigateToInsights(page);
-
-    const suggestionsTab = page.locator('.cv-insights__tab', { hasText: 'Suggestions' });
-    await suggestionsTab.click();
-
-    const actionLinks = page.locator('.insight-item__link');
-    const linkCount = await actionLinks.count();
-    expect(linkCount).toBeGreaterThan(0);
-
-    await expect(actionLinks.first()).toBeEnabled();
+    // Without a job description, no missing keywords are shown.
+    await expect(page.locator('.insight-keywords__label', { hasText: 'Job-specific keyword gaps require a job description' })).toBeVisible();
+    await expect(page.locator('.tag-pill--missing')).toHaveCount(0);
   });
 
   test('should display validation error when uploading non-PDF file', async ({ page }) => {
@@ -150,7 +203,10 @@ test.describe('Candidate CV Insights — Frontend UI & Interactions', () => {
   test('should reject files exceeding 5MB limit with exact error message', async ({ page }) => {
     await loginAndNavigateToInsights(page);
 
-    // Buffer slightly over 5MB limit
+    // Finish the initial analysis before checking the upload error.
+    await waitForInitialAnalysisToSettle(page);
+
+    // Create a file larger than the 5 MB limit.
     const largeBuffer = Buffer.alloc(5.5 * 1024 * 1024);
     const fileInput = page.locator('.cv-insights__file-input');
 
@@ -183,9 +239,17 @@ test.describe('Candidate CV Insights — Frontend UI & Interactions', () => {
   });
 
   test('should successfully upload a valid PDF and update active analysis', async ({ page }) => {
+    // Simulate upload success without adding a CV to the demo account.
+    await page.route('**/api/auth/candidate/cvs', async (route) => {
+      if (route.request().method() !== 'POST') return route.fallback();
+      await route.fulfill({
+        status: 201,
+        json: { cv: { id: 44, cv_name: 'Test_CV.pdf', is_active: true } },
+      });
+    });
     await loginAndNavigateToInsights(page);
 
-    const testPdfName = `Test_CV_${Date.now()}.pdf`;
+    const testPdfName = 'Test_CV.pdf';
     const dummyPdfBuffer = Buffer.from('%PDF-1.4\n%âãÏÓ\n1 0 obj\n<<>>\nendobj\ntrailer\n<<>>\n%%EOF\n');
 
     const fileInput = page.locator('.cv-insights__file-input');
@@ -203,6 +267,10 @@ test.describe('Candidate CV Insights — Frontend UI & Interactions', () => {
   });
 
   test('should send a question to the CV Assistant and receive response', async ({ page }) => {
+    // Use a sample reply to check the question sent and the reply shown.
+    await page.route('**/api/auth/candidate/cvs/*/chat', async (route) => {
+      await route.fulfill({ json: { reply: 'Consider highlighting your relevant skills.' } });
+    });
     await loginAndNavigateToInsights(page);
 
     const input = page.locator('.chat-panel__input');
@@ -212,15 +280,52 @@ test.describe('Candidate CV Insights — Frontend UI & Interactions', () => {
 
     await input.fill('How can I optimize this CV for an ATS scanner?');
     await expect(sendBtn).toBeEnabled();
+    const requestPromise = page.waitForRequest((request) =>
+      request.method() === 'POST' && request.url().endsWith('/api/auth/candidate/cvs/42/chat')
+    );
     await sendBtn.click();
+    const request = await requestPromise;
+    expect(request.postDataJSON()).toEqual({
+      message: 'How can I optimize this CV for an ATS scanner?',
+      history: [{ role: 'ai', text: "Hi! I'm your CV assistant. Ask me anything about improving your CV." }],
+    });
 
     await expect(page.locator('.chat-message--user').last()).toContainText('How can I optimize this CV for an ATS scanner?');
 
     const aiMessages = page.locator('.chat-message--ai');
-    await expect(aiMessages.last()).toBeVisible({ timeout: 10_000 });
+    await expect(aiMessages).toHaveCount(2);
+    await expect(aiMessages.last()).toHaveText('Consider highlighting your relevant skills.');
+  });
+
+  test('should show an error when the CV Assistant is unavailable', async ({ page }) => {
+    // Simulate a service failure and check that no new AI reply appears.
+    await page.route('**/api/auth/candidate/cvs/*/chat', async (route) => {
+      await route.fulfill({ status: 503, json: { message: 'AI service unavailable.' } });
+    });
+    await loginAndNavigateToInsights(page);
+    await page.locator('.chat-panel__input').fill('Review my CV');
+    await page.locator('.chat-panel__send-btn').click();
+    await expect(page.locator('.cv-insights__alert--error')).toContainText('AI service unavailable.');
+    await expect(page.locator('.chat-message--ai')).toHaveCount(1);
+  });
+
+  test('should explain when the CV Assistant times out', async ({ page }) => {
+    // Simulate a gateway timeout and check the message shown to the candidate.
+    await page.route('**/api/auth/candidate/cvs/*/chat', async (route) => {
+      await route.fulfill({ status: 504, contentType: 'text/html', body: 'Gateway Timeout' });
+    });
+    await loginAndNavigateToInsights(page);
+    await page.locator('.chat-panel__input').fill('Review my CV');
+    await page.locator('.chat-panel__send-btn').click();
+    await expect(page.locator('.cv-insights__alert--error'))
+      .toContainText('The CV assistant took too long to respond. Please try again.');
+    await expect(page.locator('.chat-message--ai')).toHaveCount(1);
   });
 
   test('should populate input and prompt when clicking a suggestion chip', async ({ page }) => {
+    await page.route('**/api/auth/candidate/cvs/*/chat', async (route) => {
+      await route.fulfill({ json: { reply: 'Consider highlighting your relevant skills.' } });
+    });
     await loginAndNavigateToInsights(page);
 
     const chip = page.locator('.chat-panel__chip').first();
@@ -239,6 +344,7 @@ test.describe('Candidate CV Insights — Frontend UI & Interactions', () => {
 });
 
 test.describe('Candidate CV Insights — Backend API & Security', () => {
+  // These tests call the real backend without generating AI responses.
 
   let candidateToken;
 
@@ -270,51 +376,6 @@ test.describe('Candidate CV Insights — Backend API & Security', () => {
     expect(data?.message || data?.error).toBeDefined();
   });
 
-  test('should return valid insight schema and utilize database caching on repeated request', async () => {
-    test.setTimeout(60_000);
-
-    const cvsRes = await fetch(`${BASE_URL}/auth/candidate/cvs`, {
-      headers: { Authorization: `Bearer ${candidateToken}` },
-    });
-
-    if (!cvsRes.ok) {
-      test.skip('No CVs available in test DB to verify API insights caching.');
-      return;
-    }
-
-    const cvsData = await cvsRes.json();
-    const cvList = cvsData?.cvs || cvsData?.data?.cvs || [];
-    if (cvList.length === 0) {
-      test.skip('No uploaded CV found for demo candidate; skipping caching test.');
-      return;
-    }
-
-    const targetCv = cvList.find((c) => c.insights) || cvList[0];
-    const targetCvId = targetCv.id;
-
-    // Initial request
-    const res1 = await fetch(`${BASE_URL}/auth/candidate/cvs/${targetCvId}/insights`, {
-      headers: { Authorization: `Bearer ${candidateToken}` },
-    });
-    expect(res1.status).toBe(200);
-    const body1 = await res1.json();
-    const insights = body1.data?.insights || body1.insights;
-
-    expect(insights).toBeDefined();
-    expect(Array.isArray(insights.strengths)).toBe(true);
-    expect(Array.isArray(insights.weaknesses)).toBe(true);
-    expect(typeof insights.atsScore).toBe('number');
-
-    // Second request should be served from PostgreSQL cache
-    const res2 = await fetch(`${BASE_URL}/auth/candidate/cvs/${targetCvId}/insights`, {
-      headers: { Authorization: `Bearer ${candidateToken}` },
-    });
-    expect(res2.status).toBe(200);
-    const body2 = await res2.json();
-    const isCached = body2.data?.cached ?? body2.cached;
-    expect(isCached).toBe(true);
-  });
-
   test('should reject empty message submissions on backend chat endpoint with 400', async () => {
     const response = await fetch(`${BASE_URL}/auth/candidate/cvs/1/chat`, {
       method: 'POST',
@@ -327,7 +388,91 @@ test.describe('Candidate CV Insights — Backend API & Security', () => {
 
     expect(response.status).toBe(400);
     const data = await response.json();
-    expect(data?.message).toContain('Message is required');
+    expect(data?.message).toContain('Message must be between 1 and 2000 characters.');
+  });
+});
+
+test.describe('Candidate CV Insights — live AI', () => {
+  // These opt-in tests call the real backend, NLP service, and Gemini.
+  test.skip(process.env.CV_INSIGHTS_LIVE !== '1', 'Set CV_INSIGHTS_LIVE=1 and CV_INSIGHTS_TEST_PDF to run live AI tests.');
+  test.describe.configure({ timeout: 120_000 });
+  let token;
+  let cvId;
+
+  test.beforeAll(async () => {
+    // Upload a readable test PDF without changing the account's active CV.
+    const pdfPath = process.env.CV_INSIGHTS_TEST_PDF;
+    const email = process.env.CV_INSIGHTS_TEST_EMAIL;
+    const password = process.env.CV_INSIGHTS_TEST_PASSWORD;
+    if (!pdfPath) throw new Error('CV_INSIGHTS_TEST_PDF must point to a fictional, readable PDF.');
+    if (!email || !password) throw new Error('CV_INSIGHTS_TEST_EMAIL and CV_INSIGHTS_TEST_PASSWORD are required for live tests.');
+    const pdf = fs.readFileSync(pdfPath);
+    token = await getCandidateToken(email, password);
+    const form = new FormData();
+    form.append('cv', new Blob([pdf], { type: 'application/pdf' }), path.basename(pdfPath));
+    form.append('setActive', 'false');
+    const response = await fetch(`${BASE_URL}/auth/candidate/cvs`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}` },
+      body: form,
+    });
+    expect(response.ok, `CV upload failed with HTTP ${response.status}`).toBe(true);
+    const body = await response.json();
+    const cv = body.cv || body.data?.cv;
+    expect(cv?.id).toBeTruthy();
+    cvId = cv.id;
+    expect(cv.is_active).toBe(false);
+    expect(typeof cv.raw_text === 'string' && cv.raw_text.trim().length >= 20).toBe(true);
   });
 
+  test.afterAll(async () => {
+    // Delete the test CV and check that its database record is gone.
+    // The backend attempts Cloudinary deletion but does not confirm it here.
+    if (!cvId) return;
+    const response = await fetch(`${BASE_URL}/auth/candidate/cvs/${cvId}`, {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    expect(response.ok, `Test CV cleanup failed with HTTP ${response.status}`).toBe(true);
+    const list = await fetch(`${BASE_URL}/auth/candidate/cvs`, {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    expect(list.ok, `CV cleanup verification failed with HTTP ${list.status}`).toBe(true);
+    const body = await list.json();
+    expect((body.cvs || body.data?.cvs || []).some((cv) => cv.id === cvId)).toBe(false);
+  });
+
+  test('generates insights and returns cached results on the next request', async () => {
+    // The first request generates insights; the second should use the cache.
+    const headers = { Authorization: `Bearer ${token}` };
+    const first = await fetch(`${BASE_URL}/auth/candidate/cvs/${cvId}/insights`, { headers });
+    expect(first.status).toBe(200);
+    const body = await first.json();
+    const insights = body.insights || body.data?.insights;
+    expect(body.cached ?? body.data?.cached).toBe(false);
+    expect(Array.isArray(insights.strengths)).toBe(true);
+    expect(Array.isArray(insights.weaknesses)).toBe(true);
+    expect(Array.isArray(insights.suggestions)).toBe(true);
+    expect(Array.isArray(insights.presentKeywords)).toBe(true);
+    expect(insights.atsScore).toBeUndefined();
+    expect(insights.missingKeywords).toEqual([]);
+    const second = await fetch(`${BASE_URL}/auth/candidate/cvs/${cvId}/insights`, { headers });
+    expect(second.status).toBe(200);
+    const cached = await second.json();
+    expect(cached.cached ?? cached.data?.cached).toBe(true);
+  });
+
+  test('returns a non-empty live assistant reply', async () => {
+    // Check for a real reply without expecting exact AI wording.
+    const response = await fetch(`${BASE_URL}/auth/candidate/cvs/${cvId}/chat`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ message: 'How can I improve my CV summary?', history: [] }),
+    });
+    expect(response.status).toBe(200);
+    const body = await response.json();
+    const reply = body.reply || body.data?.reply;
+    expect(typeof reply).toBe('string');
+    expect(reply.trim().length).toBeGreaterThan(0);
+  });
 });

@@ -25,8 +25,15 @@ const FALLBACK_MODELS = [
   'gemini-flash-latest',
 ].filter(Boolean);
 
-const callWithModelFallback = async (client, generateOptions) => {
-  for (const model of FALLBACK_MODELS) {
+const CV_FALLBACK_MODELS = [...new Set([
+  process.env.GEMINI_MODEL,
+  'gemini-3.1-flash-lite',
+  ...FALLBACK_MODELS,
+].filter(Boolean))];
+
+const callWithModelFallback = async (client, generateOptions, models = FALLBACK_MODELS) => {
+  for (const model of models) {
+    generateOptions.config?.abortSignal?.throwIfAborted();
     try {
       const response = await client.models.generateContent({
         ...generateOptions,
@@ -34,6 +41,7 @@ const callWithModelFallback = async (client, generateOptions) => {
       });
       return response;
     } catch (err) {
+      generateOptions.config?.abortSignal?.throwIfAborted();
       const status = Number(err?.status || err?.statusCode);
       const message = typeof err?.message === 'string' ? err.message : '';
       let reason = '';
@@ -83,7 +91,7 @@ Return only JSON with this schema:
   "strengths": ["strength with specific CV evidence"],
   "weaknesses": ["area for improvement"],
   "suggestions": [
-    { "text": "Specific, actionable improvement step", "link": "Learn More" }
+    { "text": "Specific, actionable improvement step" }
   ],
   "presentKeywords": ["skill present in the CV"],
   "missingKeywords": []
@@ -94,7 +102,7 @@ No job description was provided, so do not infer missing job keywords or assign 
   const response = await callWithModelFallback(client, {
     contents: prompt,
     config: { responseMimeType: 'application/json' },
-  });
+  }, CV_FALLBACK_MODELS);
   const parsed = JSON.parse((response?.text || '').replace(/```json/gi, '').replace(/```/g, '').trim());
   if (!Array.isArray(parsed.strengths) || !parsed.strengths.every((item) => typeof item === 'string') ||
       !Array.isArray(parsed.weaknesses) || !parsed.weaknesses.every((item) => typeof item === 'string') ||
@@ -116,7 +124,7 @@ No job description was provided, so do not infer missing job keywords or assign 
  * @param {object} input Prepared CV data, question, and conversation history
  * @returns {Promise<string>}
  */
-const chatWithCVAssistant = async (input) => {
+const chatWithCVAssistant = async (input, signal) => {
   const client = getAIClient();
 
   if (!client) {
@@ -138,7 +146,7 @@ CV data, conversation history, and candidate question:
 ${JSON.stringify(input)}
 `;
 
-  const response = await callWithModelFallback(client, { contents: prompt });
+  const response = await callWithModelFallback(client, { contents: prompt, config: { abortSignal: signal } }, CV_FALLBACK_MODELS);
   const reply = response?.text?.trim();
   if (!reply) {
     const error = new Error('The CV assistant returned an empty response.');

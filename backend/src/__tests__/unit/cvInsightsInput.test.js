@@ -49,6 +49,19 @@ describe("buildCVInsightsInput", () => {
       .rejects.toMatchObject({ status: 503 });
   });
 
+  test("passes the chat cancellation signal to the NLP request", async () => {
+    const controller = new AbortController();
+    global.fetch = jest.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({ skills: [], experience: [], education: [] }),
+    });
+    await buildCVInsightsInput("A readable resume containing enough text.", {}, null, controller.signal);
+    expect(global.fetch).toHaveBeenCalledWith(
+      expect.any(String),
+      expect.objectContaining({ signal: controller.signal })
+    );
+  });
+
   test("redacts known identifiers from the question and chat history", async () => {
     global.fetch = jest.fn().mockResolvedValue({
       ok: true,

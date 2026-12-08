@@ -1,6 +1,6 @@
 import React from 'react';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import CVInsights from '../pages/candidate/CVInsights/CVInsights';
+import CVInsights, { InsightList } from '../pages/candidate/CVInsights/CVInsights';
 import { CandidatePageContext } from '../pages/candidate/CandidateDashboard/CandidateDashboard';
 import { chatWithCVApi, getCandidateCVs, getCVInsightsApi } from '../api/authApi';
 
@@ -29,6 +29,12 @@ describe('CV insights', () => {
       <CVInsights />
     </CandidatePageContext.Provider>
   );
+
+  test('shows suggestion text without links from older insights', () => {
+    render(<InsightList type="suggestions" items={[{ text: 'Add project outcomes', link: 'Learn More' }]} />);
+    expect(screen.getByText('Add project outcomes')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Learn More' })).toBeNull();
+  });
 
   test('shows an empty state instead of sample CVs when none exist', async () => {
     getCandidateCVs.mockResolvedValue({ cvs: [] });
@@ -71,6 +77,19 @@ describe('CV insights', () => {
     fireEvent.click(screen.getByLabelText('Send message'));
     expect(await screen.findByText('The CV assistant is unavailable. Please try again.')).toBeTruthy();
     expect(screen.queryByText(/Focus on 2-3 sentences/)).toBeNull();
+    log.mockRestore();
+  });
+
+  test('shows a clear message when the assistant request times out', async () => {
+    getCandidateCVs.mockResolvedValue({ cvs: [{ id: 5, cv_name: 'Resume.pdf', is_active: true }] });
+    getCVInsightsApi.mockResolvedValue({ insights: { strengths: [], weaknesses: [], suggestions: [], presentKeywords: [], missingKeywords: [] } });
+    chatWithCVApi.mockRejectedValue({ response: { status: 504, data: 'Gateway Timeout' } });
+    const log = jest.spyOn(console, 'error').mockImplementation(() => {});
+    renderPage();
+    await screen.findByText('Resume.pdf');
+    fireEvent.change(screen.getByPlaceholderText('Ask about your CV...'), { target: { value: 'Improve my summary' } });
+    fireEvent.click(screen.getByLabelText('Send message'));
+    expect(await screen.findByText('The CV assistant took too long to respond. Please try again.')).toBeTruthy();
     log.mockRestore();
   });
 

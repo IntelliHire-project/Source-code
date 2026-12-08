@@ -28,7 +28,7 @@ const sanitizeValue = (value, identifiers) => {
   return value;
 };
 
-const buildCVInsightsInput = async (cvText, candidate, chat = null) => {
+const buildCVInsightsInput = async (cvText, candidate, chat = null, signal) => {
   if (typeof cvText !== "string" || cvText.trim().length < 20) {
     const error = new Error("Not enough readable CV text to generate insights.");
     error.status = 422;
@@ -39,6 +39,7 @@ const buildCVInsightsInput = async (cvText, candidate, chat = null) => {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ text: cvText }),
+    signal,
   });
   if (!response.ok) {
     const error = new Error("CV extraction service is unavailable.");

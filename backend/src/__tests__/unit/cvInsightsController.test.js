@@ -40,8 +40,8 @@ describe("getCVInsights", () => {
       buildCVInsightsInput.mockResolvedValue(input);
       chatWithCVAssistant.mockResolvedValue("Consider adding project outcomes.");
       await chatWithCV(request(chat), res, next);
-      expect(buildCVInsightsInput).toHaveBeenCalledWith("CV text", candidate, chat);
-      expect(chatWithCVAssistant).toHaveBeenCalledWith(input);
+      expect(buildCVInsightsInput).toHaveBeenCalledWith("CV text", candidate, chat, expect.any(AbortSignal));
+      expect(chatWithCVAssistant).toHaveBeenCalledWith(input, expect.any(AbortSignal));
       expect(successResponse).toHaveBeenCalledWith(res, expect.any(String), {
         reply: "Consider adding project outcomes.", cvId: 5,
       });
@@ -64,6 +64,58 @@ describe("getCVInsights", () => {
       await chatWithCV(request({ message: "Hello" }), res, next);
       expect(next).toHaveBeenCalledWith(error);
       expect(chatWithCVAssistant).not.toHaveBeenCalled();
+    });
+
+    test("times out after 45 seconds and ignores a late extraction result", async () => {
+      jest.useFakeTimers();
+      let finishExtraction;
+      buildCVInsightsInput.mockReturnValue(new Promise((resolve) => { finishExtraction = resolve; }));
+      try {
+        const pending = chatWithCV(request({ message: "Hello" }), res, next);
+        await Promise.resolve();
+        await Promise.resolve();
+        expect(buildCVInsightsInput).toHaveBeenCalled();
+        const signal = buildCVInsightsInput.mock.calls[0][3];
+        await jest.advanceTimersByTimeAsync(44_999);
+        expect(next).not.toHaveBeenCalled();
+        await jest.advanceTimersByTimeAsync(1);
+        await pending;
+        expect(signal.aborted).toBe(true);
+        expect(next).toHaveBeenCalledWith(expect.objectContaining({
+          status: 504,
+          message: "The CV assistant took too long to respond. Please try again.",
+        }));
+        finishExtraction({ structured: {}, text: "CV text" });
+        await Promise.resolve();
+        expect(chatWithCVAssistant).not.toHaveBeenCalled();
+        expect(successResponse).not.toHaveBeenCalled();
+      } finally {
+        jest.useRealTimers();
+      }
+    });
+
+    test("times out a slow AI reply and does not send a late response", async () => {
+      jest.useFakeTimers();
+      let finishChat;
+      buildCVInsightsInput.mockResolvedValue({ structured: {}, text: "CV text" });
+      chatWithCVAssistant.mockReturnValue(new Promise((resolve) => { finishChat = resolve; }));
+      try {
+        const pending = chatWithCV(request({ message: "Hello" }), res, next);
+        await Promise.resolve();
+        await Promise.resolve();
+        await Promise.resolve();
+        expect(chatWithCVAssistant).toHaveBeenCalled();
+        const signal = chatWithCVAssistant.mock.calls[0][1];
+        await jest.advanceTimersByTimeAsync(45_000);
+        await pending;
+        expect(signal.aborted).toBe(true);
+        expect(next).toHaveBeenCalledWith(expect.objectContaining({ status: 504 }));
+        finishChat("Late reply");
+        await Promise.resolve();
+        expect(successResponse).not.toHaveBeenCalled();
+      } finally {
+        jest.useRealTimers();
+      }
     });
   });
 

@@ -567,27 +567,6 @@
   min-width: 0;
 }
 
-.insight-item__link {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  margin-top: 6px;
-  padding: 4px 10px;
-  border-radius: var(--radius-sm);
-  border: 1px solid var(--border-dark);
-  background: transparent;
-  color: var(--accent);
-  font-size: 0.7rem;
-  font-weight: 700;
-  cursor: pointer;
-  transition: all 0.2s ease;
-}
-
-.insight-item__link:hover {
-  background: rgba(240, 185, 11, 0.1);
-  border-color: var(--accent);
-}
-
 /* ── Keyword Gaps ── */
 
 .insight-keywords {
