@@ -571,6 +571,8 @@ const initializeDatabase = async () => {
         evaluation JSONB,
         overall_score INTEGER,
         duration_seconds INTEGER NOT NULL DEFAULT 0,
+        time_limit_seconds INTEGER NOT NULL DEFAULT 900,
+        timer_state JSONB NOT NULL DEFAULT '{}'::jsonb,
         started_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
         completed_at TIMESTAMPTZ,
         created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
@@ -580,7 +582,9 @@ const initializeDatabase = async () => {
 
     await client.query(`
       ALTER TABLE mock_interview_sessions
-        ADD COLUMN IF NOT EXISTS response_records JSONB NOT NULL DEFAULT '{}'::jsonb;
+        ADD COLUMN IF NOT EXISTS response_records JSONB NOT NULL DEFAULT '{}'::jsonb,
+        ADD COLUMN IF NOT EXISTS time_limit_seconds INTEGER NOT NULL DEFAULT 900,
+        ADD COLUMN IF NOT EXISTS timer_state JSONB NOT NULL DEFAULT '{}'::jsonb;
     `);
 
     // ----------------------------------------------------

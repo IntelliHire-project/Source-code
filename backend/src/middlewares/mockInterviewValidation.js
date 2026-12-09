@@ -541,6 +541,7 @@ const ALLOWED_DIFFICULTIES = ['mixed', 'easy', 'medium', 'hard'];
 const ALLOWED_SESSION_STATUSES = ['in_progress', 'completed', 'abandoned'];
 const ALLOWED_CAPTURE_ACTIONS = ['draft', 'capture', 'submit', 'skip'];
 const ALLOWED_CAPTURE_STATUSES = ['unanswered', 'draft', 'captured', 'submitted', 'skipped'];
+const ALLOWED_TIMER_ACTIONS = ['sync', 'pause', 'resume', 'expire', 'reset'];
 const MAX_RESPONSE_TEXT_LENGTH = 12000;
 
 const isPlainObject = (val) => Boolean(val && typeof val === 'object' && !Array.isArray(val));
@@ -660,6 +661,20 @@ const validateStartSession = (req, res, next) => {
 
   if (candidateName !== undefined && candidateName !== null && typeof candidateName !== 'string') {
     return errorResponse(res, 'Candidate name must be a string.', 400);
+  }
+
+  const { timeLimitSeconds, durationMinutes } = req.body || {};
+  if (timeLimitSeconds !== undefined && timeLimitSeconds !== null) {
+    const secs = Number(timeLimitSeconds);
+    if (!Number.isFinite(secs) || secs < 60 || secs > 7200) {
+      return errorResponse(res, 'timeLimitSeconds must be between 60 and 7200 seconds.', 400);
+    }
+  }
+  if (durationMinutes !== undefined && durationMinutes !== null) {
+    const mins = Number(durationMinutes);
+    if (!Number.isFinite(mins) || mins < 1 || mins > 120) {
+      return errorResponse(res, 'durationMinutes must be between 1 and 120 minutes.', 400);
+    }
   }
 
   return next();
@@ -974,6 +989,81 @@ const validateQuestionIndexParam = (req, res, next) => {
 };
 
 /**
+ * Validates interview timer synchronization, pause, resume, and expiry payloads.
+ */
+const validateSessionTimer = (req, res, next) => {
+  const {
+    action,
+    elapsedSeconds,
+    durationSeconds,
+    timeLimitSeconds,
+    graceSeconds,
+    questionIndex,
+    questionTimeSpentSeconds,
+    currentQuestionIndex,
+  } = req.body || {};
+
+  if (action !== undefined && action !== null) {
+    if (
+      typeof action !== 'string' ||
+      !ALLOWED_TIMER_ACTIONS.includes(action.trim().toLowerCase())
+    ) {
+      return errorResponse(
+        res,
+        `Invalid timer action. Allowed values are: ${ALLOWED_TIMER_ACTIONS.join(', ')}.`,
+        400
+      );
+    }
+    req.body.action = action.trim().toLowerCase();
+  }
+
+  const rawElapsed = elapsedSeconds !== undefined ? elapsedSeconds : durationSeconds;
+  if (rawElapsed !== undefined && rawElapsed !== null) {
+    const secs = Number(rawElapsed);
+    if (!Number.isFinite(secs) || secs < 0) {
+      return errorResponse(res, 'elapsedSeconds must be a non-negative number.', 400);
+    }
+  }
+
+  if (timeLimitSeconds !== undefined && timeLimitSeconds !== null) {
+    const secs = Number(timeLimitSeconds);
+    if (!Number.isFinite(secs) || secs < 60 || secs > 7200) {
+      return errorResponse(res, 'timeLimitSeconds must be between 60 and 7200 seconds.', 400);
+    }
+  }
+
+  if (graceSeconds !== undefined && graceSeconds !== null) {
+    const secs = Number(graceSeconds);
+    if (!Number.isFinite(secs) || secs < 0 || secs > 1800) {
+      return errorResponse(res, 'graceSeconds must be between 0 and 1800 seconds.', 400);
+    }
+  }
+
+  if (questionIndex !== undefined && questionIndex !== null) {
+    const idx = Number(questionIndex);
+    if (!Number.isInteger(idx) || idx < 0) {
+      return errorResponse(res, 'questionIndex must be a non-negative integer.', 400);
+    }
+  }
+
+  if (currentQuestionIndex !== undefined && currentQuestionIndex !== null) {
+    const idx = Number(currentQuestionIndex);
+    if (!Number.isInteger(idx) || idx < 0) {
+      return errorResponse(res, 'currentQuestionIndex must be a non-negative integer.', 400);
+    }
+  }
+
+  if (questionTimeSpentSeconds !== undefined && questionTimeSpentSeconds !== null) {
+    const secs = Number(questionTimeSpentSeconds);
+    if (!Number.isFinite(secs) || secs < 0) {
+      return errorResponse(res, 'questionTimeSpentSeconds must be a non-negative number.', 400);
+    }
+  }
+
+  return next();
+};
+
+/**
  * Validates payloads for loading or refreshing JD-based questions into an active session.
  */
 const validateLoadSessionJdQuestions = (req, res, next) => {
@@ -1047,6 +1137,7 @@ module.exports = {
   validateCompleteSession,
   validateCaptureResponse,
   validateQuestionIndexParam,
+  validateSessionTimer,
   validateLoadSessionJdQuestions,
 };
 

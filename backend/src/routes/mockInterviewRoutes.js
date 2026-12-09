@@ -16,6 +16,7 @@ const {
   validateCompleteSession,
   validateCaptureResponse,
   validateQuestionIndexParam,
+  validateSessionTimer,
   validateLoadSessionJdQuestions,
 } = require('../middlewares/mockInterviewValidation');
 const {
@@ -52,6 +53,8 @@ const {
   getSessionResponsesHandler,
   captureSessionResponseHandler,
   clearSessionResponseHandler,
+  getSessionTimerHandler,
+  updateSessionTimerHandler,
   submitSessionTurnHandler,
   getSessionHintHandler,
   completeInterviewSessionHandler,
@@ -151,6 +154,9 @@ router.post('/sessions/:id/responses', optionalAuth, validateUserRoleAccess, val
 router.put('/sessions/:id/responses/:questionIndex', optionalAuth, validateUserRoleAccess, validateCaptureResponse, captureSessionResponseHandler);
 router.patch('/sessions/:id/responses/:questionIndex', optionalAuth, validateUserRoleAccess, validateCaptureResponse, captureSessionResponseHandler);
 router.delete('/sessions/:id/responses/:questionIndex', optionalAuth, validateUserRoleAccess, validateQuestionIndexParam, clearSessionResponseHandler);
+router.get('/sessions/:id/timer', optionalAuth, validateUserRoleAccess, getSessionTimerHandler);
+router.post('/sessions/:id/timer', optionalAuth, validateUserRoleAccess, validateSessionTimer, updateSessionTimerHandler);
+router.patch('/sessions/:id/timer', optionalAuth, validateUserRoleAccess, validateSessionTimer, updateSessionTimerHandler);
 router.post('/sessions/:id/respond', optionalAuth, validateUserRoleAccess, validateSessionTurn, submitSessionTurnHandler);
 router.post('/sessions/:id/turn', optionalAuth, validateUserRoleAccess, validateSessionTurn, submitSessionTurnHandler);
 router.post('/sessions/:id/hint', optionalAuth, validateUserRoleAccess, validateSessionHint, getSessionHintHandler);

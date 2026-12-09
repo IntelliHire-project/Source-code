@@ -311,6 +311,32 @@ export const clearMockInterviewResponse = async (sessionId, questionIndex) => {
 };
 
 /**
+ * Retrieves the interview timer state and summary for a mock interview session.
+ * @param {string|number} sessionId
+ * @returns {Promise<object>}
+ */
+export const fetchMockInterviewSessionTimer = async (sessionId) => {
+  const response = await apiInstance.get(
+    `/mock-interviews/sessions/${encodeURIComponent(sessionId)}/timer`
+  );
+  return response.data;
+};
+
+/**
+ * Synchronizes, pauses, resumes, or expires the session's interview timer.
+ * @param {string|number} sessionId
+ * @param {object} timerData - { action, elapsedSeconds, timeLimitSeconds, graceSeconds, questionIndex, questionTimeSpentSeconds }
+ * @returns {Promise<object>}
+ */
+export const syncMockInterviewSessionTimer = async (sessionId, timerData = {}) => {
+  const response = await apiInstance.post(
+    `/mock-interviews/sessions/${encodeURIComponent(sessionId)}/timer`,
+    timerData
+  );
+  return response.data;
+};
+
+/**
  * Submits a candidate answer turn to the AI Agent for an active session.
  * @param {string|number} sessionId
  * @param {object} turnData - { answer, questionIndex, durationSeconds, evaluateAnswer }

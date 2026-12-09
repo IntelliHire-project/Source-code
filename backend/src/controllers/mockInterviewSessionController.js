@@ -7,6 +7,7 @@ const {
   appendSessionTurn,
   captureSessionResponse,
   clearSessionQuestionResponse,
+  syncSessionTimer,
   completeInterviewSession,
   abandonInterviewSession,
   deleteInterviewSession,
@@ -223,6 +224,8 @@ const startInterviewSessionHandler = async (req, res) => {
         responses: {},
         conversationHistory: initialHistory,
         currentQuestionIndex: 0,
+        timeLimitSeconds: body.timeLimitSeconds,
+        durationMinutes: body.durationMinutes,
       },
       req.user
     );
@@ -678,6 +681,49 @@ const clearSessionResponseHandler = async (req, res) => {
 };
 
 /**
+ * Retrieves the current interview timer state and summary for a session.
+ * GET /api/mock-interviews/sessions/:id/timer
+ */
+const getSessionTimerHandler = async (req, res) => {
+  try {
+    const { id } = req.params;
+    const session = await findInterviewSessionById(id);
+    assertSessionAccess(session, req.user, 'view');
+
+    return successResponse(res, 'Interview timer retrieved successfully.', {
+      sessionId: session.id,
+      sessionCode: session.sessionCode,
+      status: session.status,
+      durationSeconds: session.durationSeconds,
+      timeLimitSeconds: session.timeLimitSeconds,
+      timerState: session.timerState,
+      timerSummary: session.timerSummary,
+    });
+  } catch (error) {
+    return handleSessionError(res, error, 'Failed to retrieve interview timer');
+  }
+};
+
+/**
+ * Synchronizes, pauses, resumes, or expires the session's interview timer.
+ * POST / PATCH /api/mock-interviews/sessions/:id/timer
+ */
+const updateSessionTimerHandler = async (req, res) => {
+  try {
+    const { id } = req.params;
+    const result = await syncSessionTimer(id, req.body || {}, req.user);
+
+    return successResponse(res, 'Interview timer updated successfully.', {
+      session: result.session,
+      timerState: result.timerState,
+      timerSummary: result.timerSummary,
+    });
+  } catch (error) {
+    return handleSessionError(res, error, 'Failed to update interview timer');
+  }
+};
+
+/**
  * Deletes a mock interview session.
  * DELETE /api/mock-interviews/sessions/:id
  */
@@ -699,6 +745,8 @@ module.exports = {
   getSessionResponsesHandler,
   captureSessionResponseHandler,
   clearSessionResponseHandler,
+  getSessionTimerHandler,
+  updateSessionTimerHandler,
   submitSessionTurnHandler,
   getSessionHintHandler,
   completeInterviewSessionHandler,

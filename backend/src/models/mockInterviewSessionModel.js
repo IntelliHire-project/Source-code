@@ -5,6 +5,12 @@ const {
   clearSingleQuestionResponse,
   buildResponseCaptureSummary,
 } = require('../services/mockInterviewResponseCaptureService');
+const {
+  computeSessionTimeLimitSeconds,
+  buildInitialTimerState,
+  reconcileTimerState,
+  buildTimerSummary,
+} = require('../services/mockInterviewTimerService');
 
 const ALLOWED_SESSION_STATUSES = ['in_progress', 'completed', 'abandoned'];
 
@@ -72,6 +78,28 @@ const formatSessionRow = (row) => {
     responseRecords,
     responses
   );
+  const timeLimitSeconds = computeSessionTimeLimitSeconds(
+    questions,
+    row.time_limit_seconds
+  );
+  const durationSeconds = Number(row.duration_seconds) || 0;
+  const rawTimerState = parseJsonField(row.timer_state, {});
+  const timerState = reconcileTimerState({
+    existingTimerState: rawTimerState,
+    timeLimitSeconds,
+    elapsedSeconds: durationSeconds,
+    action: 'sync',
+    sessionStatus: row.status || 'in_progress',
+    questions,
+    now: rawTimerState?.lastSyncedAt || row.updated_at || new Date().toISOString(),
+  });
+  const timerSummary = buildTimerSummary({
+    timerState,
+    timeLimitSeconds,
+    durationSeconds,
+    status: row.status || 'in_progress',
+    questions,
+  });
 
   return {
     id: row.id,
@@ -101,7 +129,10 @@ const formatSessionRow = (row) => {
       row.overall_score !== null && row.overall_score !== undefined
         ? Number(row.overall_score)
         : null,
-    durationSeconds: Number(row.duration_seconds) || 0,
+    durationSeconds,
+    timeLimitSeconds,
+    timerState,
+    timerSummary,
     startedAt: row.started_at || row.created_at || new Date().toISOString(),
     completedAt: row.completed_at || null,
     createdAt: row.created_at || new Date().toISOString(),
@@ -173,6 +204,21 @@ const createInterviewSession = async (data = {}, user = null, executor = db) => 
   const conversationHistory = Array.isArray(data.conversationHistory) ? data.conversationHistory : [];
   const currentQuestionIndex = Math.max(0, Number(data.currentQuestionIndex) || 0);
   const followUpCounts = data.followUpCounts && typeof data.followUpCounts === 'object' ? data.followUpCounts : {};
+  const explicitLimitSeconds =
+    data.timeLimitSeconds !== undefined && data.timeLimitSeconds !== null
+      ? Number(data.timeLimitSeconds)
+      : data.durationMinutes !== undefined && data.durationMinutes !== null
+        ? Number(data.durationMinutes) * 60
+        : null;
+  const timeLimitSeconds = computeSessionTimeLimitSeconds(questions, explicitLimitSeconds);
+  const timerState = buildInitialTimerState({ timeLimitSeconds, questions });
+  const timerSummary = buildTimerSummary({
+    timerState,
+    timeLimitSeconds,
+    durationSeconds: 0,
+    status: 'in_progress',
+    questions,
+  });
 
   try {
     const query = `
@@ -180,13 +226,15 @@ const createInterviewSession = async (data = {}, user = null, executor = db) => 
         session_code, user_id, role_id, role_title, category, candidate_name,
         job_description, jd_analysis, interview_mode, persona, focus_type, difficulty,
         status, questions, responses, conversation_history, current_question_index,
-        follow_up_counts, response_records, question_evaluations, duration_seconds, started_at, created_at, updated_at
+        follow_up_counts, response_records, time_limit_seconds, timer_state,
+        question_evaluations, duration_seconds, started_at, created_at, updated_at
       )
       VALUES (
         $1, $2, $3, $4, $5, $6,
         $7, $8::jsonb, $9, $10, $11, $12,
         'in_progress', $13::jsonb, $14::jsonb, $15::jsonb, $16,
-        $17::jsonb, $18::jsonb, '[]'::jsonb, 0, NOW(), NOW(), NOW()
+        $17::jsonb, $18::jsonb, $19, $20::jsonb,
+        '[]'::jsonb, 0, NOW(), NOW(), NOW()
       )
       RETURNING *;
     `;
@@ -209,6 +257,8 @@ const createInterviewSession = async (data = {}, user = null, executor = db) => 
       currentQuestionIndex,
       JSON.stringify(followUpCounts),
       JSON.stringify(responseRecords),
+      timeLimitSeconds,
+      JSON.stringify(timerState),
     ];
 
     const result = await executor.query(query, values);
@@ -246,6 +296,9 @@ const createInterviewSession = async (data = {}, user = null, executor = db) => 
     evaluation: null,
     overallScore: null,
     durationSeconds: 0,
+    timeLimitSeconds,
+    timerState,
+    timerSummary,
     startedAt: now,
     completedAt: null,
     createdAt: now,
@@ -441,6 +494,34 @@ const updateInterviewSession = async (idOrCode, data = {}, user = null, executor
     ? data.questionEvaluations
     : existing.questionEvaluations;
 
+  const timeLimitSeconds =
+    data.timeLimitSeconds !== undefined && data.timeLimitSeconds !== null
+      ? computeSessionTimeLimitSeconds(existing.questions, data.timeLimitSeconds)
+      : existing.timeLimitSeconds || computeSessionTimeLimitSeconds(existing.questions);
+
+  const timerState = reconcileTimerState({
+    existingTimerState:
+      data.timerState && typeof data.timerState === 'object'
+        ? { ...(existing.timerState || {}), ...data.timerState }
+        : existing.timerState || {},
+    timeLimitSeconds,
+    elapsedSeconds: durationSeconds,
+    action: data.timerAction || 'sync',
+    sessionStatus: status,
+    questions: existing.questions,
+    graceSeconds: data.graceSeconds || 0,
+  });
+
+  const effectiveDurationSeconds =
+    data.timerAction === 'reset' ? 0 : Math.max(durationSeconds, timerState.elapsedSeconds || 0);
+  const timerSummary = buildTimerSummary({
+    timerState,
+    timeLimitSeconds: timerState.timeLimitSeconds,
+    durationSeconds: effectiveDurationSeconds,
+    status,
+    questions: existing.questions,
+  });
+
   try {
     const query = `
       UPDATE mock_interview_sessions
@@ -455,14 +536,16 @@ const updateInterviewSession = async (idOrCode, data = {}, user = null, executor
         follow_up_counts = $8::jsonb,
         question_evaluations = $9::jsonb,
         response_records = $10::jsonb,
+        time_limit_seconds = $11,
+        timer_state = $12::jsonb,
         updated_at = NOW()
-      WHERE id = $11
+      WHERE id = $13
       RETURNING *;
     `;
     const values = [
       JSON.stringify(mergedResponses),
       currentQuestionIndex,
-      durationSeconds,
+      effectiveDurationSeconds,
       interviewMode,
       persona,
       status,
@@ -470,6 +553,8 @@ const updateInterviewSession = async (idOrCode, data = {}, user = null, executor
       JSON.stringify(followUpCounts),
       JSON.stringify(questionEvaluations),
       JSON.stringify(mergedResponseRecords),
+      timerState.timeLimitSeconds,
+      JSON.stringify(timerState),
       existing.id,
     ];
     const result = await executor.query(query, values);
@@ -486,7 +571,10 @@ const updateInterviewSession = async (idOrCode, data = {}, user = null, executor
     responseRecords: mergedResponseRecords,
     responseSummary,
     currentQuestionIndex,
-    durationSeconds,
+    durationSeconds: effectiveDurationSeconds,
+    timeLimitSeconds: timerState.timeLimitSeconds,
+    timerState,
+    timerSummary,
     interviewMode,
     persona,
     status,
@@ -523,6 +611,15 @@ const replaceSessionQuestions = async (idOrCode, data = {}, user = null, executo
   const conversationHistory = Array.isArray(data.conversationHistory)
     ? data.conversationHistory
     : existing.conversationHistory;
+  const timeLimitSeconds = computeSessionTimeLimitSeconds(questions);
+  const timerState = buildInitialTimerState({ timeLimitSeconds, questions });
+  const timerSummary = buildTimerSummary({
+    timerState,
+    timeLimitSeconds,
+    durationSeconds: 0,
+    status: 'in_progress',
+    questions,
+  });
 
   try {
     const query = `
@@ -542,6 +639,9 @@ const replaceSessionQuestions = async (idOrCode, data = {}, user = null, executo
         follow_up_counts = '{}'::jsonb,
         question_evaluations = '[]'::jsonb,
         conversation_history = $9::jsonb,
+        duration_seconds = 0,
+        time_limit_seconds = $11,
+        timer_state = $12::jsonb,
         updated_at = NOW()
       WHERE id = $10
       RETURNING *;
@@ -557,6 +657,8 @@ const replaceSessionQuestions = async (idOrCode, data = {}, user = null, executo
       difficulty,
       JSON.stringify(conversationHistory),
       existing.id,
+      timeLimitSeconds,
+      JSON.stringify(timerState),
     ];
     const result = await executor.query(query, values);
     if (result && result.rows && result.rows.length > 0) {
@@ -579,6 +681,10 @@ const replaceSessionQuestions = async (idOrCode, data = {}, user = null, executo
     responses: {},
     responseRecords: {},
     responseSummary: buildResponseCaptureSummary(questions, {}, {}),
+    durationSeconds: 0,
+    timeLimitSeconds,
+    timerState,
+    timerSummary,
     currentQuestionIndex: 0,
     followUpCounts: {},
     questionEvaluations: [],
@@ -817,6 +923,65 @@ const clearSessionQuestionResponse = async (idOrCode, questionIndex, user = null
 };
 
 /**
+ * Synchronizes, pauses, resumes, or expires the session's interview timer.
+ */
+const syncSessionTimer = async (idOrCode, timerData = {}, user = null, executor = db) => {
+  const existing = await findInterviewSessionById(idOrCode, executor);
+  assertSessionAccess(existing, user, 'update');
+
+  if (existing.status !== 'in_progress') {
+    const error = new Error(`Cannot update timer for a session with status '${existing.status}'.`);
+    error.statusCode = 400;
+    throw error;
+  }
+
+  const incomingElapsed =
+    timerData.elapsedSeconds !== undefined
+      ? timerData.elapsedSeconds
+      : timerData.durationSeconds;
+
+  let nextRecords = null;
+  if (
+    timerData.questionIndex !== undefined &&
+    timerData.questionTimeSpentSeconds !== undefined
+  ) {
+    const qIdx = Math.max(0, Number(timerData.questionIndex) || 0);
+    const key = String(qIdx);
+    const existingRec = existing.responseRecords?.[key] || {};
+    nextRecords = {
+      [key]: {
+        ...existingRec,
+        questionIndex: qIdx,
+        timeSpentSeconds: Math.max(
+          Number(existingRec.timeSpentSeconds) || 0,
+          Math.max(0, Math.round(Number(timerData.questionTimeSpentSeconds) || 0))
+        ),
+      },
+    };
+  }
+
+  const updatedSession = await updateInterviewSession(
+    existing.id,
+    {
+      durationSeconds: incomingElapsed,
+      timeLimitSeconds: timerData.timeLimitSeconds,
+      timerAction: timerData.action || 'sync',
+      graceSeconds: timerData.graceSeconds || 0,
+      currentQuestionIndex: timerData.currentQuestionIndex,
+      responseRecords: nextRecords,
+    },
+    user,
+    executor
+  );
+
+  return {
+    session: updatedSession,
+    timerState: updatedSession.timerState,
+    timerSummary: updatedSession.timerSummary,
+  };
+};
+
+/**
  * Completes a mock interview session and stores the AI evaluation report.
  */
 const completeInterviewSession = async (idOrCode, completionData = {}, user = null, executor = db) => {
@@ -864,6 +1029,22 @@ const completeInterviewSession = async (idOrCode, completionData = {}, user = nu
     ? evaluation.questionEvaluations
     : existing.questionEvaluations;
 
+  const finalizedTimerState = reconcileTimerState({
+    existingTimerState: existing.timerState || {},
+    timeLimitSeconds: existing.timeLimitSeconds,
+    elapsedSeconds: durationSeconds,
+    action: 'sync',
+    sessionStatus: 'completed',
+    questions: existing.questions,
+  });
+  const finalizedTimerSummary = buildTimerSummary({
+    timerState: finalizedTimerState,
+    timeLimitSeconds: finalizedTimerState.timeLimitSeconds,
+    durationSeconds,
+    status: 'completed',
+    questions: existing.questions,
+  });
+
   try {
     const query = `
       UPDATE mock_interview_sessions
@@ -875,9 +1056,10 @@ const completeInterviewSession = async (idOrCode, completionData = {}, user = nu
         overall_score = $4,
         question_evaluations = $5::jsonb,
         response_records = $6::jsonb,
+        timer_state = $7::jsonb,
         completed_at = NOW(),
         updated_at = NOW()
-      WHERE id = $7
+      WHERE id = $8
       RETURNING *;
     `;
     const values = [
@@ -887,6 +1069,7 @@ const completeInterviewSession = async (idOrCode, completionData = {}, user = nu
       overallScore !== null && overallScore !== undefined ? overallScore : null,
       JSON.stringify(questionEvaluations),
       JSON.stringify(mergedResponseRecords),
+      JSON.stringify(finalizedTimerState),
       existing.id,
     ];
     const result = await executor.query(query, values);
@@ -905,6 +1088,9 @@ const completeInterviewSession = async (idOrCode, completionData = {}, user = nu
     responseRecords: mergedResponseRecords,
     responseSummary,
     durationSeconds,
+    timeLimitSeconds: finalizedTimerState.timeLimitSeconds,
+    timerState: finalizedTimerState,
+    timerSummary: finalizedTimerSummary,
     evaluation,
     overallScore,
     questionEvaluations,
@@ -968,6 +1154,7 @@ module.exports = {
   appendSessionTurn,
   captureSessionResponse,
   clearSessionQuestionResponse,
+  syncSessionTimer,
   completeInterviewSession,
   abandonInterviewSession,
   deleteInterviewSession,

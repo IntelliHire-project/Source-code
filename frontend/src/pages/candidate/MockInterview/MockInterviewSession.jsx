@@ -18,6 +18,9 @@ import {
   Save,
   SkipForward,
   Trash2,
+  Pause,
+  Play,
+  AlertTriangle,
 } from 'lucide-react';
 import {
   startMockInterviewSession,
@@ -25,6 +28,7 @@ import {
   saveMockInterviewSessionProgress,
   captureMockInterviewResponse,
   clearMockInterviewResponse,
+  syncMockInterviewSessionTimer,
   submitMockInterviewSessionTurn,
   requestMockInterviewSessionHint,
   completeMockInterviewSession,
@@ -45,6 +49,13 @@ import {
   loadLocalResponseDraft,
   clearLocalResponseDraft,
 } from '../../../utils/mockInterviewResponseCapture';
+import {
+  TIMER_GRACE_EXTENSION_SECONDS,
+  computeTotalSessionTimeLimit,
+  formatTimerClock,
+  getTimerPhase,
+  getQuestionPaceStatus,
+} from '../../../utils/mockInterviewTimer';
 import './MockInterviewSession.css';
 
 const DEFAULT_SESSION_QUESTIONS = [
@@ -86,7 +97,6 @@ const DEFAULT_SESSION_QUESTIONS = [
   },
 ];
 
-const SESSION_DURATION_SECONDS = 15 * 60;
 const ACTIVE_SESSION_STORAGE_KEY = 'mock_interview_active_session_id';
 
 const normalizeQuestionItem = (q, idx) => ({
@@ -243,8 +253,18 @@ export default function MockInterviewSession() {
   const [isRecording, setIsRecording] = useState(false);
   const [isBotSpeaking, setIsBotSpeaking] = useState(false);
 
+  const initialTimeLimitSeconds = computeTotalSessionTimeLimit(
+    resolvedStartingQuestions,
+    location.state?.timeLimitSeconds ||
+      (location.state?.durationMinutes ? Number(location.state.durationMinutes) * 60 : null)
+  );
+
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
-  const [timeLeft, setTimeLeft] = useState(SESSION_DURATION_SECONDS);
+  const [timeLimitSeconds, setTimeLimitSeconds] = useState(initialTimeLimitSeconds);
+  const [timeLeft, setTimeLeft] = useState(initialTimeLimitSeconds);
+  const [timerStatus, setTimerStatus] = useState('running');
+  const [isTimerSyncing, setIsTimerSyncing] = useState(false);
+  const [showTimeExpiredModal, setShowTimeExpiredModal] = useState(false);
 
   const initStartedRef = useRef(false);
   const autoSaveTimerRef = useRef(null);
@@ -257,7 +277,12 @@ export default function MockInterviewSession() {
   const questionTimersRef = useRef(questionTimers);
   const currentIndexRef = useRef(currentIndex);
   const elapsedSecondsRef = useRef(elapsedSeconds);
+  const timeLimitSecondsRef = useRef(timeLimitSeconds);
+  const timerStatusRef = useRef(timerStatus);
   const questionsListRef = useRef(questionsList);
+  const lastTickAtRef = useRef(Date.now());
+  const lastTimerSyncAtRef = useRef(Date.now());
+  const hasTriggeredExpiryRef = useRef(false);
 
   useEffect(() => {
     sessionIdRef.current = sessionId;
@@ -283,6 +308,14 @@ export default function MockInterviewSession() {
   useEffect(() => {
     elapsedSecondsRef.current = elapsedSeconds;
   }, [elapsedSeconds]);
+
+  useEffect(() => {
+    timeLimitSecondsRef.current = timeLimitSeconds;
+  }, [timeLimitSeconds]);
+
+  useEffect(() => {
+    timerStatusRef.current = timerStatus;
+  }, [timerStatus]);
 
   useEffect(() => {
     questionsListRef.current = questionsList;
@@ -390,10 +423,30 @@ export default function MockInterviewSession() {
             if (Number.isInteger(s.currentQuestionIndex)) {
               setCurrentIndex(s.currentQuestionIndex);
             }
-            if (Number(s.durationSeconds) > 0) {
-              const elapsed = Number(s.durationSeconds);
-              setElapsedSeconds(elapsed);
-              setTimeLeft(Math.max(0, SESSION_DURATION_SECONDS - elapsed));
+            const restoredLimit = computeTotalSessionTimeLimit(
+              effectiveQuestions,
+              s.timeLimitSeconds || s.timerState?.timeLimitSeconds
+            );
+            const restoredElapsed = Math.max(
+              0,
+              Number(s.durationSeconds) || Number(s.timerState?.elapsedSeconds) || 0
+            );
+            const restoredRemaining = Math.max(0, restoredLimit - restoredElapsed);
+            const restoredStatus =
+              restoredRemaining === 0
+                ? 'expired'
+                : s.timerState?.status === 'paused'
+                  ? 'paused'
+                  : 'running';
+
+            setTimeLimitSeconds(restoredLimit);
+            setElapsedSeconds(restoredElapsed);
+            setTimeLeft(restoredRemaining);
+            setTimerStatus(restoredStatus);
+            lastTickAtRef.current = Date.now();
+            if (restoredStatus === 'expired') {
+              hasTriggeredExpiryRef.current = true;
+              setShowTimeExpiredModal(true);
             }
             const lastAi = Array.isArray(s.conversationHistory)
               ? [...s.conversationHistory].reverse().find((m) => m.role === 'ai')
@@ -424,6 +477,7 @@ export default function MockInterviewSession() {
           persona,
           focusType: location.state?.focusType || 'balanced',
           difficulty: location.state?.difficulty || 'mixed',
+          timeLimitSeconds: initialTimeLimitSeconds,
         });
 
         if (cancelled || !res?.session) return;
@@ -458,6 +512,17 @@ export default function MockInterviewSession() {
           res.session.responses || {},
           res.session.responseRecords || {}
         );
+        const serverLimit = computeTotalSessionTimeLimit(
+          activeQuestions,
+          res.session.timeLimitSeconds || initialTimeLimitSeconds
+        );
+        setTimeLimitSeconds(serverLimit);
+        setTimeLeft(serverLimit);
+        setElapsedSeconds(0);
+        setTimerStatus('running');
+        hasTriggeredExpiryRef.current = false;
+        lastTickAtRef.current = Date.now();
+
         setResponses(buildEmptyResponses(activeQuestions));
         setResponseRecords(initialRecs);
         setQuestionTimers({});
@@ -497,19 +562,64 @@ export default function MockInterviewSession() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Countdown, elapsed duration, and active-question timer
+  // Drift-free wall-clock countdown, elapsed duration, active-question timer, and periodic sync
   useEffect(() => {
+    lastTickAtRef.current = Date.now();
     const timer = setInterval(() => {
-      setTimeLeft((prev) => (prev > 0 ? prev - 1 : 0));
-      setElapsedSeconds((prev) => prev + 1);
-      if (!isSubmittingFinal) {
-        const activeKey = String(currentIndexRef.current);
-        setQuestionTimers((prev) => ({
-          ...prev,
-          [activeKey]: (Number(prev[activeKey]) || 0) + 1,
-        }));
+      const nowMs = Date.now();
+      const rawDelta = Math.floor((nowMs - lastTickAtRef.current) / 1000);
+      if (rawDelta < 1) return;
+      lastTickAtRef.current += rawDelta * 1000;
+
+      if (timerStatusRef.current !== 'running' || isSubmittingFinal) {
+        return;
       }
-    }, 1000);
+
+      const limit = Math.max(1, Number(timeLimitSecondsRef.current) || 900);
+      const nextElapsed = Math.min(limit, elapsedSecondsRef.current + rawDelta);
+      const nextRemaining = Math.max(0, limit - nextElapsed);
+
+      elapsedSecondsRef.current = nextElapsed;
+      setElapsedSeconds(nextElapsed);
+      setTimeLeft(nextRemaining);
+
+      const activeKey = String(currentIndexRef.current);
+      const nextQuestionTimers = {
+        ...questionTimersRef.current,
+        [activeKey]: (Number(questionTimersRef.current[activeKey]) || 0) + rawDelta,
+      };
+      questionTimersRef.current = nextQuestionTimers;
+      setQuestionTimers(nextQuestionTimers);
+
+      if (nextRemaining === 0 && !hasTriggeredExpiryRef.current) {
+        hasTriggeredExpiryRef.current = true;
+        timerStatusRef.current = 'expired';
+        setTimerStatus('expired');
+        setShowTimeExpiredModal(true);
+
+        if (sessionIdRef.current) {
+          syncMockInterviewSessionTimer(sessionIdRef.current, {
+            action: 'expire',
+            elapsedSeconds: nextElapsed,
+            timeLimitSeconds: limit,
+            questionIndex: currentIndexRef.current,
+            questionTimeSpentSeconds: nextQuestionTimers[activeKey],
+          }).catch(() => {});
+        }
+        return;
+      }
+
+      if (sessionIdRef.current && nowMs - lastTimerSyncAtRef.current >= 15000) {
+        lastTimerSyncAtRef.current = nowMs;
+        syncMockInterviewSessionTimer(sessionIdRef.current, {
+          action: 'sync',
+          elapsedSeconds: nextElapsed,
+          timeLimitSeconds: limit,
+          questionIndex: currentIndexRef.current,
+          questionTimeSpentSeconds: nextQuestionTimers[activeKey],
+        }).catch(() => {});
+      }
+    }, 500);
     return () => clearInterval(timer);
   }, [isSubmittingFinal]);
 
@@ -556,11 +666,68 @@ export default function MockInterviewSession() {
     };
   }, [resumeSessionId]);
 
-  const formatTime = (seconds) => {
-    const safeSeconds = Math.max(0, Number(seconds) || 0);
-    const mins = Math.floor(safeSeconds / 60);
-    const secs = safeSeconds % 60;
-    return `${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}`;
+  const formatTime = (seconds) => formatTimerClock(seconds);
+
+  const handleTogglePauseTimer = async () => {
+    if (timerStatus === 'expired' || isTimerSyncing) return;
+
+    const nextAction = timerStatus === 'paused' ? 'resume' : 'pause';
+    setIsTimerSyncing(true);
+    try {
+      if (nextAction === 'pause') {
+        await flushPendingCapture();
+      } else {
+        lastTickAtRef.current = Date.now();
+      }
+
+      const nextStatus = nextAction === 'pause' ? 'paused' : 'running';
+      timerStatusRef.current = nextStatus;
+      setTimerStatus(nextStatus);
+
+      if (sessionIdRef.current) {
+        await syncMockInterviewSessionTimer(sessionIdRef.current, {
+          action: nextAction,
+          elapsedSeconds: elapsedSecondsRef.current,
+          timeLimitSeconds: timeLimitSecondsRef.current,
+          questionIndex: currentIndexRef.current,
+          questionTimeSpentSeconds:
+            Number(questionTimersRef.current[String(currentIndexRef.current)]) || 0,
+        }).catch(() => {});
+      }
+    } finally {
+      setIsTimerSyncing(false);
+    }
+  };
+
+  const handleExtendGraceTime = async () => {
+    setIsTimerSyncing(true);
+    try {
+      const nextLimit = timeLimitSecondsRef.current + TIMER_GRACE_EXTENSION_SECONDS;
+      const nextRemaining = Math.max(0, nextLimit - elapsedSecondsRef.current);
+
+      timeLimitSecondsRef.current = nextLimit;
+      timerStatusRef.current = 'running';
+      hasTriggeredExpiryRef.current = false;
+      lastTickAtRef.current = Date.now();
+
+      setTimeLimitSeconds(nextLimit);
+      setTimeLeft(nextRemaining);
+      setTimerStatus('running');
+      setShowTimeExpiredModal(false);
+
+      if (sessionIdRef.current) {
+        await syncMockInterviewSessionTimer(sessionIdRef.current, {
+          action: 'resume',
+          elapsedSeconds: elapsedSecondsRef.current,
+          graceSeconds: TIMER_GRACE_EXTENSION_SECONDS,
+          questionIndex: currentIndexRef.current,
+          questionTimeSpentSeconds:
+            Number(questionTimersRef.current[String(currentIndexRef.current)]) || 0,
+        }).catch(() => {});
+      }
+    } finally {
+      setIsTimerSyncing(false);
+    }
   };
 
   const getDraftStorageKey = () =>
@@ -1105,10 +1272,17 @@ export default function MockInterviewSession() {
         pendingCaptureRef.current = null;
         const freshResponses = buildEmptyResponses(nextQuestions);
         const freshRecords = buildInitialResponseRecords(nextQuestions, freshResponses, {});
+        const nextLimit = computeTotalSessionTimeLimit(nextQuestions);
         setQuestionsList(nextQuestions);
         setResponses(freshResponses);
         setResponseRecords(freshRecords);
         setQuestionTimers({});
+        setTimeLimitSeconds(nextLimit);
+        setTimeLeft(nextLimit);
+        setElapsedSeconds(0);
+        setTimerStatus('running');
+        hasTriggeredExpiryRef.current = false;
+        lastTickAtRef.current = Date.now();
         setCurrentIndex(0);
         setAiHint(null);
         setCaptureFeedbackError(null);
@@ -1142,6 +1316,16 @@ export default function MockInterviewSession() {
     Number(questionTimers[String(currentIndex)]) || 0,
     Number(currentRecord.timeSpentSeconds) || 0
   );
+  const timerPhase = getTimerPhase({
+    remainingSeconds: timeLeft,
+    timeLimitSeconds,
+    timerStatus,
+  });
+  const timerPercentUsed =
+    timeLimitSeconds > 0
+      ? Math.min(100, Math.round((elapsedSeconds / timeLimitSeconds) * 100))
+      : 0;
+  const currentQuestionPace = getQuestionPaceStatus(currentQuestionTime, currentQ);
 
   const handleSelectQuestion = async (targetIdx) => {
     if (targetIdx < 0 || targetIdx >= totalQ || targetIdx === currentIndex) return;
@@ -1304,15 +1488,82 @@ export default function MockInterviewSession() {
           </div>
 
           <div className="status-right-timer">
-            <div className="timer-box">
-              <Clock size={18} className="timer-icon" />
-              <div className="timer-text-group">
-                <span className="timer-label">TIME REMAINING</span>
-                <span className="timer-countdown">{formatTime(timeLeft)}</span>
+            <div className={`timer-box timer-phase-${timerPhase}`}>
+              <div className="timer-box-main">
+                <Clock size={18} className="timer-icon" />
+                <div className="timer-text-group">
+                  <span className="timer-label">
+                    {timerPhase === 'paused'
+                      ? 'TIMER PAUSED'
+                      : timerPhase === 'expired'
+                        ? 'TIME EXPIRED'
+                        : timerPhase === 'critical'
+                          ? 'FINAL MINUTE'
+                          : 'TIME REMAINING'}
+                  </span>
+                  <div className="timer-countdown-row">
+                    <span className="timer-countdown">{formatTime(timeLeft)}</span>
+                    <span className="timer-elapsed-meta">
+                      {formatTime(elapsedSeconds)} / {formatTime(timeLimitSeconds)}
+                    </span>
+                  </div>
+                </div>
+                {timerStatus !== 'expired' && (
+                  <button
+                    type="button"
+                    className={`timer-toggle-btn ${timerStatus === 'paused' ? 'resume' : 'pause'}`}
+                    onClick={handleTogglePauseTimer}
+                    disabled={isTimerSyncing || isSubmittingFinal}
+                    title={timerStatus === 'paused' ? 'Resume Interview Timer' : 'Pause Interview Timer'}
+                  >
+                    {timerStatus === 'paused' ? <Play size={13} /> : <Pause size={13} />}
+                    <span>{timerStatus === 'paused' ? 'Resume' : 'Pause'}</span>
+                  </button>
+                )}
+              </div>
+              <div className="timer-progress-track" aria-hidden="true">
+                <div
+                  className={`timer-progress-fill timer-phase-${timerPhase}`}
+                  style={{ width: `${Math.max(0, 100 - timerPercentUsed)}%` }}
+                />
               </div>
             </div>
           </div>
         </div>
+
+        {timerStatus === 'paused' && (
+          <div className="timer-status-banner paused" role="status">
+            <div className="timer-banner-left">
+              <Pause size={16} />
+              <span>
+                <strong>Interview Timer Paused</strong> — Elapsed time and per-question timers are held at{' '}
+                {formatTime(elapsedSeconds)}.
+              </span>
+            </div>
+            <button
+              type="button"
+              className="timer-banner-action"
+              onClick={handleTogglePauseTimer}
+              disabled={isTimerSyncing}
+            >
+              <Play size={13} />
+              Resume Timer
+            </button>
+          </div>
+        )}
+
+        {(timerPhase === 'warning' || timerPhase === 'critical') && (
+          <div className={`timer-status-banner ${timerPhase}`} role="status">
+            <div className="timer-banner-left">
+              <AlertTriangle size={16} />
+              <span>
+                {timerPhase === 'critical'
+                  ? `Final ${formatTime(timeLeft)} remaining — save your response and finalize your interview.`
+                  : `${formatTime(timeLeft)} remaining — consider wrapping up remaining questions.`}
+              </span>
+            </div>
+          </div>
+        )}
 
         {/* Main Question & Response Card */}
         <div className="main-question-card">
@@ -1423,9 +1674,12 @@ export default function MockInterviewSession() {
               <span className={`capture-status-badge ${currentCaptureMeta.tone}`}>
                 {currentCaptureMeta.label}
               </span>
-              <span className="question-timer-pill" title="Time spent on this question">
+              <span
+                className={`question-timer-pill ${currentQuestionPace.isOverBudget ? 'over-pace' : ''}`}
+                title={`Time spent on this question vs recommended ${formatTime(currentQuestionPace.targetSeconds)}`}
+              >
                 <Clock size={12} />
-                {formatTime(currentQuestionTime)}
+                {formatTime(currentQuestionTime)} / {formatTime(currentQuestionPace.targetSeconds)}
               </span>
             </div>
             <span className="autosave-status">
@@ -1797,6 +2051,71 @@ export default function MockInterviewSession() {
                 disabled={isSubmittingFinal}
               >
                 {isSubmittingFinal ? 'Evaluating Interview...' : 'Submit Interview Now'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Time Expired Modal */}
+      {showTimeExpiredModal && (
+        <div className="modal-backdrop">
+          <div className="modal-box confirm-box timer-expired-modal" onClick={(e) => e.stopPropagation()}>
+            <div className="modal-header">
+              <div className="timer-expired-title">
+                <AlertTriangle size={20} className="timer-expired-icon" />
+                <h3>Interview Time Complete</h3>
+              </div>
+              <button
+                type="button"
+                className="close-btn"
+                onClick={() => setShowTimeExpiredModal(false)}
+                disabled={isSubmittingFinal}
+              >
+                <X size={18} />
+              </button>
+            </div>
+            <div className="modal-body">
+              <p>
+                Your allocated session time of <strong>{formatTime(timeLimitSeconds)}</strong> has elapsed.
+                All typed drafts have been saved — you have answered <strong>{answeredCount}</strong> out of{' '}
+                {totalQ} questions ({completionPercent}% complete).
+              </p>
+              <div className="confirm-capture-breakdown">
+                <div className="breakdown-stat">
+                  <span className="breakdown-val">{captureSummary.capturedCount + captureSummary.submittedCount}</span>
+                  <span className="breakdown-lbl">Captured / Submitted</span>
+                </div>
+                <div className="breakdown-stat">
+                  <span className="breakdown-val">{captureSummary.draftCount}</span>
+                  <span className="breakdown-lbl">Saved Drafts</span>
+                </div>
+                <div className="breakdown-stat">
+                  <span className="breakdown-val">{captureSummary.skippedCount}</span>
+                  <span className="breakdown-lbl">Skipped</span>
+                </div>
+                <div className="breakdown-stat">
+                  <span className="breakdown-val">{captureSummary.unansweredCount}</span>
+                  <span className="breakdown-lbl">Unanswered</span>
+                </div>
+              </div>
+            </div>
+            <div className="modal-footer">
+              <button
+                type="button"
+                className="modal-cancel-btn"
+                onClick={handleExtendGraceTime}
+                disabled={isSubmittingFinal || isTimerSyncing}
+              >
+                +2 Min Wrap-Up Time
+              </button>
+              <button
+                type="button"
+                className="modal-confirm-btn"
+                onClick={confirmFinalize}
+                disabled={isSubmittingFinal}
+              >
+                {isSubmittingFinal ? 'Evaluating Interview...' : 'Submit & View Feedback'}
               </button>
             </div>
           </div>
