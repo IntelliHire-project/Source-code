@@ -15,11 +15,16 @@ import {
   Send,
   Volume2,
   RefreshCw,
+  Save,
+  SkipForward,
+  Trash2,
 } from 'lucide-react';
 import {
   startMockInterviewSession,
   getMockInterviewSessionById,
   saveMockInterviewSessionProgress,
+  captureMockInterviewResponse,
+  clearMockInterviewResponse,
   submitMockInterviewSessionTurn,
   requestMockInterviewSessionHint,
   completeMockInterviewSession,
@@ -27,6 +32,19 @@ import {
   loadJdQuestionsIntoSession,
   generateMockInterviewQuestions,
 } from '../../../api/mockInterviewApi';
+import {
+  MAX_RESPONSE_CHARS,
+  MIN_RECOMMENDED_WORDS,
+  sanitizeTextResponse,
+  analyzeTextResponse,
+  buildInitialResponseRecords,
+  updateQuestionResponseRecord,
+  computeResponseCaptureSummary,
+  getCaptureStatusMeta,
+  saveLocalResponseDraft,
+  loadLocalResponseDraft,
+  clearLocalResponseDraft,
+} from '../../../utils/mockInterviewResponseCapture';
 import './MockInterviewSession.css';
 
 const DEFAULT_SESSION_QUESTIONS = [
@@ -199,11 +217,18 @@ export default function MockInterviewSession() {
     initialIndex >= 0 && initialIndex < resolvedStartingQuestions.length ? initialIndex : 0
   );
   const [responses, setResponses] = useState(() => buildEmptyResponses(resolvedStartingQuestions));
+  const [responseRecords, setResponseRecords] = useState(() =>
+    buildInitialResponseRecords(resolvedStartingQuestions)
+  );
+  const [questionTimers, setQuestionTimers] = useState({});
 
   const [isInitializing, setIsInitializing] = useState(false);
   const [isLoadingJdQuestions, setIsLoadingJdQuestions] = useState(false);
   const [isAutoSaving, setIsAutoSaving] = useState(false);
-  const [saveLabel, setSaveLabel] = useState('Auto-saved');
+  const [isCapturingResponse, setIsCapturingResponse] = useState(false);
+  const [saveLabel, setSaveLabel] = useState('Ready to capture');
+  const [lastCapturedAt, setLastCapturedAt] = useState(null);
+  const [captureFeedbackError, setCaptureFeedbackError] = useState(null);
   const [showHintModal, setShowHintModal] = useState(false);
   const [showSubmitConfirm, setShowSubmitConfirm] = useState(false);
   const [isSubmittingFinal, setIsSubmittingFinal] = useState(false);
@@ -223,7 +248,45 @@ export default function MockInterviewSession() {
 
   const initStartedRef = useRef(false);
   const autoSaveTimerRef = useRef(null);
+  const pendingCaptureRef = useRef(null);
   const recognitionRef = useRef(null);
+  const sessionIdRef = useRef(null);
+  const sessionCodeRef = useRef(null);
+  const responsesRef = useRef(responses);
+  const responseRecordsRef = useRef(responseRecords);
+  const questionTimersRef = useRef(questionTimers);
+  const currentIndexRef = useRef(currentIndex);
+  const elapsedSecondsRef = useRef(elapsedSeconds);
+  const questionsListRef = useRef(questionsList);
+
+  useEffect(() => {
+    sessionIdRef.current = sessionId;
+    sessionCodeRef.current = sessionCode;
+  }, [sessionId, sessionCode]);
+
+  useEffect(() => {
+    responsesRef.current = responses;
+  }, [responses]);
+
+  useEffect(() => {
+    responseRecordsRef.current = responseRecords;
+  }, [responseRecords]);
+
+  useEffect(() => {
+    questionTimersRef.current = questionTimers;
+  }, [questionTimers]);
+
+  useEffect(() => {
+    currentIndexRef.current = currentIndex;
+  }, [currentIndex]);
+
+  useEffect(() => {
+    elapsedSecondsRef.current = elapsedSeconds;
+  }, [elapsedSeconds]);
+
+  useEffect(() => {
+    questionsListRef.current = questionsList;
+  }, [questionsList]);
 
   const currentQ = questionsList[currentIndex] || DEFAULT_SESSION_QUESTIONS[0];
   const totalQ = questionsList.length;
@@ -279,16 +342,51 @@ export default function MockInterviewSession() {
             if (s.candidateName) setCandidateName(s.candidateName);
             if (s.interviewMode) setInterviewMode(s.interviewMode);
             if (s.persona) setPersona(s.persona);
+
+            const effectiveQuestions =
+              Array.isArray(s.questions) && s.questions.length > 0
+                ? s.questions.map(normalizeQuestionItem)
+                : questionsListRef.current;
+
             if (Array.isArray(s.questions) && s.questions.length > 0) {
-              const normalized = s.questions.map(normalizeQuestionItem);
-              setQuestionsList(normalized);
-              setResponses({
-                ...buildEmptyResponses(normalized),
-                ...(s.responses && typeof s.responses === 'object' ? s.responses : {}),
-              });
-            } else if (s.responses && typeof s.responses === 'object') {
-              setResponses((prev) => ({ ...prev, ...s.responses }));
+              setQuestionsList(effectiveQuestions);
             }
+
+            let mergedResponses = {
+              ...buildEmptyResponses(effectiveQuestions),
+              ...(s.responses && typeof s.responses === 'object' ? s.responses : {}),
+            };
+            let mergedRecords = buildInitialResponseRecords(
+              effectiveQuestions,
+              mergedResponses,
+              s.responseRecords || {}
+            );
+
+            const localDraft = loadLocalResponseDraft(s.sessionCode || s.id);
+            if (localDraft?.responseRecords && typeof localDraft.responseRecords === 'object') {
+              Object.entries(localDraft.responseRecords).forEach(([k, localRec]) => {
+                const serverRec = mergedRecords[k];
+                if (
+                  localRec &&
+                  localRec.lastUpdatedAt &&
+                  (!serverRec?.lastUpdatedAt ||
+                    new Date(localRec.lastUpdatedAt) > new Date(serverRec.lastUpdatedAt))
+                ) {
+                  mergedRecords[k] = localRec;
+                  mergedResponses[k] = localRec.answerText || '';
+                }
+              });
+            }
+
+            const restoredTimers = {};
+            Object.entries(mergedRecords).forEach(([k, rec]) => {
+              restoredTimers[k] = Math.max(0, Number(rec?.timeSpentSeconds) || 0);
+            });
+
+            setResponses(mergedResponses);
+            setResponseRecords(mergedRecords);
+            setQuestionTimers(restoredTimers);
+
             if (Number.isInteger(s.currentQuestionIndex)) {
               setCurrentIndex(s.currentQuestionIndex);
             }
@@ -309,6 +407,7 @@ export default function MockInterviewSession() {
                 answerSignal: lastAi.answerSignal || null,
               });
             }
+            setSaveLabel('Session restored');
             return;
           }
         }
@@ -343,13 +442,25 @@ export default function MockInterviewSession() {
         if (res.session.jobDescription) setJobDescription(res.session.jobDescription);
         if (res.session.jdAnalysis) setJdAnalysis(res.session.jdAnalysis);
 
+        const activeQuestions =
+          !hasSeededJdQuestions && Array.isArray(res.session.questions) && res.session.questions.length > 0
+            ? res.session.questions.map(normalizeQuestionItem)
+            : resolvedStartingQuestions;
+
         if (!hasSeededJdQuestions && Array.isArray(res.session.questions) && res.session.questions.length > 0) {
-          const loadedQuestions = res.session.questions.map(normalizeQuestionItem);
-          setQuestionsList(loadedQuestions);
-          setResponses(buildEmptyResponses(loadedQuestions));
+          setQuestionsList(activeQuestions);
           setCurrentIndex(0);
           if (res.session.roleTitle) setRoleTitle(res.session.roleTitle);
         }
+
+        const initialRecs = buildInitialResponseRecords(
+          activeQuestions,
+          res.session.responses || {},
+          res.session.responseRecords || {}
+        );
+        setResponses(buildEmptyResponses(activeQuestions));
+        setResponseRecords(initialRecs);
+        setQuestionTimers({});
 
         if (res.opening) {
           setAgentTurn({
@@ -362,6 +473,17 @@ export default function MockInterviewSession() {
         }
       } catch (err) {
         console.warn('Running mock interview session in local fallback mode:', err.message);
+        const fallbackDraft = loadLocalResponseDraft(resumeSessionId || 'pending');
+        if (fallbackDraft?.responses) {
+          setResponses((prev) => ({ ...prev, ...fallbackDraft.responses }));
+          if (fallbackDraft.responseRecords) {
+            setResponseRecords((prev) => ({ ...prev, ...fallbackDraft.responseRecords }));
+          }
+          if (fallbackDraft.questionTimers) {
+            setQuestionTimers(fallbackDraft.questionTimers);
+          }
+          setSaveLabel('Restored local draft');
+        }
       } finally {
         if (!cancelled) setIsInitializing(false);
       }
@@ -375,14 +497,21 @@ export default function MockInterviewSession() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Countdown & elapsed duration timer
+  // Countdown, elapsed duration, and active-question timer
   useEffect(() => {
     const timer = setInterval(() => {
       setTimeLeft((prev) => (prev > 0 ? prev - 1 : 0));
       setElapsedSeconds((prev) => prev + 1);
+      if (!isSubmittingFinal) {
+        const activeKey = String(currentIndexRef.current);
+        setQuestionTimers((prev) => ({
+          ...prev,
+          [activeKey]: (Number(prev[activeKey]) || 0) + 1,
+        }));
+      }
     }, 1000);
     return () => clearInterval(timer);
-  }, []);
+  }, [isSubmittingFinal]);
 
   // Speak question in voice mode when active question changes
   useEffect(() => {
@@ -397,9 +526,27 @@ export default function MockInterviewSession() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [currentIndex, interviewMode, currentQ?.question]);
 
-  // Clear pending autosave & speech recognition on unmount
+  // Persist local draft on tab close / reload and clean up timers on unmount
   useEffect(() => {
+    const handleBeforeUnload = () => {
+      const draftKey =
+        sessionCodeRef.current || sessionIdRef.current || resumeSessionId || 'pending';
+      saveLocalResponseDraft(draftKey, {
+        responses: responsesRef.current,
+        responseRecords: responseRecordsRef.current,
+        questionTimers: questionTimersRef.current,
+        currentQuestionIndex: currentIndexRef.current,
+        durationSeconds: elapsedSecondsRef.current,
+      });
+    };
+    if (typeof window !== 'undefined') {
+      window.addEventListener('beforeunload', handleBeforeUnload);
+    }
+
     return () => {
+      if (typeof window !== 'undefined') {
+        window.removeEventListener('beforeunload', handleBeforeUnload);
+      }
       if (autoSaveTimerRef.current) clearTimeout(autoSaveTimerRef.current);
       if (recognitionRef.current) {
         try {
@@ -407,49 +554,333 @@ export default function MockInterviewSession() {
         } catch {}
       }
     };
-  }, []);
+  }, [resumeSessionId]);
 
   const formatTime = (seconds) => {
-    const mins = Math.floor(seconds / 60);
-    const secs = seconds % 60;
+    const safeSeconds = Math.max(0, Number(seconds) || 0);
+    const mins = Math.floor(safeSeconds / 60);
+    const secs = safeSeconds % 60;
     return `${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}`;
   };
 
+  const getDraftStorageKey = () =>
+    sessionCodeRef.current || sessionIdRef.current || resumeSessionId || 'pending';
+
+  const syncLocalDraft = (nextResponses, nextRecords, nextIndex = currentIndexRef.current) => {
+    saveLocalResponseDraft(getDraftStorageKey(), {
+      responses: nextResponses,
+      responseRecords: nextRecords,
+      questionTimers: questionTimersRef.current,
+      currentQuestionIndex: nextIndex,
+      durationSeconds: elapsedSecondsRef.current,
+    });
+  };
+
   const persistProgress = async (nextResponses, nextIndex, overrides = {}) => {
-    if (!sessionId) {
+    const activeSessionId = sessionIdRef.current;
+    syncLocalDraft(nextResponses, responseRecordsRef.current, nextIndex);
+    if (!activeSessionId) {
       setIsAutoSaving(false);
-      setSaveLabel('Auto-saved');
+      setSaveLabel('Saved locally');
       return;
     }
     try {
-      await saveMockInterviewSessionProgress(sessionId, {
+      await saveMockInterviewSessionProgress(activeSessionId, {
         responses: nextResponses,
+        responseRecords: responseRecordsRef.current,
         currentQuestionIndex: nextIndex,
-        durationSeconds: elapsedSeconds,
+        durationSeconds: elapsedSecondsRef.current,
         interviewMode: overrides.interviewMode || interviewMode,
         persona: overrides.persona || persona,
       });
+      const nowLabel = new Date().toLocaleTimeString([], {
+        hour: '2-digit',
+        minute: '2-digit',
+        second: '2-digit',
+      });
+      setLastCapturedAt(nowLabel);
       setSaveLabel('Saved to session');
     } catch {
-      setSaveLabel('Saved locally');
+      setSaveLabel('Saved locally (offline draft)');
     } finally {
       setIsAutoSaving(false);
     }
   };
 
-  const handleResponseChange = (text) => {
-    const updatedResponses = {
-      ...responses,
-      [currentIndex]: text,
+  const captureResponseForQuestion = async ({
+    questionIndex,
+    answerText,
+    captureAction = 'draft',
+    advanceToNext = false,
+  }) => {
+    const idx = Math.max(0, Number(questionIndex) || 0);
+    const key = String(idx);
+    const targetQuestion = questionsListRef.current[idx] || null;
+    const activeTimeSpent = Math.max(
+      Number(questionTimersRef.current[key]) || 0,
+      Number(responseRecordsRef.current[key]?.timeSpentSeconds) || 0
+    );
+
+    const updatedRecord = updateQuestionResponseRecord(responseRecordsRef.current[key], {
+      questionIndex: idx,
+      question: targetQuestion,
+      answerText,
+      captureAction,
+      timeSpentSeconds: activeTimeSpent,
+      inputMode: interviewMode,
+    });
+
+    const nextResponses = {
+      ...responsesRef.current,
+      [key]: updatedRecord.answerText,
     };
+    const nextRecords = {
+      ...responseRecordsRef.current,
+      [key]: updatedRecord,
+    };
+
+    responsesRef.current = nextResponses;
+    responseRecordsRef.current = nextRecords;
+    setResponses(nextResponses);
+    setResponseRecords(nextRecords);
+
+    const nextIdx =
+      advanceToNext && idx < questionsListRef.current.length - 1 ? idx + 1 : idx;
+    syncLocalDraft(nextResponses, nextRecords, nextIdx);
+
+    const activeSessionId = sessionIdRef.current;
+    if (!activeSessionId) {
+      setIsAutoSaving(false);
+      setSaveLabel(captureAction === 'capture' ? 'Captured locally' : 'Saved locally');
+      if (advanceToNext && nextIdx !== idx) {
+        setCurrentIndex(nextIdx);
+        setAiHint(null);
+        setAgentError(null);
+      }
+      return updatedRecord;
+    }
+
+    try {
+      const res = await captureMockInterviewResponse(activeSessionId, {
+        questionIndex: idx,
+        answerText: updatedRecord.answerText,
+        captureAction,
+        inputMode: interviewMode,
+        timeSpentSeconds: activeTimeSpent,
+        durationSeconds: elapsedSecondsRef.current,
+        advanceToNext,
+        isSkipped: captureAction === 'skip',
+      });
+
+      if (res?.session?.responseRecords) {
+        const reconciled = {
+          ...nextRecords,
+          ...res.session.responseRecords,
+        };
+        responseRecordsRef.current = reconciled;
+        setResponseRecords(reconciled);
+        syncLocalDraft(res.session.responses || nextResponses, reconciled, nextIdx);
+      }
+
+      const nowLabel = new Date().toLocaleTimeString([], {
+        hour: '2-digit',
+        minute: '2-digit',
+        second: '2-digit',
+      });
+      setLastCapturedAt(nowLabel);
+      setSaveLabel(
+        captureAction === 'skip'
+          ? 'Question skipped'
+          : captureAction === 'capture'
+            ? 'Response captured'
+            : 'Draft captured'
+      );
+
+      if (advanceToNext && nextIdx !== idx) {
+        setCurrentIndex(nextIdx);
+        setAiHint(null);
+        setAgentError(null);
+      }
+      return res?.capturedRecord || updatedRecord;
+    } catch {
+      setSaveLabel('Saved locally (will sync)');
+      if (advanceToNext && nextIdx !== idx) {
+        setCurrentIndex(nextIdx);
+        setAiHint(null);
+        setAgentError(null);
+      }
+      return updatedRecord;
+    } finally {
+      pendingCaptureRef.current = null;
+      setIsAutoSaving(false);
+    }
+  };
+
+  const flushPendingCapture = async () => {
+    if (autoSaveTimerRef.current) {
+      clearTimeout(autoSaveTimerRef.current);
+      autoSaveTimerRef.current = null;
+    }
+    if (pendingCaptureRef.current) {
+      const pending = pendingCaptureRef.current;
+      pendingCaptureRef.current = null;
+      await captureResponseForQuestion({
+        questionIndex: pending.questionIndex,
+        answerText: pending.answerText,
+        captureAction: 'draft',
+        advanceToNext: false,
+      });
+    }
+  };
+
+  const handleResponseChange = (text) => {
+    const idx = currentIndexRef.current;
+    const key = String(idx);
+    const sanitized = sanitizeTextResponse(text);
+    const activeTimeSpent = Math.max(
+      Number(questionTimersRef.current[key]) || 0,
+      Number(responseRecordsRef.current[key]?.timeSpentSeconds) || 0
+    );
+
+    const updatedRecord = updateQuestionResponseRecord(responseRecordsRef.current[key], {
+      questionIndex: idx,
+      question: questionsListRef.current[idx] || null,
+      answerText: sanitized,
+      captureAction: 'draft',
+      timeSpentSeconds: activeTimeSpent,
+      inputMode: interviewMode,
+    });
+
+    const updatedResponses = {
+      ...responsesRef.current,
+      [key]: sanitized,
+    };
+    const updatedRecords = {
+      ...responseRecordsRef.current,
+      [key]: updatedRecord,
+    };
+
+    responsesRef.current = updatedResponses;
+    responseRecordsRef.current = updatedRecords;
     setResponses(updatedResponses);
+    setResponseRecords(updatedRecords);
+    setCaptureFeedbackError(null);
+    syncLocalDraft(updatedResponses, updatedRecords, idx);
+
     setIsAutoSaving(true);
     setSaveLabel('Auto-saving...');
+    pendingCaptureRef.current = {
+      questionIndex: idx,
+      answerText: sanitized,
+    };
 
     if (autoSaveTimerRef.current) clearTimeout(autoSaveTimerRef.current);
     autoSaveTimerRef.current = setTimeout(() => {
-      persistProgress(updatedResponses, currentIndex);
+      const pending = pendingCaptureRef.current;
+      if (pending) {
+        captureResponseForQuestion({
+          questionIndex: pending.questionIndex,
+          answerText: pending.answerText,
+          captureAction: 'draft',
+          advanceToNext: false,
+        });
+      }
     }, 650);
+  };
+
+  const handleTextareaBlur = () => {
+    if (pendingCaptureRef.current) {
+      flushPendingCapture();
+    }
+  };
+
+  const handleCaptureAndNext = async () => {
+    const currentText = String(responsesRef.current[currentIndex] || '');
+    if (!currentText.trim()) {
+      setCaptureFeedbackError(
+        'Please enter your response before capturing, or use "Skip Question" to move forward.'
+      );
+      return;
+    }
+    setCaptureFeedbackError(null);
+    setIsCapturingResponse(true);
+    if (autoSaveTimerRef.current) {
+      clearTimeout(autoSaveTimerRef.current);
+      autoSaveTimerRef.current = null;
+    }
+    pendingCaptureRef.current = null;
+    try {
+      await captureResponseForQuestion({
+        questionIndex: currentIndex,
+        answerText: currentText,
+        captureAction: 'capture',
+        advanceToNext: currentIndex < totalQ - 1,
+      });
+    } finally {
+      setIsCapturingResponse(false);
+    }
+  };
+
+  const handleSkipQuestion = async () => {
+    setCaptureFeedbackError(null);
+    setIsCapturingResponse(true);
+    if (autoSaveTimerRef.current) {
+      clearTimeout(autoSaveTimerRef.current);
+      autoSaveTimerRef.current = null;
+    }
+    pendingCaptureRef.current = null;
+    try {
+      await captureResponseForQuestion({
+        questionIndex: currentIndex,
+        answerText: responsesRef.current[currentIndex] || '',
+        captureAction: 'skip',
+        advanceToNext: currentIndex < totalQ - 1,
+      });
+    } finally {
+      setIsCapturingResponse(false);
+    }
+  };
+
+  const handleClearCurrentResponse = async () => {
+    const key = String(currentIndex);
+    if (autoSaveTimerRef.current) {
+      clearTimeout(autoSaveTimerRef.current);
+      autoSaveTimerRef.current = null;
+    }
+    pendingCaptureRef.current = null;
+    setCaptureFeedbackError(null);
+
+    const clearedRecord = updateQuestionResponseRecord(responseRecordsRef.current[key], {
+      questionIndex: currentIndex,
+      question: currentQ,
+      answerText: '',
+      captureAction: 'draft',
+      timeSpentSeconds: questionTimersRef.current[key] || 0,
+      inputMode: interviewMode,
+    });
+
+    const nextResponses = { ...responsesRef.current, [key]: '' };
+    const nextRecords = { ...responseRecordsRef.current, [key]: clearedRecord };
+    responsesRef.current = nextResponses;
+    responseRecordsRef.current = nextRecords;
+    setResponses(nextResponses);
+    setResponseRecords(nextRecords);
+    syncLocalDraft(nextResponses, nextRecords, currentIndex);
+
+    if (sessionIdRef.current) {
+      try {
+        const res = await clearMockInterviewResponse(sessionIdRef.current, currentIndex);
+        if (res?.session?.responseRecords) {
+          responseRecordsRef.current = res.session.responseRecords;
+          setResponseRecords(res.session.responseRecords);
+        }
+        setSaveLabel('Response cleared');
+      } catch {
+        setSaveLabel('Cleared locally');
+      }
+    } else {
+      setSaveLabel('Response cleared');
+    }
   };
 
   const handleToggleVoiceRecording = () => {
@@ -510,8 +941,15 @@ export default function MockInterviewSession() {
       return;
     }
 
+    await flushPendingCapture();
     setAgentError(null);
+    setCaptureFeedbackError(null);
     setIsAgentResponding(true);
+
+    const activeTimeSpent = Math.max(
+      Number(questionTimersRef.current[String(currentIndex)]) || 0,
+      Number(responseRecordsRef.current[String(currentIndex)]?.timeSpentSeconds) || 0
+    );
 
     try {
       if (sessionId) {
@@ -519,7 +957,29 @@ export default function MockInterviewSession() {
           answer: answerText,
           questionIndex: currentIndex,
           durationSeconds: elapsedSeconds,
+          timeSpentSeconds: activeTimeSpent,
         });
+        if (res?.session?.responseRecords) {
+          responseRecordsRef.current = res.session.responseRecords;
+          setResponseRecords(res.session.responseRecords);
+          syncLocalDraft(res.session.responses || responsesRef.current, res.session.responseRecords, currentIndex);
+        } else {
+          const submittedRecord = updateQuestionResponseRecord(
+            responseRecordsRef.current[String(currentIndex)],
+            {
+              questionIndex: currentIndex,
+              question: currentQ,
+              answerText,
+              captureAction: 'submit',
+              timeSpentSeconds: activeTimeSpent,
+              inputMode: interviewMode,
+            }
+          );
+          const nextRecords = { ...responseRecordsRef.current, [String(currentIndex)]: submittedRecord };
+          responseRecordsRef.current = nextRecords;
+          setResponseRecords(nextRecords);
+        }
+        setSaveLabel('Response submitted');
         if (res?.agentResponse) {
           setAgentTurn(res.agentResponse);
           if (interviewMode === 'voice' && res.agentResponse.interviewerMessage) {
@@ -527,6 +987,21 @@ export default function MockInterviewSession() {
           }
         }
       } else {
+        const submittedRecord = updateQuestionResponseRecord(
+          responseRecordsRef.current[String(currentIndex)],
+          {
+            questionIndex: currentIndex,
+            question: currentQ,
+            answerText,
+            captureAction: 'submit',
+            timeSpentSeconds: activeTimeSpent,
+            inputMode: interviewMode,
+          }
+        );
+        const nextRecords = { ...responseRecordsRef.current, [String(currentIndex)]: submittedRecord };
+        responseRecordsRef.current = nextRecords;
+        setResponseRecords(nextRecords);
+        setSaveLabel('Submitted locally');
         setAgentTurn({
           action: 'next_question',
           interviewerMessage:
@@ -623,10 +1098,21 @@ export default function MockInterviewSession() {
       }
 
       if (nextQuestions && nextQuestions.length > 0) {
+        if (autoSaveTimerRef.current) {
+          clearTimeout(autoSaveTimerRef.current);
+          autoSaveTimerRef.current = null;
+        }
+        pendingCaptureRef.current = null;
+        const freshResponses = buildEmptyResponses(nextQuestions);
+        const freshRecords = buildInitialResponseRecords(nextQuestions, freshResponses, {});
         setQuestionsList(nextQuestions);
-        setResponses(buildEmptyResponses(nextQuestions));
+        setResponses(freshResponses);
+        setResponseRecords(freshRecords);
+        setQuestionTimers({});
         setCurrentIndex(0);
         setAiHint(null);
+        setCaptureFeedbackError(null);
+        syncLocalDraft(freshResponses, freshRecords, 0);
         if (nextAnalysis) setJdAnalysis(nextAnalysis);
         if (nextOpening) {
           setAgentTurn({
@@ -645,36 +1131,48 @@ export default function MockInterviewSession() {
     }
   };
 
-  // Calculate overall completion based on answered questions
-  const answeredCount = Object.values(responses).filter((r) => r && r.trim().length > 0).length;
-  const completionPercent = Math.round((answeredCount / totalQ) * 100);
+  // Calculate overall response capture summary and current question telemetry
+  const captureSummary = computeResponseCaptureSummary(questionsList, responseRecords);
+  const answeredCount = captureSummary.answeredCount;
+  const completionPercent = captureSummary.completionPercent;
+  const currentRecord = responseRecords[String(currentIndex)] || {};
+  const currentCaptureMeta = getCaptureStatusMeta(currentRecord.captureStatus);
+  const currentTextMetrics = analyzeTextResponse(responses[currentIndex] || '');
+  const currentQuestionTime = Math.max(
+    Number(questionTimers[String(currentIndex)]) || 0,
+    Number(currentRecord.timeSpentSeconds) || 0
+  );
 
-  const handlePrev = () => {
+  const handleSelectQuestion = async (targetIdx) => {
+    if (targetIdx < 0 || targetIdx >= totalQ || targetIdx === currentIndex) return;
+    await flushPendingCapture();
+    setCurrentIndex(targetIdx);
+    setAiHint(null);
+    setAgentError(null);
+    setCaptureFeedbackError(null);
+    persistProgress(responsesRef.current, targetIdx);
+  };
+
+  const handlePrev = async () => {
     if (currentIndex > 0) {
-      const nextIdx = currentIndex - 1;
-      setCurrentIndex(nextIdx);
-      setAiHint(null);
-      setAgentError(null);
-      persistProgress(responses, nextIdx);
+      await handleSelectQuestion(currentIndex - 1);
     }
   };
 
-  const handleNext = () => {
+  const handleNext = async () => {
     if (currentIndex < totalQ - 1) {
-      const nextIdx = currentIndex + 1;
-      setCurrentIndex(nextIdx);
-      setAiHint(null);
-      setAgentError(null);
-      persistProgress(responses, nextIdx);
+      await handleSelectQuestion(currentIndex + 1);
     }
   };
 
-  const handleSubmitInterview = () => {
+  const handleSubmitInterview = async () => {
+    await flushPendingCapture();
     setShowSubmitConfirm(true);
   };
 
   const confirmFinalize = async () => {
     setIsSubmittingFinal(true);
+    await flushPendingCapture();
     let evaluation = null;
     let finalScore = Math.max(40, Math.min(95, 50 + Math.round((answeredCount / totalQ) * 40)));
     let finalSessionId = sessionCode || '#INT-99218';
@@ -682,8 +1180,9 @@ export default function MockInterviewSession() {
     try {
       if (sessionId) {
         const res = await completeMockInterviewSession(sessionId, {
-          responses,
-          durationSeconds: elapsedSeconds,
+          responses: responsesRef.current,
+          responseRecords: responseRecordsRef.current,
+          durationSeconds: elapsedSecondsRef.current,
         });
         evaluation = res?.evaluation || res?.session?.evaluation || null;
         if (evaluation?.overallScore !== undefined) {
@@ -698,6 +1197,7 @@ export default function MockInterviewSession() {
     } finally {
       setIsSubmittingFinal(false);
       setShowSubmitConfirm(false);
+      clearLocalResponseDraft(getDraftStorageKey());
       try {
         if (typeof sessionStorage !== 'undefined') {
           sessionStorage.removeItem(ACTIVE_SESSION_STORAGE_KEY);
@@ -723,6 +1223,8 @@ export default function MockInterviewSession() {
 
   const handleEndEarly = async () => {
     if (window.confirm('Are you sure you want to end this interview session early?')) {
+      await flushPendingCapture();
+      clearLocalResponseDraft(getDraftStorageKey());
       try {
         if (typeof sessionStorage !== 'undefined') {
           sessionStorage.removeItem(ACTIVE_SESSION_STORAGE_KEY);
@@ -730,9 +1232,10 @@ export default function MockInterviewSession() {
       } catch {}
       if (sessionId) {
         await abandonMockInterviewSession(sessionId, {
-          responses,
-          durationSeconds: elapsedSeconds,
-          currentQuestionIndex: currentIndex,
+          responses: responsesRef.current,
+          responseRecords: responseRecordsRef.current,
+          durationSeconds: elapsedSecondsRef.current,
+          currentQuestionIndex: currentIndexRef.current,
         }).catch(() => {});
       }
       navigate('/candidate/mock-interviews/questions');
@@ -813,6 +1316,32 @@ export default function MockInterviewSession() {
 
         {/* Main Question & Response Card */}
         <div className="main-question-card">
+          {/* Question Navigator & Response Capture Status Strip */}
+          <div className="question-capture-nav" aria-label="Question progress navigator">
+            <div className="question-nav-pills">
+              {questionsList.map((qItem, idx) => {
+                const rec = responseRecords[String(idx)] || {};
+                const statusTone = getCaptureStatusMeta(rec.captureStatus).tone;
+                const isActive = idx === currentIndex;
+                return (
+                  <button
+                    key={qItem.id ?? idx}
+                    type="button"
+                    className={`q-nav-pill ${statusTone} ${isActive ? 'active' : ''}`}
+                    onClick={() => handleSelectQuestion(idx)}
+                    title={`Question ${idx + 1}: ${getCaptureStatusMeta(rec.captureStatus).label}`}
+                  >
+                    <span>Q{idx + 1}</span>
+                    <span className={`q-nav-dot ${statusTone}`} aria-hidden="true"></span>
+                  </button>
+                );
+              })}
+            </div>
+            <div className="capture-summary-counter">
+              {answeredCount}/{totalQ} captured &bull; {captureSummary.totalWords} words
+            </div>
+          </div>
+
           <div className="card-top-row">
             <div className="card-badges-left">
               <div className="category-pill">{currentQ.category || 'Scenario Based'}</div>
@@ -880,23 +1409,108 @@ export default function MockInterviewSession() {
           )}
 
           {agentError && <div className="agent-turn-error">{agentError}</div>}
+          {captureFeedbackError && (
+            <div className="agent-turn-error" role="alert">
+              {captureFeedbackError}
+            </div>
+          )}
 
           <div className="response-header-row">
-            <label className="response-label">YOUR RESPONSE</label>
+            <div className="response-label-group">
+              <label className="response-label" htmlFor="text-interview-response">
+                YOUR RESPONSE
+              </label>
+              <span className={`capture-status-badge ${currentCaptureMeta.tone}`}>
+                {currentCaptureMeta.label}
+              </span>
+              <span className="question-timer-pill" title="Time spent on this question">
+                <Clock size={12} />
+                {formatTime(currentQuestionTime)}
+              </span>
+            </div>
             <span className="autosave-status">
-              {isAutoSaving ? 'Auto-saving...' : saveLabel}
+              {isAutoSaving
+                ? 'Auto-saving...'
+                : lastCapturedAt
+                  ? `${saveLabel} • ${lastCapturedAt}`
+                  : saveLabel}
             </span>
           </div>
 
           {interviewMode === 'text' ? (
             <div className="textarea-wrapper">
               <textarea
+                id="text-interview-response"
                 className="response-textarea"
                 placeholder="Structure your answer using the STAR method (Situation, Task, Action, Result). Focus on communication, trade-off analysis, and measurable impact..."
                 value={responses[currentIndex] || ''}
                 onChange={(e) => handleResponseChange(e.target.value)}
+                onBlur={handleTextareaBlur}
+                maxLength={MAX_RESPONSE_CHARS}
                 rows={10}
               />
+              <div className="response-capture-telemetry">
+                <div className="telemetry-metrics-left">
+                  <span className="telemetry-metric">
+                    <strong>{currentTextMetrics.wordCount}</strong> words
+                  </span>
+                  <span className="telemetry-sep">&bull;</span>
+                  <span
+                    className={`telemetry-metric ${
+                      currentTextMetrics.isNearLimit ? 'near-limit' : ''
+                    }`}
+                  >
+                    {currentTextMetrics.characterCount.toLocaleString()} /{' '}
+                    {MAX_RESPONSE_CHARS.toLocaleString()} chars
+                  </span>
+                  <span className="telemetry-sep">&bull;</span>
+                  <span
+                    className={`telemetry-depth-pill ${
+                      currentTextMetrics.meetsRecommendedDepth ? 'ready' : 'short'
+                    }`}
+                  >
+                    {currentTextMetrics.isEmpty
+                      ? `Target: ${MIN_RECOMMENDED_WORDS}+ words`
+                      : currentTextMetrics.meetsRecommendedDepth
+                        ? 'Good depth'
+                        : `Add ${MIN_RECOMMENDED_WORDS - currentTextMetrics.wordCount} more words`}
+                  </span>
+                  {currentTextMetrics.cues.hasExampleCue && (
+                    <span className="telemetry-cue-pill">Example</span>
+                  )}
+                  {currentTextMetrics.cues.hasMetricCue && (
+                    <span className="telemetry-cue-pill">Metrics</span>
+                  )}
+                  {currentTextMetrics.cues.hasTradeoffCue && (
+                    <span className="telemetry-cue-pill">Trade-offs</span>
+                  )}
+                </div>
+
+                <div className="telemetry-actions-right">
+                  {!currentTextMetrics.isEmpty && (
+                    <button
+                      type="button"
+                      className="response-utility-btn danger"
+                      onClick={handleClearCurrentResponse}
+                      disabled={isCapturingResponse}
+                      title="Clear draft for this question"
+                    >
+                      <Trash2 size={13} />
+                      Clear
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className="response-utility-btn"
+                    onClick={handleSkipQuestion}
+                    disabled={isCapturingResponse}
+                    title="Mark this question as skipped and continue"
+                  >
+                    <SkipForward size={13} />
+                    Skip Question
+                  </button>
+                </div>
+              </div>
             </div>
           ) : (
             <div className="voice-interaction-wrapper">
@@ -981,6 +1595,20 @@ export default function MockInterviewSession() {
                   <ChevronRight size={16} />
                 </button>
               </div>
+
+              <button
+                type="button"
+                className="capture-save-btn"
+                onClick={handleCaptureAndNext}
+                disabled={isCapturingResponse}
+              >
+                <Save size={15} />
+                {isCapturingResponse
+                  ? 'Saving...'
+                  : currentIndex < totalQ - 1
+                    ? 'Save & Next'
+                    : 'Save Response'}
+              </button>
 
               <button
                 type="button"
@@ -1134,6 +1762,24 @@ export default function MockInterviewSession() {
               <p>
                 You have answered <strong>{answeredCount}</strong> out of {totalQ} questions ({completionPercent}% complete). Once submitted, your answers will be evaluated by the AI Interviewer.
               </p>
+              <div className="confirm-capture-breakdown">
+                <div className="breakdown-stat">
+                  <span className="breakdown-val">{captureSummary.capturedCount + captureSummary.submittedCount}</span>
+                  <span className="breakdown-lbl">Captured / Submitted</span>
+                </div>
+                <div className="breakdown-stat">
+                  <span className="breakdown-val">{captureSummary.draftCount}</span>
+                  <span className="breakdown-lbl">Saved Drafts</span>
+                </div>
+                <div className="breakdown-stat">
+                  <span className="breakdown-val">{captureSummary.skippedCount}</span>
+                  <span className="breakdown-lbl">Skipped</span>
+                </div>
+                <div className="breakdown-stat">
+                  <span className="breakdown-val">{captureSummary.unansweredCount}</span>
+                  <span className="breakdown-lbl">Unanswered</span>
+                </div>
+              </div>
             </div>
             <div className="modal-footer">
               <button

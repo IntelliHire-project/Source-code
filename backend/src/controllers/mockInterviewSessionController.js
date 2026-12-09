@@ -5,6 +5,8 @@ const {
   updateInterviewSession,
   replaceSessionQuestions,
   appendSessionTurn,
+  captureSessionResponse,
+  clearSessionQuestionResponse,
   completeInterviewSession,
   abandonInterviewSession,
   deleteInterviewSession,
@@ -331,7 +333,7 @@ const submitSessionTurnHandler = async (req, res) => {
       );
     }
 
-    const { answer, durationSeconds, evaluateAnswer } = req.body || {};
+    const { answer, durationSeconds, evaluateAnswer, timeSpentSeconds } = req.body || {};
     const questionIndex =
       req.body?.questionIndex !== undefined
         ? Number(req.body.questionIndex)
@@ -370,6 +372,7 @@ const submitSessionTurnHandler = async (req, res) => {
         agentResponse,
         answerEvaluation,
         durationSeconds,
+        questionTimeSpentSeconds: timeSpentSeconds,
       },
       req.user
     );
@@ -455,6 +458,10 @@ const completeInterviewSessionHandler = async (req, res) => {
       session.id,
       {
         responses: mergedResponses,
+        responseRecords:
+          req.body?.responseRecords && typeof req.body.responseRecords === 'object'
+            ? req.body.responseRecords
+            : undefined,
         durationSeconds,
         evaluation,
       },
@@ -596,6 +603,81 @@ const loadJdQuestionsIntoSessionHandler = async (req, res) => {
 };
 
 /**
+ * Retrieves captured responses, per-question metadata records, and summary for a session.
+ * GET /api/mock-interviews/sessions/:id/responses
+ */
+const getSessionResponsesHandler = async (req, res) => {
+  try {
+    const { id } = req.params;
+    const session = await findInterviewSessionById(id);
+    assertSessionAccess(session, req.user, 'view');
+
+    return successResponse(res, 'Session responses retrieved successfully.', {
+      sessionId: session.id,
+      sessionCode: session.sessionCode,
+      status: session.status,
+      currentQuestionIndex: session.currentQuestionIndex,
+      responses: session.responses || {},
+      responseRecords: session.responseRecords || {},
+      responseSummary: session.responseSummary || null,
+    });
+  } catch (error) {
+    return handleSessionError(res, error, 'Failed to retrieve session responses');
+  }
+};
+
+/**
+ * Captures and persists a candidate's text response (draft, captured, submitted, or skipped)
+ * along with word counts, timestamps, and per-question timing metadata.
+ * POST /api/mock-interviews/sessions/:id/responses
+ * PUT / PATCH /api/mock-interviews/sessions/:id/responses/:questionIndex
+ */
+const captureSessionResponseHandler = async (req, res) => {
+  try {
+    const { id } = req.params;
+    const body = req.body || {};
+    const result = await captureSessionResponse(
+      id,
+      {
+        ...body,
+        questionIndex:
+          req.params?.questionIndex !== undefined
+            ? Number(req.params.questionIndex)
+            : body.questionIndex,
+      },
+      req.user
+    );
+
+    return successResponse(res, 'Interview response captured successfully.', {
+      session: result.session,
+      capturedRecord: result.capturedRecord,
+      responseSummary: result.responseSummary,
+    });
+  } catch (error) {
+    return handleSessionError(res, error, 'Failed to capture interview response');
+  }
+};
+
+/**
+ * Clears/resets a candidate's captured response for a specific question index.
+ * DELETE /api/mock-interviews/sessions/:id/responses/:questionIndex
+ */
+const clearSessionResponseHandler = async (req, res) => {
+  try {
+    const { id, questionIndex } = req.params;
+    const result = await clearSessionQuestionResponse(id, Number(questionIndex), req.user);
+
+    return successResponse(res, 'Interview response cleared successfully.', {
+      session: result.session,
+      clearedRecord: result.clearedRecord,
+      responseSummary: result.responseSummary,
+    });
+  } catch (error) {
+    return handleSessionError(res, error, 'Failed to clear interview response');
+  }
+};
+
+/**
  * Deletes a mock interview session.
  * DELETE /api/mock-interviews/sessions/:id
  */
@@ -614,6 +696,9 @@ module.exports = {
   getInterviewSessionsHandler,
   getInterviewSessionByIdHandler,
   saveSessionProgressHandler,
+  getSessionResponsesHandler,
+  captureSessionResponseHandler,
+  clearSessionResponseHandler,
   submitSessionTurnHandler,
   getSessionHintHandler,
   completeInterviewSessionHandler,

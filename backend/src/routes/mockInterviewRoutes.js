@@ -14,6 +14,8 @@ const {
   validateSessionTurn,
   validateSessionHint,
   validateCompleteSession,
+  validateCaptureResponse,
+  validateQuestionIndexParam,
   validateLoadSessionJdQuestions,
 } = require('../middlewares/mockInterviewValidation');
 const {
@@ -47,6 +49,9 @@ const {
   getInterviewSessionsHandler,
   getInterviewSessionByIdHandler,
   saveSessionProgressHandler,
+  getSessionResponsesHandler,
+  captureSessionResponseHandler,
+  clearSessionResponseHandler,
   submitSessionTurnHandler,
   getSessionHintHandler,
   completeInterviewSessionHandler,
@@ -141,6 +146,11 @@ router.get('/sessions/:id', optionalAuth, validateUserRoleAccess, getInterviewSe
 router.put('/sessions/:id', optionalAuth, validateUserRoleAccess, validateUpdateSessionProgress, saveSessionProgressHandler);
 router.patch('/sessions/:id', optionalAuth, validateUserRoleAccess, validateUpdateSessionProgress, saveSessionProgressHandler);
 router.delete('/sessions/:id', optionalAuth, validateUserRoleAccess, deleteInterviewSessionHandler);
+router.get('/sessions/:id/responses', optionalAuth, validateUserRoleAccess, getSessionResponsesHandler);
+router.post('/sessions/:id/responses', optionalAuth, validateUserRoleAccess, validateCaptureResponse, captureSessionResponseHandler);
+router.put('/sessions/:id/responses/:questionIndex', optionalAuth, validateUserRoleAccess, validateCaptureResponse, captureSessionResponseHandler);
+router.patch('/sessions/:id/responses/:questionIndex', optionalAuth, validateUserRoleAccess, validateCaptureResponse, captureSessionResponseHandler);
+router.delete('/sessions/:id/responses/:questionIndex', optionalAuth, validateUserRoleAccess, validateQuestionIndexParam, clearSessionResponseHandler);
 router.post('/sessions/:id/respond', optionalAuth, validateUserRoleAccess, validateSessionTurn, submitSessionTurnHandler);
 router.post('/sessions/:id/turn', optionalAuth, validateUserRoleAccess, validateSessionTurn, submitSessionTurnHandler);
 router.post('/sessions/:id/hint', optionalAuth, validateUserRoleAccess, validateSessionHint, getSessionHintHandler);

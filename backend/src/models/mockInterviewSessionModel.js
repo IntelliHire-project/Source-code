@@ -1,4 +1,10 @@
 const db = require('../config/db');
+const {
+  normalizeSessionResponseRecords,
+  mergeSessionResponseCapture,
+  clearSingleQuestionResponse,
+  buildResponseCaptureSummary,
+} = require('../services/mockInterviewResponseCaptureService');
 
 const ALLOWED_SESSION_STATUSES = ['in_progress', 'completed', 'abandoned'];
 
@@ -53,6 +59,20 @@ const removeInMemorySession = (session) => {
 const formatSessionRow = (row) => {
   if (!row) return null;
 
+  const questions = parseJsonField(row.questions, []);
+  const rawResponses = parseJsonField(row.responses, {});
+  const rawResponseRecords = parseJsonField(row.response_records, {});
+  const { responses, responseRecords } = normalizeSessionResponseRecords(
+    questions,
+    rawResponses,
+    rawResponseRecords
+  );
+  const responseSummary = buildResponseCaptureSummary(
+    questions,
+    responseRecords,
+    responses
+  );
+
   return {
     id: row.id,
     sessionCode: row.session_code,
@@ -68,8 +88,10 @@ const formatSessionRow = (row) => {
     focusType: row.focus_type || 'balanced',
     difficulty: row.difficulty || 'mixed',
     status: row.status || 'in_progress',
-    questions: parseJsonField(row.questions, []),
-    responses: parseJsonField(row.responses, {}),
+    questions,
+    responses,
+    responseRecords,
+    responseSummary,
     conversationHistory: parseJsonField(row.conversation_history, []),
     currentQuestionIndex: Number(row.current_question_index) || 0,
     followUpCounts: parseJsonField(row.follow_up_counts, {}),
@@ -137,7 +159,17 @@ const createInterviewSession = async (data = {}, user = null, executor = db) => 
   const focusType = (data.focusType && String(data.focusType).toLowerCase()) || 'balanced';
   const difficulty = (data.difficulty && String(data.difficulty).toLowerCase()) || 'mixed';
   const questions = Array.isArray(data.questions) ? data.questions : [];
-  const responses = data.responses && typeof data.responses === 'object' ? data.responses : {};
+  const rawResponses = data.responses && typeof data.responses === 'object' ? data.responses : {};
+  const rawRecords = data.responseRecords && typeof data.responseRecords === 'object' ? data.responseRecords : {};
+  const { responses, responseRecords } = mergeSessionResponseCapture({
+    questions,
+    existingResponses: {},
+    existingRecords: {},
+    incomingResponses: rawResponses,
+    incomingRecords: rawRecords,
+    defaultInputMode: interviewMode,
+  });
+  const responseSummary = buildResponseCaptureSummary(questions, responseRecords, responses);
   const conversationHistory = Array.isArray(data.conversationHistory) ? data.conversationHistory : [];
   const currentQuestionIndex = Math.max(0, Number(data.currentQuestionIndex) || 0);
   const followUpCounts = data.followUpCounts && typeof data.followUpCounts === 'object' ? data.followUpCounts : {};
@@ -148,13 +180,13 @@ const createInterviewSession = async (data = {}, user = null, executor = db) => 
         session_code, user_id, role_id, role_title, category, candidate_name,
         job_description, jd_analysis, interview_mode, persona, focus_type, difficulty,
         status, questions, responses, conversation_history, current_question_index,
-        follow_up_counts, question_evaluations, duration_seconds, started_at, created_at, updated_at
+        follow_up_counts, response_records, question_evaluations, duration_seconds, started_at, created_at, updated_at
       )
       VALUES (
         $1, $2, $3, $4, $5, $6,
         $7, $8::jsonb, $9, $10, $11, $12,
         'in_progress', $13::jsonb, $14::jsonb, $15::jsonb, $16,
-        $17::jsonb, '[]'::jsonb, 0, NOW(), NOW(), NOW()
+        $17::jsonb, $18::jsonb, '[]'::jsonb, 0, NOW(), NOW(), NOW()
       )
       RETURNING *;
     `;
@@ -176,6 +208,7 @@ const createInterviewSession = async (data = {}, user = null, executor = db) => 
       JSON.stringify(conversationHistory),
       currentQuestionIndex,
       JSON.stringify(followUpCounts),
+      JSON.stringify(responseRecords),
     ];
 
     const result = await executor.query(query, values);
@@ -204,6 +237,8 @@ const createInterviewSession = async (data = {}, user = null, executor = db) => 
     status: 'in_progress',
     questions,
     responses,
+    responseRecords,
+    responseSummary,
     conversationHistory,
     currentQuestionIndex,
     followUpCounts,
@@ -329,16 +364,48 @@ const findInterviewSessionById = async (idOrCode, executor = db) => {
 };
 
 /**
- * Updates mutable session progress fields (responses, question index, duration, mode, persona).
+ * Updates mutable session progress fields (responses, responseRecords, question index, duration, mode, persona).
  */
 const updateInterviewSession = async (idOrCode, data = {}, user = null, executor = db) => {
   const existing = await findInterviewSessionById(idOrCode, executor);
   assertSessionAccess(existing, user, 'update');
 
-  const mergedResponses =
-    data.responses && typeof data.responses === 'object'
-      ? { ...existing.responses, ...data.responses }
-      : existing.responses;
+  const interviewMode =
+    data.interviewMode !== undefined
+      ? String(data.interviewMode).toLowerCase() === 'voice'
+        ? 'voice'
+        : 'text'
+      : existing.interviewMode;
+
+  let mergedResponses;
+  let mergedResponseRecords;
+
+  if (data.replaceResponseState && data.responses && data.responseRecords) {
+    mergedResponses = data.responses;
+    mergedResponseRecords = data.responseRecords;
+  } else {
+    const mergedCapture = mergeSessionResponseCapture({
+      questions: existing.questions,
+      existingResponses: existing.responses,
+      existingRecords: existing.responseRecords,
+      incomingResponses:
+        data.responses && typeof data.responses === 'object' ? data.responses : null,
+      incomingRecords:
+        data.responseRecords && typeof data.responseRecords === 'object'
+          ? data.responseRecords
+          : null,
+      singleCapture: data.singleCapture || null,
+      defaultInputMode: interviewMode,
+    });
+    mergedResponses = mergedCapture.responses;
+    mergedResponseRecords = mergedCapture.responseRecords;
+  }
+
+  const responseSummary = buildResponseCaptureSummary(
+    existing.questions,
+    mergedResponseRecords,
+    mergedResponses
+  );
 
   const currentQuestionIndex =
     data.currentQuestionIndex !== undefined
@@ -349,13 +416,6 @@ const updateInterviewSession = async (idOrCode, data = {}, user = null, executor
     data.durationSeconds !== undefined
       ? Math.max(0, Number(data.durationSeconds) || 0)
       : existing.durationSeconds;
-
-  const interviewMode =
-    data.interviewMode !== undefined
-      ? String(data.interviewMode).toLowerCase() === 'voice'
-        ? 'voice'
-        : 'text'
-      : existing.interviewMode;
 
   const persona =
     data.persona !== undefined &&
@@ -394,8 +454,9 @@ const updateInterviewSession = async (idOrCode, data = {}, user = null, executor
         conversation_history = $7::jsonb,
         follow_up_counts = $8::jsonb,
         question_evaluations = $9::jsonb,
+        response_records = $10::jsonb,
         updated_at = NOW()
-      WHERE id = $10
+      WHERE id = $11
       RETURNING *;
     `;
     const values = [
@@ -408,6 +469,7 @@ const updateInterviewSession = async (idOrCode, data = {}, user = null, executor
       JSON.stringify(conversationHistory),
       JSON.stringify(followUpCounts),
       JSON.stringify(questionEvaluations),
+      JSON.stringify(mergedResponseRecords),
       existing.id,
     ];
     const result = await executor.query(query, values);
@@ -421,6 +483,8 @@ const updateInterviewSession = async (idOrCode, data = {}, user = null, executor
   const updated = {
     ...existing,
     responses: mergedResponses,
+    responseRecords: mergedResponseRecords,
+    responseSummary,
     currentQuestionIndex,
     durationSeconds,
     interviewMode,
@@ -473,6 +537,7 @@ const replaceSessionQuestions = async (idOrCode, data = {}, user = null, executo
         focus_type = $7,
         difficulty = $8,
         responses = '{}'::jsonb,
+        response_records = '{}'::jsonb,
         current_question_index = 0,
         follow_up_counts = '{}'::jsonb,
         question_evaluations = '[]'::jsonb,
@@ -512,6 +577,8 @@ const replaceSessionQuestions = async (idOrCode, data = {}, user = null, executo
     focusType,
     difficulty,
     responses: {},
+    responseRecords: {},
+    responseSummary: buildResponseCaptureSummary(questions, {}, {}),
     currentQuestionIndex: 0,
     followUpCounts: {},
     questionEvaluations: [],
@@ -593,6 +660,16 @@ const appendSessionTurn = async (idOrCode, turnData = {}, user = null, executor 
     existing.id,
     {
       responses: nextResponses,
+      singleCapture:
+        turnData.answer !== undefined
+          ? {
+              questionIndex,
+              answerText: turnData.answer,
+              captureAction: 'submit',
+              inputMode: existing.interviewMode || 'text',
+              timeSpentSeconds: turnData.questionTimeSpentSeconds,
+            }
+          : null,
       conversationHistory: nextHistory,
       followUpCounts: nextFollowUpCounts,
       currentQuestionIndex: nextQuestionIndex,
@@ -605,16 +682,170 @@ const appendSessionTurn = async (idOrCode, turnData = {}, user = null, executor 
 };
 
 /**
+ * Captures and persists one or more candidate text responses (draft, captured, submitted, or skipped)
+ * onto an active mock interview session.
+ */
+const captureSessionResponse = async (idOrCode, captureData = {}, user = null, executor = db) => {
+  const existing = await findInterviewSessionById(idOrCode, executor);
+  assertSessionAccess(existing, user, 'update');
+
+  if (existing.status !== 'in_progress') {
+    const error = new Error(`Cannot capture responses for a session with status '${existing.status}'.`);
+    error.statusCode = 400;
+    throw error;
+  }
+
+  const totalQuestions = Array.isArray(existing.questions) ? existing.questions.length : 0;
+  const hasSingleIndex =
+    captureData.questionIndex !== undefined && captureData.questionIndex !== null;
+  const singleQuestionIndex = hasSingleIndex
+    ? Math.max(0, Number(captureData.questionIndex) || 0)
+    : existing.currentQuestionIndex;
+
+  if (totalQuestions > 0 && hasSingleIndex && singleQuestionIndex >= totalQuestions) {
+    const error = new Error(
+      `Invalid questionIndex ${singleQuestionIndex}. Session has ${totalQuestions} questions.`
+    );
+    error.statusCode = 400;
+    throw error;
+  }
+
+  const hasIncomingText =
+    captureData.answerText !== undefined ||
+    captureData.answer !== undefined ||
+    captureData.responseText !== undefined ||
+    captureData.isSkipped === true ||
+    captureData.captureAction === 'skip';
+
+  const singleCapture = hasIncomingText
+    ? {
+        questionIndex: singleQuestionIndex,
+        answerText:
+          captureData.answerText !== undefined
+            ? captureData.answerText
+            : captureData.answer !== undefined
+              ? captureData.answer
+              : captureData.responseText,
+        captureAction: captureData.captureAction || 'capture',
+        captureStatus: captureData.captureStatus || null,
+        inputMode: captureData.inputMode || existing.interviewMode || 'text',
+        timeSpentSeconds: captureData.timeSpentSeconds,
+        isSkipped: Boolean(captureData.isSkipped),
+      }
+    : null;
+
+  let nextQuestionIndex =
+    captureData.currentQuestionIndex !== undefined
+      ? Math.max(0, Number(captureData.currentQuestionIndex) || 0)
+      : singleQuestionIndex;
+
+  if (captureData.advanceToNext && totalQuestions > 0) {
+    nextQuestionIndex = Math.min(totalQuestions - 1, singleQuestionIndex + 1);
+  }
+
+  const updatedSession = await updateInterviewSession(
+    existing.id,
+    {
+      responses:
+        captureData.responses && typeof captureData.responses === 'object'
+          ? captureData.responses
+          : undefined,
+      responseRecords:
+        captureData.responseRecords && typeof captureData.responseRecords === 'object'
+          ? captureData.responseRecords
+          : undefined,
+      singleCapture,
+      currentQuestionIndex: nextQuestionIndex,
+      durationSeconds: captureData.durationSeconds,
+      interviewMode: captureData.interviewMode,
+    },
+    user,
+    executor
+  );
+
+  return {
+    session: updatedSession,
+    capturedRecord: updatedSession.responseRecords?.[String(singleQuestionIndex)] || null,
+    responseSummary: updatedSession.responseSummary,
+  };
+};
+
+/**
+ * Clears a candidate's captured response for a specific question index.
+ */
+const clearSessionQuestionResponse = async (idOrCode, questionIndex, user = null, executor = db) => {
+  const existing = await findInterviewSessionById(idOrCode, executor);
+  assertSessionAccess(existing, user, 'update');
+
+  if (existing.status !== 'in_progress') {
+    const error = new Error(`Cannot clear responses for a session with status '${existing.status}'.`);
+    error.statusCode = 400;
+    throw error;
+  }
+
+  const totalQuestions = Array.isArray(existing.questions) ? existing.questions.length : 0;
+  const idx = Number(questionIndex);
+  if (!Number.isInteger(idx) || idx < 0 || (totalQuestions > 0 && idx >= totalQuestions)) {
+    const error = new Error('Valid questionIndex is required to clear a response.');
+    error.statusCode = 400;
+    throw error;
+  }
+
+  const cleared = clearSingleQuestionResponse({
+    questions: existing.questions,
+    existingResponses: existing.responses,
+    existingRecords: existing.responseRecords,
+    questionIndex: idx,
+  });
+
+  const updatedSession = await updateInterviewSession(
+    existing.id,
+    {
+      replaceResponseState: true,
+      responses: cleared.responses,
+      responseRecords: cleared.responseRecords,
+    },
+    user,
+    executor
+  );
+
+  return {
+    session: updatedSession,
+    clearedRecord: cleared.clearedRecord,
+    responseSummary: updatedSession.responseSummary,
+  };
+};
+
+/**
  * Completes a mock interview session and stores the AI evaluation report.
  */
 const completeInterviewSession = async (idOrCode, completionData = {}, user = null, executor = db) => {
   const existing = await findInterviewSessionById(idOrCode, executor);
   assertSessionAccess(existing, user, 'complete');
 
-  const mergedResponses =
-    completionData.responses && typeof completionData.responses === 'object'
-      ? { ...existing.responses, ...completionData.responses }
-      : existing.responses;
+  const finalizedCapture = mergeSessionResponseCapture({
+    questions: existing.questions,
+    existingResponses: existing.responses,
+    existingRecords: existing.responseRecords,
+    incomingResponses:
+      completionData.responses && typeof completionData.responses === 'object'
+        ? completionData.responses
+        : null,
+    incomingRecords:
+      completionData.responseRecords && typeof completionData.responseRecords === 'object'
+        ? completionData.responseRecords
+        : null,
+    defaultInputMode: existing.interviewMode || 'text',
+    finalizeAll: true,
+  });
+
+  const mergedResponses = finalizedCapture.responses;
+  const mergedResponseRecords = finalizedCapture.responseRecords;
+  const responseSummary = buildResponseCaptureSummary(
+    existing.questions,
+    mergedResponseRecords,
+    mergedResponses
+  );
 
   const durationSeconds =
     completionData.durationSeconds !== undefined
@@ -643,9 +874,10 @@ const completeInterviewSession = async (idOrCode, completionData = {}, user = nu
         evaluation = $3::jsonb,
         overall_score = $4,
         question_evaluations = $5::jsonb,
+        response_records = $6::jsonb,
         completed_at = NOW(),
         updated_at = NOW()
-      WHERE id = $6
+      WHERE id = $7
       RETURNING *;
     `;
     const values = [
@@ -654,6 +886,7 @@ const completeInterviewSession = async (idOrCode, completionData = {}, user = nu
       evaluation ? JSON.stringify(evaluation) : null,
       overallScore !== null && overallScore !== undefined ? overallScore : null,
       JSON.stringify(questionEvaluations),
+      JSON.stringify(mergedResponseRecords),
       existing.id,
     ];
     const result = await executor.query(query, values);
@@ -669,6 +902,8 @@ const completeInterviewSession = async (idOrCode, completionData = {}, user = nu
     ...existing,
     status: 'completed',
     responses: mergedResponses,
+    responseRecords: mergedResponseRecords,
+    responseSummary,
     durationSeconds,
     evaluation,
     overallScore,
@@ -731,6 +966,8 @@ module.exports = {
   updateInterviewSession,
   replaceSessionQuestions,
   appendSessionTurn,
+  captureSessionResponse,
+  clearSessionQuestionResponse,
   completeInterviewSession,
   abandonInterviewSession,
   deleteInterviewSession,
