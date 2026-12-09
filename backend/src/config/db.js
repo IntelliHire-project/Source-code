@@ -563,6 +563,7 @@ const initializeDatabase = async () => {
         status TEXT NOT NULL DEFAULT 'in_progress',
         questions JSONB NOT NULL DEFAULT '[]'::jsonb,
         responses JSONB NOT NULL DEFAULT '{}'::jsonb,
+        response_records JSONB NOT NULL DEFAULT '{}'::jsonb,
         conversation_history JSONB NOT NULL DEFAULT '[]'::jsonb,
         current_question_index INTEGER NOT NULL DEFAULT 0,
         follow_up_counts JSONB NOT NULL DEFAULT '{}'::jsonb,
@@ -570,11 +571,20 @@ const initializeDatabase = async () => {
         evaluation JSONB,
         overall_score INTEGER,
         duration_seconds INTEGER NOT NULL DEFAULT 0,
+        time_limit_seconds INTEGER NOT NULL DEFAULT 900,
+        timer_state JSONB NOT NULL DEFAULT '{}'::jsonb,
         started_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
         completed_at TIMESTAMPTZ,
         created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
         updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
       );
+    `);
+
+    await client.query(`
+      ALTER TABLE mock_interview_sessions
+        ADD COLUMN IF NOT EXISTS response_records JSONB NOT NULL DEFAULT '{}'::jsonb,
+        ADD COLUMN IF NOT EXISTS time_limit_seconds INTEGER NOT NULL DEFAULT 900,
+        ADD COLUMN IF NOT EXISTS timer_state JSONB NOT NULL DEFAULT '{}'::jsonb;
     `);
 
     // ----------------------------------------------------

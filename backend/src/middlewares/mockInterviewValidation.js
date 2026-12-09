@@ -539,6 +539,10 @@ const ALLOWED_PERSONAS = ['supportive', 'balanced', 'strict'];
 const ALLOWED_FOCUS_TYPES = ['balanced', 'technical', 'behavioral', 'system_design'];
 const ALLOWED_DIFFICULTIES = ['mixed', 'easy', 'medium', 'hard'];
 const ALLOWED_SESSION_STATUSES = ['in_progress', 'completed', 'abandoned'];
+const ALLOWED_CAPTURE_ACTIONS = ['draft', 'capture', 'submit', 'skip'];
+const ALLOWED_CAPTURE_STATUSES = ['unanswered', 'draft', 'captured', 'submitted', 'skipped'];
+const ALLOWED_TIMER_ACTIONS = ['sync', 'pause', 'resume', 'expire', 'reset'];
+const MAX_RESPONSE_TEXT_LENGTH = 12000;
 
 const isPlainObject = (val) => Boolean(val && typeof val === 'object' && !Array.isArray(val));
 
@@ -659,6 +663,20 @@ const validateStartSession = (req, res, next) => {
     return errorResponse(res, 'Candidate name must be a string.', 400);
   }
 
+  const { timeLimitSeconds, durationMinutes } = req.body || {};
+  if (timeLimitSeconds !== undefined && timeLimitSeconds !== null) {
+    const secs = Number(timeLimitSeconds);
+    if (!Number.isFinite(secs) || secs < 60 || secs > 7200) {
+      return errorResponse(res, 'timeLimitSeconds must be between 60 and 7200 seconds.', 400);
+    }
+  }
+  if (durationMinutes !== undefined && durationMinutes !== null) {
+    const mins = Number(durationMinutes);
+    if (!Number.isFinite(mins) || mins < 1 || mins > 120) {
+      return errorResponse(res, 'durationMinutes must be between 1 and 120 minutes.', 400);
+    }
+  }
+
   return next();
 };
 
@@ -668,6 +686,7 @@ const validateStartSession = (req, res, next) => {
 const validateUpdateSessionProgress = (req, res, next) => {
   const {
     responses,
+    responseRecords,
     currentQuestionIndex,
     durationSeconds,
     interviewMode,
@@ -677,6 +696,7 @@ const validateUpdateSessionProgress = (req, res, next) => {
 
   if (
     responses === undefined &&
+    responseRecords === undefined &&
     currentQuestionIndex === undefined &&
     durationSeconds === undefined &&
     interviewMode === undefined &&
@@ -688,6 +708,10 @@ const validateUpdateSessionProgress = (req, res, next) => {
 
   if (responses !== undefined && !isPlainObject(responses)) {
     return errorResponse(res, 'Responses must be a key-value map object.', 400);
+  }
+
+  if (responseRecords !== undefined && !isPlainObject(responseRecords)) {
+    return errorResponse(res, 'responseRecords must be a key-value map object.', 400);
   }
 
   if (currentQuestionIndex !== undefined) {
@@ -808,16 +832,231 @@ const validateSessionHint = (req, res, next) => {
  * Validates session completion / submission payloads.
  */
 const validateCompleteSession = (req, res, next) => {
-  const { responses, durationSeconds } = req.body || {};
+  const { responses, responseRecords, durationSeconds } = req.body || {};
 
   if (responses !== undefined && responses !== null && !isPlainObject(responses)) {
     return errorResponse(res, 'Responses must be a key-value map object.', 400);
+  }
+
+  if (responseRecords !== undefined && responseRecords !== null && !isPlainObject(responseRecords)) {
+    return errorResponse(res, 'responseRecords must be a key-value map object.', 400);
   }
 
   if (durationSeconds !== undefined && durationSeconds !== null) {
     const secs = Number(durationSeconds);
     if (!Number.isFinite(secs) || secs < 0) {
       return errorResponse(res, 'durationSeconds must be a non-negative number.', 400);
+    }
+  }
+
+  return next();
+};
+
+/**
+ * Validates capturing a candidate text response for a mock interview question.
+ */
+const validateCaptureResponse = (req, res, next) => {
+  const body = req.body || {};
+  const paramQuestionIndex = req.params?.questionIndex;
+  const effectiveQuestionIndex =
+    paramQuestionIndex !== undefined ? paramQuestionIndex : body.questionIndex;
+
+  if (effectiveQuestionIndex !== undefined && effectiveQuestionIndex !== null) {
+    const idx = Number(effectiveQuestionIndex);
+    if (!Number.isInteger(idx) || idx < 0) {
+      return errorResponse(res, 'questionIndex must be a non-negative integer.', 400);
+    }
+    req.body.questionIndex = idx;
+  }
+
+  const rawAnswer =
+    body.answerText !== undefined
+      ? body.answerText
+      : body.answer !== undefined
+        ? body.answer
+        : body.responseText;
+
+  if (body.captureAction !== undefined && body.captureAction !== null) {
+    if (
+      typeof body.captureAction !== 'string' ||
+      !ALLOWED_CAPTURE_ACTIONS.includes(body.captureAction.trim().toLowerCase())
+    ) {
+      return errorResponse(
+        res,
+        `Invalid captureAction. Allowed values are: ${ALLOWED_CAPTURE_ACTIONS.join(', ')}.`,
+        400
+      );
+    }
+    req.body.captureAction = body.captureAction.trim().toLowerCase();
+  }
+
+  if (body.captureStatus !== undefined && body.captureStatus !== null) {
+    if (
+      typeof body.captureStatus !== 'string' ||
+      !ALLOWED_CAPTURE_STATUSES.includes(body.captureStatus.trim().toLowerCase())
+    ) {
+      return errorResponse(
+        res,
+        `Invalid captureStatus. Allowed values are: ${ALLOWED_CAPTURE_STATUSES.join(', ')}.`,
+        400
+      );
+    }
+    req.body.captureStatus = body.captureStatus.trim().toLowerCase();
+  }
+
+  const hasBatchPayload =
+    isPlainObject(body.responses) || isPlainObject(body.responseRecords);
+  const isSkipAction =
+    Boolean(body.isSkipped) ||
+    req.body.captureAction === 'skip' ||
+    req.body.captureStatus === 'skipped';
+
+  if (body.responses !== undefined && !isPlainObject(body.responses)) {
+    return errorResponse(res, 'Responses must be a key-value map object.', 400);
+  }
+
+  if (body.responseRecords !== undefined && !isPlainObject(body.responseRecords)) {
+    return errorResponse(res, 'responseRecords must be a key-value map object.', 400);
+  }
+
+  if (rawAnswer !== undefined && rawAnswer !== null) {
+    if (typeof rawAnswer !== 'string') {
+      return errorResponse(res, 'Candidate response must be a string.', 400);
+    }
+    if (rawAnswer.length > MAX_RESPONSE_TEXT_LENGTH) {
+      return errorResponse(
+        res,
+        `Candidate response cannot exceed ${MAX_RESPONSE_TEXT_LENGTH.toLocaleString()} characters.`,
+        400
+      );
+    }
+    if (req.body.captureAction === 'submit' && !isSkipAction && !rawAnswer.trim()) {
+      return errorResponse(
+        res,
+        'Candidate response cannot be empty when submitting an answer.',
+        400
+      );
+    }
+  } else if (!hasBatchPayload && !isSkipAction) {
+    return errorResponse(
+      res,
+      'Provide answerText (or responses / responseRecords) to capture a response.',
+      400
+    );
+  }
+
+  if (body.timeSpentSeconds !== undefined && body.timeSpentSeconds !== null) {
+    const secs = Number(body.timeSpentSeconds);
+    if (!Number.isFinite(secs) || secs < 0) {
+      return errorResponse(res, 'timeSpentSeconds must be a non-negative number.', 400);
+    }
+  }
+
+  if (body.durationSeconds !== undefined && body.durationSeconds !== null) {
+    const secs = Number(body.durationSeconds);
+    if (!Number.isFinite(secs) || secs < 0) {
+      return errorResponse(res, 'durationSeconds must be a non-negative number.', 400);
+    }
+  }
+
+  if (body.inputMode !== undefined && body.inputMode !== null) {
+    if (
+      typeof body.inputMode !== 'string' ||
+      !ALLOWED_INTERVIEW_MODES.includes(body.inputMode.trim().toLowerCase())
+    ) {
+      return errorResponse(
+        res,
+        `Invalid inputMode. Allowed values are: ${ALLOWED_INTERVIEW_MODES.join(', ')}.`,
+        400
+      );
+    }
+    req.body.inputMode = body.inputMode.trim().toLowerCase();
+  }
+
+  return next();
+};
+
+/**
+ * Validates questionIndex route param for response deletion/reset.
+ */
+const validateQuestionIndexParam = (req, res, next) => {
+  const idx = Number(req.params?.questionIndex);
+  if (!Number.isInteger(idx) || idx < 0) {
+    return errorResponse(res, 'questionIndex parameter must be a non-negative integer.', 400);
+  }
+  req.params.questionIndex = idx;
+  return next();
+};
+
+/**
+ * Validates interview timer synchronization, pause, resume, and expiry payloads.
+ */
+const validateSessionTimer = (req, res, next) => {
+  const {
+    action,
+    elapsedSeconds,
+    durationSeconds,
+    timeLimitSeconds,
+    graceSeconds,
+    questionIndex,
+    questionTimeSpentSeconds,
+    currentQuestionIndex,
+  } = req.body || {};
+
+  if (action !== undefined && action !== null) {
+    if (
+      typeof action !== 'string' ||
+      !ALLOWED_TIMER_ACTIONS.includes(action.trim().toLowerCase())
+    ) {
+      return errorResponse(
+        res,
+        `Invalid timer action. Allowed values are: ${ALLOWED_TIMER_ACTIONS.join(', ')}.`,
+        400
+      );
+    }
+    req.body.action = action.trim().toLowerCase();
+  }
+
+  const rawElapsed = elapsedSeconds !== undefined ? elapsedSeconds : durationSeconds;
+  if (rawElapsed !== undefined && rawElapsed !== null) {
+    const secs = Number(rawElapsed);
+    if (!Number.isFinite(secs) || secs < 0) {
+      return errorResponse(res, 'elapsedSeconds must be a non-negative number.', 400);
+    }
+  }
+
+  if (timeLimitSeconds !== undefined && timeLimitSeconds !== null) {
+    const secs = Number(timeLimitSeconds);
+    if (!Number.isFinite(secs) || secs < 60 || secs > 7200) {
+      return errorResponse(res, 'timeLimitSeconds must be between 60 and 7200 seconds.', 400);
+    }
+  }
+
+  if (graceSeconds !== undefined && graceSeconds !== null) {
+    const secs = Number(graceSeconds);
+    if (!Number.isFinite(secs) || secs < 0 || secs > 1800) {
+      return errorResponse(res, 'graceSeconds must be between 0 and 1800 seconds.', 400);
+    }
+  }
+
+  if (questionIndex !== undefined && questionIndex !== null) {
+    const idx = Number(questionIndex);
+    if (!Number.isInteger(idx) || idx < 0) {
+      return errorResponse(res, 'questionIndex must be a non-negative integer.', 400);
+    }
+  }
+
+  if (currentQuestionIndex !== undefined && currentQuestionIndex !== null) {
+    const idx = Number(currentQuestionIndex);
+    if (!Number.isInteger(idx) || idx < 0) {
+      return errorResponse(res, 'currentQuestionIndex must be a non-negative integer.', 400);
+    }
+  }
+
+  if (questionTimeSpentSeconds !== undefined && questionTimeSpentSeconds !== null) {
+    const secs = Number(questionTimeSpentSeconds);
+    if (!Number.isFinite(secs) || secs < 0) {
+      return errorResponse(res, 'questionTimeSpentSeconds must be a non-negative number.', 400);
     }
   }
 
@@ -896,6 +1135,9 @@ module.exports = {
   validateSessionTurn,
   validateSessionHint,
   validateCompleteSession,
+  validateCaptureResponse,
+  validateQuestionIndexParam,
+  validateSessionTimer,
   validateLoadSessionJdQuestions,
 };
 

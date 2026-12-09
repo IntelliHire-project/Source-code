@@ -272,6 +272,71 @@ export const saveMockInterviewSessionProgress = async (sessionId, progressData) 
 };
 
 /**
+ * Retrieves captured responses, per-question metadata records, and summary for a session.
+ * @param {string|number} sessionId
+ * @returns {Promise<object>}
+ */
+export const fetchMockInterviewSessionResponses = async (sessionId) => {
+  const response = await apiInstance.get(
+    `/mock-interviews/sessions/${encodeURIComponent(sessionId)}/responses`
+  );
+  return response.data;
+};
+
+/**
+ * Captures and persists a candidate's response for a question (draft, captured, submitted, or skipped).
+ * @param {string|number} sessionId
+ * @param {object} captureData - { questionIndex, answerText, captureAction, timeSpentSeconds, durationSeconds, advanceToNext, inputMode }
+ * @returns {Promise<object>}
+ */
+export const captureMockInterviewResponse = async (sessionId, captureData) => {
+  const response = await apiInstance.post(
+    `/mock-interviews/sessions/${encodeURIComponent(sessionId)}/responses`,
+    captureData
+  );
+  return response.data;
+};
+
+/**
+ * Clears/resets a candidate's captured response for a specific question index.
+ * @param {string|number} sessionId
+ * @param {number} questionIndex
+ * @returns {Promise<object>}
+ */
+export const clearMockInterviewResponse = async (sessionId, questionIndex) => {
+  const response = await apiInstance.delete(
+    `/mock-interviews/sessions/${encodeURIComponent(sessionId)}/responses/${encodeURIComponent(questionIndex)}`
+  );
+  return response.data;
+};
+
+/**
+ * Retrieves the interview timer state and summary for a mock interview session.
+ * @param {string|number} sessionId
+ * @returns {Promise<object>}
+ */
+export const fetchMockInterviewSessionTimer = async (sessionId) => {
+  const response = await apiInstance.get(
+    `/mock-interviews/sessions/${encodeURIComponent(sessionId)}/timer`
+  );
+  return response.data;
+};
+
+/**
+ * Synchronizes, pauses, resumes, or expires the session's interview timer.
+ * @param {string|number} sessionId
+ * @param {object} timerData - { action, elapsedSeconds, timeLimitSeconds, graceSeconds, questionIndex, questionTimeSpentSeconds }
+ * @returns {Promise<object>}
+ */
+export const syncMockInterviewSessionTimer = async (sessionId, timerData = {}) => {
+  const response = await apiInstance.post(
+    `/mock-interviews/sessions/${encodeURIComponent(sessionId)}/timer`,
+    timerData
+  );
+  return response.data;
+};
+
+/**
  * Submits a candidate answer turn to the AI Agent for an active session.
  * @param {string|number} sessionId
  * @param {object} turnData - { answer, questionIndex, durationSeconds, evaluateAnswer }
