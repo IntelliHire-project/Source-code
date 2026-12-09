@@ -193,11 +193,19 @@ const normalizeSessionResponseRecords = (
     const key = String(idx);
     const question = safeQuestions[idx] || null;
     const existingRecord = safeRecords[key] || null;
+    const questionIdKey =
+      question?.id !== undefined && question?.id !== null ? String(question.id) : null;
+    const idCollidesWithQuestionIndex =
+      questionIdKey !== null &&
+      Number.isInteger(Number(questionIdKey)) &&
+      Number(questionIdKey) >= 0 &&
+      Number(questionIdKey) < safeQuestions.length &&
+      questionIdKey !== key;
     const flatAnswer =
       safeResponses[key] !== undefined
         ? safeResponses[key]
-        : question?.id !== undefined && safeResponses[String(question.id)] !== undefined
-          ? safeResponses[String(question.id)]
+        : questionIdKey && !idCollidesWithQuestionIndex && safeResponses[questionIdKey] !== undefined
+          ? safeResponses[questionIdKey]
           : undefined;
 
     if (existingRecord && flatAnswer === undefined) {
@@ -212,6 +220,7 @@ const normalizeSessionResponseRecords = (
         isSkipped: existingRecord.isSkipped,
         now: existingRecord.lastUpdatedAt || new Date().toISOString(),
       });
+      normalizedResponses[key] = normalizedRecords[key].answerText;
     } else if (existingRecord || flatAnswer !== undefined) {
       const answerText = flatAnswer !== undefined ? flatAnswer : existingRecord?.answerText || '';
       const existingMatchesFlat =
@@ -236,10 +245,14 @@ const normalizeSessionResponseRecords = (
             answerText,
             now: existingRecord?.lastUpdatedAt || new Date().toISOString(),
           });
-    }
-
-    if (normalizedRecords[key]) {
       normalizedResponses[key] = normalizedRecords[key].answerText;
+    } else if (question) {
+      normalizedRecords[key] = buildQuestionResponseRecord({
+        questionIndex: idx,
+        question,
+        answerText: '',
+        captureStatus: 'unanswered',
+      });
     }
   }
 
@@ -374,6 +387,14 @@ const mergeSessionResponseCapture = ({
         });
         nextRecords[key] = finalized;
         nextResponses[key] = finalized.answerText;
+      } else if (!existingRec) {
+        nextRecords[key] = buildQuestionResponseRecord({
+          questionIndex: idx,
+          question: safeQuestions[idx] || null,
+          answerText: '',
+          captureStatus: 'unanswered',
+          now,
+        });
       }
     }
   }
