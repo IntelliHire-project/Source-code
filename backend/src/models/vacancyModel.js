@@ -31,6 +31,7 @@ const formatVacancyRow = (row, user = null, recruiter = null) => {
     vacancyCode: row.vacancy_code,
     title: row.title,
     jobTitle: row.title,
+    company: row.company_name || null,
     department: row.department,
     category: row.department,
     status: row.status || 'draft',
@@ -263,6 +264,10 @@ const findAllVacancies = async (filters = {}) => {
     status = null,
     department = null,
     search = '',
+    jobType = null,
+    experienceLevel = null,
+    location = null,
+    searchCompanyAndSkills = false,
     sortBy = 'dateDesc',
     limit = 50,
     offset = 0,
@@ -289,6 +294,22 @@ const findAllVacancies = async (filters = {}) => {
     conditions.push(`LOWER(v.department) = LOWER($${values.length})`);
   }
 
+  if (jobType) {
+    values.push(jobType);
+    conditions.push(`LOWER(v.job_type) = LOWER($${values.length})`);
+  }
+
+  if (experienceLevel) {
+    values.push(experienceLevel);
+    conditions.push(`LOWER(v.experience_level) = LOWER($${values.length})`);
+  }
+
+  if (location && location.trim()) {
+    values.push(`%${location.trim().toLowerCase()}%`);
+    // Include work mode so searching for "remote" also finds remote roles.
+    conditions.push(`(LOWER(v.location) LIKE $${values.length} OR LOWER(v.work_mode) LIKE $${values.length})`);
+  }
+
   if (search && search.trim()) {
     values.push(`%${search.trim().toLowerCase()}%`);
     conditions.push(`(
@@ -296,6 +317,8 @@ const findAllVacancies = async (filters = {}) => {
       LOWER(v.department) LIKE $${values.length} OR 
       LOWER(v.vacancy_code) LIKE $${values.length} OR 
       LOWER(v.location) LIKE $${values.length}
+      ${searchCompanyAndSkills ? `OR LOWER(COALESCE(r.company_name, '')) LIKE $${values.length}
+      OR LOWER(COALESCE(v.skills::text, '')) LIKE $${values.length}` : ''}
     )`);
   }
 
@@ -306,9 +329,11 @@ const findAllVacancies = async (filters = {}) => {
   else if (sortBy === 'titleAsc') orderBy = 'ORDER BY v.title ASC';
   else if (sortBy === 'titleDesc') orderBy = 'ORDER BY v.title DESC';
 
+  // Both queries use the same filters; the count determines pagination.
   const countQuery = `
     SELECT COUNT(*) AS total
     FROM vacancies v
+    LEFT JOIN recruiters r ON v.recruiter_id = r.id
     ${whereClause}
   `;
   const countResult = await db.query(countQuery, values);
@@ -324,8 +349,7 @@ const findAllVacancies = async (filters = {}) => {
     LIMIT $${values.length + 1} OFFSET $${values.length + 2}
   `;
 
-  values.push(limit, offset);
-  const result = await db.query(query, values);
+  const result = await db.query(query, [...values, limit, offset]);
 
   return {
     vacancies: result.rows.map((row) => formatVacancyRow(row)),
