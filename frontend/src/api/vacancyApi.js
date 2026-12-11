@@ -30,6 +30,17 @@ export const fetchVacancies = async (params = {}) => {
   return response.data;
 };
 
+// Candidate-facing endpoints only return published, public vacancy fields.
+export const fetchPublishedVacancies = async (params = {}) => {
+  const response = await apiInstance.get('/vacancies/published', { params });
+  return response.data;
+};
+
+export const getPublishedVacancyById = async (id) => {
+  const response = await apiInstance.get(`/vacancies/published/${encodeURIComponent(id)}`);
+  return response.data;
+};
+
 /**
  * Updates an existing vacancy.
  * @param {string|number} id

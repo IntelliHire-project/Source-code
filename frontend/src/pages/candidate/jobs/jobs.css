@@ -83,7 +83,9 @@
   font-weight: 500;
 }
 
-.job-search__dropdown select {
+/* Keep the free-text location filter visually aligned with the select filters. */
+.job-search__dropdown select,
+.job-search__dropdown input {
   appearance: none;
   background: transparent;
   border: none;
@@ -93,6 +95,10 @@
   cursor: pointer;
   outline: none;
   padding-right: 4px;
+}
+
+.job-search__dropdown input {
+  width: 140px;
 }
 
 .job-search__dropdown select option {
