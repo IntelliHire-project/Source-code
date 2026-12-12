@@ -268,6 +268,7 @@ const findAllVacancies = async (filters = {}) => {
     experienceLevel = null,
     location = null,
     searchCompanyAndSkills = false,
+    excludeAppliedByUserId = null,
     sortBy = 'dateDesc',
     limit = 50,
     offset = 0,
@@ -275,6 +276,15 @@ const findAllVacancies = async (filters = {}) => {
 
   const conditions = [];
   const values = [];
+
+  if (excludeAppliedByUserId) {
+    values.push(excludeAppliedByUserId);
+    conditions.push(`NOT EXISTS (
+      SELECT 1 FROM applications a
+      JOIN candidates c ON c.id = a.candidate_id
+      WHERE a.vacancy_id = v.id AND c.user_id = $${values.length}
+    )`);
+  }
 
   if (recruiterId) {
     values.push(recruiterId);

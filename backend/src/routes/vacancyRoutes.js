@@ -41,7 +41,7 @@ const optionalAuth = (req, res, next) => {
 router.post('/', authMiddleware, roleMiddleware('recruiter', 'admin'), createVacancyHandler);
 
 // Register the fixed public paths before /:id so "published" is not treated as an ID.
-router.get('/published', getPublishedVacanciesHandler);
+router.get('/published', optionalAuth, getPublishedVacanciesHandler);
 router.get('/published/:id', getPublishedVacancyHandler);
 
 // List vacancies (search, filter, pagination)

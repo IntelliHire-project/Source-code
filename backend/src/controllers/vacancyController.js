@@ -36,6 +36,7 @@ const getPublishedVacanciesHandler = async (req, res) => {
       experienceLevel,
       location,
       searchCompanyAndSkills: true,
+      excludeAppliedByUserId: req.user?.role === 'candidate' ? req.user.id : null,
       limit: limitNum,
       offset: (pageNum - 1) * limitNum,
     });
