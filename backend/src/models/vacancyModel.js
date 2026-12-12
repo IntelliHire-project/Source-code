@@ -277,6 +277,7 @@ const findAllVacancies = async (filters = {}) => {
   const conditions = [];
   const values = [];
 
+  // Filter before counting and paginating so applied jobs do not leave empty pages.
   if (excludeAppliedByUserId) {
     values.push(excludeAppliedByUserId);
     conditions.push(`NOT EXISTS (

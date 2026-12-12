@@ -278,6 +278,7 @@ const initializeDatabase = async () => {
       );
     `);
 
+    // One record per candidate and vacancy prevents concurrent duplicate applications.
     await client.query(`
       CREATE TABLE IF NOT EXISTS applications (
         id SERIAL PRIMARY KEY,

@@ -22,6 +22,7 @@ function ApplicationDetails() {
   }, [setPageLabel]);
 
   useEffect(() => {
+    // Ignore a response for an application the user has already navigated away from.
     let active = true;
     setApplication(null);
     setLoading(true);

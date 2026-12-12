@@ -12,6 +12,7 @@ const createApplicationHandler = async (req, res) => {
     if (application) {
       return successResponse(res, 'Application submitted successfully.', { application }, 201);
     }
+    // A missing insert can mean either a duplicate or an unavailable job/profile.
     if (await findExistingApplication(req.user.id, vacancyId.trim())) {
       return errorResponse(res, 'You have already applied for this job.', 409);
     }

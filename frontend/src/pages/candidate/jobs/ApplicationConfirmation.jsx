@@ -22,6 +22,7 @@ function ApplicationConfirmation() {
     setPageLabel('APPLICATION CONFIRMED');
   }, [setPageLabel]);
 
+  // Direct visits without a submitted application must not show a success message.
   if (!application) {
     return (
       <div className="app-confirm">

@@ -150,6 +150,7 @@ function MyApplications() {
   }, [setPageLabel]);
 
   useEffect(() => {
+    // Ignore results from requests superseded by a retry or page navigation.
     let active = true;
     setLoading(true);
     setError('');

@@ -17,6 +17,8 @@ const formatApplication = (row) => ({
 });
 
 const createApplication = async (userId, vacancyId) => {
+  // Prefer an exact vacancy code when a numeric code also matches another vacancy's ID.
+  // The unique constraint makes concurrent submissions safe.
   const result = await db.query(`
     WITH target AS (
       SELECT id FROM vacancies
@@ -41,6 +43,7 @@ const createApplication = async (userId, vacancyId) => {
 };
 
 const findApplications = async (userId, applicationId = null) => {
+  // Scope both list and detail lookups to the authenticated candidate.
   const values = [userId];
   if (applicationId !== null) values.push(applicationId);
   const result = await db.query(`
@@ -56,6 +59,7 @@ const findApplications = async (userId, applicationId = null) => {
 };
 
 const findExistingApplication = async (userId, vacancyId) => {
+  // Use the same code-first resolution as createApplication when reporting duplicates.
   const result = await db.query(`
     SELECT 1
     FROM applications a

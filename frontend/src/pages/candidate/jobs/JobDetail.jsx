@@ -51,6 +51,7 @@ function JobDetail() {
     setApplicationError('');
     try {
       const { application } = await submitApplication(job.id);
+      // Only show confirmation after the server saves the application.
       navigate('/candidate/application-confirmation', { state: { application }, replace: true });
     } catch (err) {
       console.error('Failed to submit application:', err);
