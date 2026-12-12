@@ -32,3 +32,16 @@ test('searches published vacancies and returns the recruiter company', async () 
   expect(result.total).toBe(1);
   expect(result.vacancies[0]).toEqual(expect.objectContaining({ id: 'VAC-001', company: 'Acme' }));
 });
+
+test('excludes the candidate applications in both the count and paginated query', async () => {
+  db.query.mockReset();
+  db.query.mockResolvedValueOnce({ rows: [{ total: '0' }] }).mockResolvedValueOnce({ rows: [] });
+  await findAllVacancies({ status: 'published', excludeAppliedByUserId: 12, limit: 10, offset: 0 });
+
+  const [countSql, countValues] = db.query.mock.calls[0];
+  const [listSql, listValues] = db.query.mock.calls[1];
+  expect(countSql).toContain('a.vacancy_id = v.id AND c.user_id = $1');
+  expect(listSql).toContain('a.vacancy_id = v.id AND c.user_id = $1');
+  expect(countValues).toEqual([12, 'published']);
+  expect(listValues).toEqual([12, 'published', 10, 0]);
+});
