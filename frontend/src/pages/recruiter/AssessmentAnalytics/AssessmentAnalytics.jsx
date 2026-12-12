@@ -18,22 +18,16 @@ import {
 import RecruiterSidebar from '../../../components/common/RecruiterSidebar';
 import TopBar from '../../../components/TopBar/TopBar';
 import { getInterviewSlots } from '../../../services/interviewService';
+import { getAssessmentAnalytics } from '../../../services/analyticsService';
 import '../../../style.css';
 import './AssessmentAnalytics.css';
 
-const ASSESSMENT_STATS = [
-  { label: 'Assessments Sent', value: '856', icon: BarChart2, color: '#F0B90B', bg: 'rgba(240,185,11,0.12)' },
-  { label: 'Completion Rate', value: '78.4%', icon: CheckCircle, color: '#22C55E', bg: 'rgba(34,197,94,0.12)' },
-  { label: 'Avg Assessment Score', value: '71.2', icon: Award, color: '#6B8CFF', bg: 'rgba(107,140,255,0.12)' },
-  { label: 'Failed Threshold', value: '124', icon: XCircle, color: '#E63946', bg: 'rgba(230,57,70,0.12)' },
-];
-
 const SCORE_DISTRIBUTION = [
-  { range: '81–100 Score', label: 'High Distinction', count: 178, pct: 26.5, color: '#22C55E' },
-  { range: '61–80 Score', label: 'Good Performance', count: 298, pct: 44.4, color: '#22C55E' },
-  { range: '41–60 Score', label: 'Average Score', count: 145, pct: 21.6, color: '#F0B90B' },
-  { range: '21–40 Score', label: 'Needs Improvement', count: 38, pct: 5.7, color: '#E63946' },
-  { range: '0–20 Score', label: 'Below Threshold', count: 12, pct: 1.8, color: '#E63946' },
+  { range: '81–100 Score', label: 'High Distinction', min: 81, max: 100, count: 178, pct: 26.5, color: '#22C55E' },
+  { range: '61–80 Score', label: 'Good Performance', min: 61, max: 80, count: 298, pct: 44.4, color: '#22C55E' },
+  { range: '41–60 Score', label: 'Average Score', min: 41, max: 60, count: 145, pct: 21.6, color: '#F0B90B' },
+  { range: '21–40 Score', label: 'Needs Improvement', min: 21, max: 40, count: 38, pct: 5.7, color: '#E63946' },
+  { range: '0–20 Score', label: 'Below Threshold', min: 0, max: 20, count: 12, pct: 1.8, color: '#E63946' },
 ];
 
 const PANEL_EVALUATIONS = [
@@ -61,12 +55,13 @@ const loadPanelEvaluations = () => {
             candidate: s.candidate.name,
             role: s.jobPosition || 'Senior Software Engineer',
             round: s.round || 'Technical Interview',
-            comm: 4,
-            tech: scoreVal,
-            problem: 4,
-            teamwork: 4,
+            comm: ev.comm ?? 4,
+            tech: ev.tech ?? scoreVal,
+            problem: ev.problem ?? 4,
+            teamwork: ev.teamwork ?? 4,
             overall: `${scoreVal}.0 / 5`,
             recommendation: ev.recommendation === 'HIRE' ? 'Hire' : (ev.recommendation === 'REJECT' ? 'Reject' : 'Hold'),
+            evaluatedBy: s.panelMember || ev.evaluatedBy || 'Saman Tech',
           };
         });
 
@@ -92,12 +87,26 @@ export default function AssessmentAnalytics() {
   const pageSize = 5;
 
   useEffect(() => {
+    let isMounted = true;
+
+    const syncAssessments = async () => {
+      const res = await getAssessmentAnalytics();
+      if (!isMounted) return;
+      if (res && Array.isArray(res.panelEvaluations) && res.panelEvaluations.length > 0) {
+        setAllEvals(res.panelEvaluations);
+      } else {
+        setAllEvals(loadPanelEvaluations());
+      }
+    };
+
+    syncAssessments();
     const handleSync = () => {
-      setAllEvals(loadPanelEvaluations());
+      syncAssessments();
     };
     window.addEventListener('storage', handleSync);
     window.addEventListener('focus', handleSync);
     return () => {
+      isMounted = false;
       window.removeEventListener('storage', handleSync);
       window.removeEventListener('focus', handleSync);
     };
@@ -125,11 +134,13 @@ export default function AssessmentAnalytics() {
     { label: 'Avg Assessment Score', value: `${averageScore.toFixed(1)}%`, icon: Award, color: '#6B8CFF', bg: 'rgba(107,140,255,0.12)' },
     { label: 'Rejected Candidates', value: rejectCount, icon: XCircle, color: '#E63946', bg: 'rgba(230,57,70,0.12)' },
   ];
-  const scoreDistribution = SCORE_DISTRIBUTION.map((range, index) => {
-    const limits = [[81, 100], [61, 80], [41, 60], [21, 40], [0, 20]][index];
+  const scoreDistribution = SCORE_DISTRIBUTION.map((range) => {
     const count = filteredEvals.filter((item) => {
-      const score = Number.parseFloat(item.overall) * 20;
-      return score >= limits[0] && score <= limits[1];
+      const parsed = Number.parseFloat(item.overall);
+      const score = Number.isFinite(parsed)
+        ? Math.min(100, Math.max(0, Math.round(parsed * 20)))
+        : 0;
+      return score >= range.min && score <= range.max;
     }).length;
     return { ...range, count, pct: filteredEvals.length ? Math.round((count / filteredEvals.length) * 100) : 0 };
   });
@@ -303,10 +314,10 @@ export default function AssessmentAnalytics() {
                         <td className="an-td-muted">{e.round}</td>
                         <td>
                           <div className="an-skill-tags-group">
-                            <span className="an-skill-tag" title="Communication Skills: 4/5"><small>Comm</small><b>{e.comm}</b></span>
-                            <span className="an-skill-tag" title="Technical Architecture: 5/5"><small>Tech</small><b>{e.tech}</b></span>
-                            <span className="an-skill-tag" title="Problem Solving: 4/5"><small>Prob</small><b>{e.problem}</b></span>
-                            <span className="an-skill-tag" title="Teamwork & Collaboration: 4/5"><small>Team</small><b>{e.teamwork}</b></span>
+                            <span className="an-skill-tag" title={`Communication Skills: ${e.comm}/5`}><small>Comm</small><b>{e.comm}</b></span>
+                            <span className="an-skill-tag" title={`Technical Architecture: ${e.tech}/5`}><small>Tech</small><b>{e.tech}</b></span>
+                            <span className="an-skill-tag" title={`Problem Solving: ${e.problem}/5`}><small>Prob</small><b>{e.problem}</b></span>
+                            <span className="an-skill-tag" title={`Teamwork & Collaboration: ${e.teamwork}/5`}><small>Team</small><b>{e.teamwork}</b></span>
                           </div>
                         </td>
                         <td>
