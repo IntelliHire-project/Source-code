@@ -560,6 +560,12 @@
   transform: translateY(-1px);
 }
 
+.job-detail__apply-btn:disabled {
+  cursor: wait;
+  opacity: 0.65;
+  transform: none;
+}
+
 .job-detail__section {
   background: var(--primary);
   border: 1px solid var(--border-dark);

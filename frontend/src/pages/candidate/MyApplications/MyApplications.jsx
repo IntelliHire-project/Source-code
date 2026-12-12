@@ -10,72 +10,10 @@ import {
   ChevronRight,
 } from 'lucide-react';
 import { CandidatePageContext } from '../CandidateDashboard/CandidateDashboard';
+import { fetchApplications } from '../../../api/applicationApi';
+import { formatApplicationStatus as formatStatus } from '../../../utils/applicationFormatting';
+import { formatJobDate } from '../jobs/jobFormatting';
 import './applications.css';
-
-/* ── Mock Data ── */
-
-const MOCK_APPLICATIONS = [
-  {
-    id: 1,
-    title: 'Senior Frontend Engineer',
-    company: 'TechFlow Systems',
-    location: 'Remote (NYC Based)',
-    appliedDate: 'Oct 28, 2024',
-    applicationId: 'APP-99281-X',
-    status: 'Assessment Invited',
-    about:
-      'Submitted application with CV and cover letter highlighting React and TypeScript expertise.',
-    nextStep: 'You were shortlisted and invited to complete the assessment before the first interview.',
-    timeline: { submitted: 'Oct 28, 2024', reviewed: 'Oct 30, 2024', assessment: 'Nov 1, 2024' },
-    assessment: {
-      name: 'Technical Skills Assessment',
-      mode: 'Optional',
-      dueDate: 'Nov 1, 2024',
-      duration: '90 minutes',
-      attempts: 1,
-      link: 'intellihire.test/a/shortlist-2048',
-    },
-  },
-  {
-    id: 2,
-    title: 'Product Designer',
-    company: 'Nexus Creative',
-    location: 'San Francisco, CA',
-    appliedDate: 'Oct 20, 2024',
-    applicationId: 'APP-88214-B',
-    status: 'Interview Scheduled',
-    about:
-      'Portfolio and resume submitted. Shortlisted after initial screening round.',
-    nextStep: 'Technical interview scheduled. Prepare design challenge.',
-    timeline: { submitted: 'Oct 20, 2024', reviewed: 'Oct 24, 2024', interview: 'Oct 28, 2024' },
-  },
-  {
-    id: 3,
-    title: 'Full Stack Developer',
-    company: 'Financier AI',
-    location: 'London, UK',
-    appliedDate: 'Oct 10, 2024',
-    applicationId: 'APP-77102-C',
-    status: 'Rejected',
-    about:
-      'Completed technical assessment but did not meet experience requirements for senior-level role.',
-    nextStep: 'Consider reapplying for mid-level roles in the future.',
-    timeline: { submitted: 'Oct 10, 2024', reviewed: 'Oct 16, 2024' },
-  },
-  {
-    id: 4,
-    title: 'Cloud Architect',
-    company: 'SkyScale Solutions',
-    location: 'Austin, TX',
-    appliedDate: 'Oct 5, 2024',
-    applicationId: 'APP-65390-D',
-    status: 'Withdrawn',
-    about:
-      'Application withdrawn after accepting another position.',
-    nextStep: '',
-    timeline: { submitted: 'Oct 5, 2024' },
-  },
-];
 
 const STATUS_STEPS = ['Applied', 'Under Review', 'Assessment', 'Interview', 'Decision'];
 
@@ -147,7 +85,7 @@ export function ApplicationCard({ application, onViewDetails, onWithdraw }) {
         <div className="app-card__meta">
           <span className="app-card__meta-item">
             <Calendar size={13} />
-            Applied on {application.appliedDate}
+            Applied on {formatJobDate(application.appliedAt)}
           </span>
         </div>
       </div>
@@ -199,7 +137,10 @@ export function WithdrawConfirmModal({ application, onConfirm, onCancel }) {
 function MyApplications() {
   const navigate = useNavigate();
   const { setPageLabel } = useContext(CandidatePageContext);
-  const [applications] = useState(MOCK_APPLICATIONS);
+  const [applications, setApplications] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  const [retry, setRetry] = useState(0);
   const [activeTab, setActiveTab] = useState('All');
   const [searchQuery, setSearchQuery] = useState('');
   const [sortBy, setSortBy] = useState('newest');
@@ -208,13 +149,33 @@ function MyApplications() {
     setPageLabel('MY APPLICATIONS');
   }, [setPageLabel]);
 
+  useEffect(() => {
+    let active = true;
+    setLoading(true);
+    setError('');
+    fetchApplications()
+      .then(({ applications: result }) => {
+        if (active) setApplications(result);
+      })
+      .catch((err) => {
+        if (!active) return;
+        console.error('Failed to load applications:', err);
+        setError('Unable to load applications. Please try again.');
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => { active = false; };
+  }, [retry]);
+
   const tabs = useMemo(() => {
     const counts = { All: applications.length };
     applications.forEach((app) => {
-      const key = app.status === 'Interview Scheduled' ? 'Interview' : app.status;
+      const status = formatStatus(app.status);
+      const key = status === 'Interview Scheduled' ? 'Interview' : status;
       counts[key] = (counts[key] || 0) + 1;
     });
-    return ['All', 'Under Review', 'Interview', 'Rejected', 'Withdrawn'].map(
+    return ['All', 'Applied', 'Under Review', 'Interview', 'Rejected', 'Withdrawn'].map(
       (label) => ({
         label,
         count: counts[label] || 0,
@@ -227,9 +188,9 @@ function MyApplications() {
 
     if (activeTab !== 'All') {
       if (activeTab === 'Interview') {
-        result = result.filter((app) => app.status === 'Interview Scheduled');
+        result = result.filter((app) => formatStatus(app.status) === 'Interview Scheduled');
       } else {
-        result = result.filter((app) => app.status === activeTab);
+        result = result.filter((app) => formatStatus(app.status) === activeTab);
       }
     }
 
@@ -240,19 +201,19 @@ function MyApplications() {
           app.title.toLowerCase().includes(q) ||
           app.company.toLowerCase().includes(q) ||
           app.location.toLowerCase().includes(q) ||
-          app.applicationId.toLowerCase().includes(q)
+          String(app.id).toLowerCase().includes(q)
       );
     }
 
     switch (sortBy) {
       case 'newest':
         result.sort(
-          (a, b) => new Date(b.appliedDate) - new Date(a.appliedDate)
+          (a, b) => new Date(b.appliedAt) - new Date(a.appliedAt)
         );
         break;
       case 'oldest':
         result.sort(
-          (a, b) => new Date(a.appliedDate) - new Date(b.appliedDate)
+          (a, b) => new Date(a.appliedAt) - new Date(b.appliedAt)
         );
         break;
       case 'company':
@@ -322,12 +283,14 @@ function MyApplications() {
       </div>
 
       {/* List or Empty */}
-      {filtered.length > 0 ? (
+      {loading ? <p role="status">Loading applications...</p> : error ? (
+        <div role="alert">{error} <button onClick={() => setRetry((value) => value + 1)}>Retry</button></div>
+      ) : filtered.length > 0 ? (
         <div className="my-applications__list">
           {filtered.map((app) => (
             <ApplicationCard
               key={app.id}
-              application={app}
+              application={{ ...app, status: formatStatus(app.status) }}
               onViewDetails={handleViewDetails}
             />
           ))}

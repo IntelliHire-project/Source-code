@@ -1,5 +1,5 @@
 import React, { useContext, useEffect } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 import {
   Check,
   ShieldCheck,
@@ -9,15 +9,29 @@ import {
   Home,
 } from 'lucide-react';
 import { CandidatePageContext } from '../CandidateDashboard/CandidateDashboard';
+import { formatJobDate } from './jobFormatting';
 import './jobs.css';
 
 function ApplicationConfirmation() {
   const navigate = useNavigate();
+  const location = useLocation();
   const { setPageLabel } = useContext(CandidatePageContext);
+  const application = location.state?.application;
 
   useEffect(() => {
     setPageLabel('APPLICATION CONFIRMED');
   }, [setPageLabel]);
+
+  if (!application) {
+    return (
+      <div className="app-confirm">
+        <p>Application confirmation is unavailable.</p>
+        <button className="app-confirm__btn app-confirm__btn--gold" onClick={() => navigate('/candidate/applications')}>
+          Go to My Applications
+        </button>
+      </div>
+    );
+  }
 
   return (
     <div className="app-confirm">
@@ -32,7 +46,7 @@ function ApplicationConfirmation() {
         </span>
         <h1 className="app-confirm__title">Application Received!</h1>
         <p className="app-confirm__subtitle">
-          Thank you for applying. We have received your application successfully. Keep an eye on your applications and emails for updates from the hiring team.
+          Your application has been recorded. You can track it in My Applications.
         </p>
       </div>
 
@@ -48,28 +62,28 @@ function ApplicationConfirmation() {
             <div className="app-confirm__info-icon"><Briefcase size={15} /></div>
             <div className="app-confirm__info-text">
               <span className="app-confirm__info-label">Position</span>
-              <span className="app-confirm__info-value">Senior Frontend Engineer</span>
+              <span className="app-confirm__info-value">{application.title}</span>
             </div>
           </div>
           <div className="app-confirm__info-row">
             <div className="app-confirm__info-icon"><FileText size={15} /></div>
             <div className="app-confirm__info-text">
               <span className="app-confirm__info-label">Application ID</span>
-              <span className="app-confirm__info-value">APP-99281-X</span>
+              <span className="app-confirm__info-value">{application.id}</span>
             </div>
           </div>
           <div className="app-confirm__info-row">
             <div className="app-confirm__info-icon"><CalendarDays size={15} /></div>
             <div className="app-confirm__info-text">
               <span className="app-confirm__info-label">Submitted On</span>
-              <span className="app-confirm__info-value">October 28, 2024 • 14:42 PM</span>
+              <span className="app-confirm__info-value">{formatJobDate(application.appliedAt)}</span>
             </div>
           </div>
           <div className="app-confirm__info-row app-confirm__info-row--last">
             <div className="app-confirm__info-icon"><Home size={15} /></div>
             <div className="app-confirm__info-text">
               <span className="app-confirm__info-label">Hiring Company</span>
-              <span className="app-confirm__info-value">IntelliHire Tech Solutions</span>
+              <span className="app-confirm__info-value">{application.company}</span>
             </div>
           </div>
         </div>

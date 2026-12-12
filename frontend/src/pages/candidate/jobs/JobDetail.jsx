@@ -3,6 +3,7 @@ import { useNavigate, useParams } from 'react-router-dom';
 import { ArrowLeft, Star, Check, DollarSign, Clock, Briefcase, CalendarDays, MapPin } from 'lucide-react';
 import { CandidatePageContext } from '../CandidateDashboard/CandidateDashboard';
 import { getPublishedVacancyById } from '../../../api/vacancyApi';
+import { submitApplication } from '../../../api/applicationApi';
 import { formatJobDate, formatJobLabel } from './jobFormatting';
 import './jobs.css';
 
@@ -15,6 +16,8 @@ function JobDetail() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [retry, setRetry] = useState(0);
+  const [applying, setApplying] = useState(false);
+  const [applicationError, setApplicationError] = useState('');
 
   useEffect(() => {
     setPageLabel('JOB DETAIL');
@@ -43,6 +46,19 @@ function JobDetail() {
     return () => { active = false; };
   }, [jobId, retry]);
 
+  async function handleApply() {
+    setApplying(true);
+    setApplicationError('');
+    try {
+      const { application } = await submitApplication(job.id);
+      navigate('/candidate/application-confirmation', { state: { application }, replace: true });
+    } catch (err) {
+      console.error('Failed to submit application:', err);
+      setApplicationError(err.response?.data?.message || 'Unable to submit your application. Please try again.');
+      setApplying(false);
+    }
+  }
+
   return (
     <div className="job-detail">
       <button className="job-detail__back" onClick={() => navigate('/candidate/jobs')}>
@@ -54,15 +70,24 @@ function JobDetail() {
         <div className="job-detail__body">
           <main className="job-detail__main">
             <header className="job-detail__header">
-              <h1 className="job-detail__title">{job.title}</h1>
+              <div className="job-detail__header-top">
+                <h1 className="job-detail__title">{job.title}</h1>
+                <button
+                  className="job-detail__apply-btn"
+                  onClick={handleApply}
+                  disabled={applying}
+                >
+                  {applying ? 'Applying...' : 'Apply'}
+                </button>
+              </div>
+              <p>Applying records your interest. A CV is not attached.</p>
+              {applicationError && <p role="alert">{applicationError}</p>}
               <div className="job-detail__meta">
                 <span>{job.company || 'Company not specified'}</span>
                 <span className="job-detail__meta-sep" />
                 <span><MapPin size={14} />{job.location}</span>
                 {job.createdAt && <><span className="job-detail__meta-sep" /><span><Clock size={14} />Posted {formatJobDate(job.createdAt)}</span></>}
               </div>
-              {/* The previous application flow used mock CVs and did not submit anything. */}
-              <p>Online applications are not available yet.</p>
             </header>
             <section className="job-detail__section">
               <h2 className="job-detail__section-title">ABOUT THE ROLE</h2>

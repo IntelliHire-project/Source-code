@@ -140,7 +140,11 @@ function JobSearch() {
 
       <main className="job-search__main">
         {jobs.map((job) => (
-          <JobCard key={job.id} job={job} onViewDetails={() => navigate(`/candidate/jobs/${encodeURIComponent(job.id)}`)} />
+          <JobCard
+            key={job.id}
+            job={job}
+            onViewDetails={() => navigate(`/candidate/jobs/${encodeURIComponent(job.id)}`)}
+          />
         ))}
         {loading && <p role="status">Loading jobs...</p>}
         {error && <div role="alert">{error} <button onClick={() => setRetry((value) => value + 1)}>Retry</button></div>}
