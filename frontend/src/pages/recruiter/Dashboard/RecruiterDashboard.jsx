@@ -33,6 +33,7 @@ import {
 import RecruiterSidebar from '../../../components/common/RecruiterSidebar';
 import TopBar from '../../../components/TopBar/TopBar';
 import { useAuth } from '../../../hooks/useAuth';
+import { getOverviewAnalytics } from '../../../services/analyticsService';
 import '../../../style.css';
 import './RecruiterDashboard.css';
 
@@ -87,12 +88,47 @@ function RecruiterDashboard() {
   const [activeDate, setActiveDate] = useState('');
   const [hoveredChartPoint, setHoveredChartPoint] = useState(null);
   const [hoveredBar, setHoveredBar] = useState(null);
+  const [barChartData, setBarChartData] = useState(DASHBOARD_BAR_CHART_DATA);
+  const [analyticsTotals, setAnalyticsTotals] = useState(DASHBOARD_ANALYTICS_TOTALS);
   const navigate = useNavigate();
 
   useEffect(() => {
     // Format date beautifully
     const options = { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' };
     setActiveDate(new Date().toLocaleDateString('en-US', options));
+  }, []);
+
+  useEffect(() => {
+    let isMounted = true;
+
+    const syncOverviewCharts = async () => {
+      const res = await getOverviewAnalytics();
+      if (!isMounted || !res) return;
+
+      if (Array.isArray(res.vacancyBreakdown) && res.vacancyBreakdown.length > 0) {
+        setBarChartData(
+          res.vacancyBreakdown.map((item) => ({
+            label: item.position,
+            value: item.total,
+          }))
+        );
+      }
+
+      if (res.applicantSummary && typeof res.applicantSummary.total === 'number') {
+        setAnalyticsTotals({
+          shortlisted: res.applicantSummary.shortlisted,
+          rejected: res.applicantSummary.rejected,
+          pending: res.applicantSummary.pending,
+        });
+      }
+    };
+
+    syncOverviewCharts();
+    window.addEventListener('focus', syncOverviewCharts);
+    return () => {
+      isMounted = false;
+      window.removeEventListener('focus', syncOverviewCharts);
+    };
   }, []);
 
   return (
@@ -253,7 +289,7 @@ function RecruiterDashboard() {
                   <span className="an-chart-gold-bar" />
                   <span className="an-chart-title">APPLICANTS BY JOB POSITION</span>
                 </div>
-                <HorizontalBarChart data={DASHBOARD_BAR_CHART_DATA} />
+                <HorizontalBarChart data={barChartData} />
               </div>
 
               {/* Donut chart */}
@@ -263,9 +299,9 @@ function RecruiterDashboard() {
                   <span className="an-chart-title">APPLICANT STATUS</span>
                 </div>
                 <DonutChart
-                  shortlisted={DASHBOARD_ANALYTICS_TOTALS.shortlisted}
-                  rejected={DASHBOARD_ANALYTICS_TOTALS.rejected}
-                  pending={DASHBOARD_ANALYTICS_TOTALS.pending}
+                  shortlisted={analyticsTotals.shortlisted}
+                  rejected={analyticsTotals.rejected}
+                  pending={analyticsTotals.pending}
                 />
               </div>
 
@@ -294,7 +330,7 @@ function DonutChart({ shortlisted, rejected, pending }) {
       <svg viewBox="0 0 150 150" width="150" height="150">
         <circle cx={cx} cy={cy} r={radius} fill="none" stroke="#2A2C38" strokeWidth="22" />
         {segments.map((seg, i) => {
-          const pct = seg.value / total;
+          const pct = total > 0 ? seg.value / total : 0;
           const offset = circum * (1 - pct);
           const rotation = cumulativePct * 360 - 90;
           cumulativePct += pct;
@@ -329,7 +365,7 @@ function DonutChart({ shortlisted, rejected, pending }) {
 }
 
 function HorizontalBarChart({ data }) {
-  const maxVal = Math.max(...data.map(d => d.value));
+  const maxVal = Math.max(...data.map((d) => d.value), 1);
   return (
     <div className="an-hbar-chart">
       {data.map((item, i) => {
