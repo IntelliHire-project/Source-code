@@ -146,11 +146,9 @@ describe('analyticsModel Unit Tests', () => {
         { label: 'Avg Assessment Score', value: '90%', change: '4.5 / 5 rating' },
         { label: 'Rejected Candidates', value: 0, change: 'Decision logged' },
       ]);
-      expect(result.scoreDistribution[0]).toMatchObject({
-        range: '81–100 Score',
-        count: 0,
-        pct: 100,
-      });
+      expect(result.scoreDistribution.every((band) => band.count === 0 && band.pct === 0)).toBe(
+        true
+      );
     });
 
     test('maps live DB evaluations, defaults, recommendation labels, and score distribution', async () => {
@@ -244,6 +242,28 @@ describe('analyticsModel Unit Tests', () => {
 
       expect(result.scoreDistribution[0]).toMatchObject({ range: '81–100 Score', count: 2, pct: 67 });
       expect(result.scoreDistribution[1]).toMatchObject({ range: '61–80 Score', count: 1, pct: 33 });
+    });
+
+    test('dynamically bins evaluations across lower score bands including 41-60, 21-40, and 0-20', async () => {
+      db.query.mockResolvedValueOnce({
+        rows: [
+          { id: 21, evaluation_id: 201, candidate_name: 'Candidate A', overall_rating: '2.5', recommendation: 'HOLD' },
+          { id: 22, evaluation_id: 202, candidate_name: 'Candidate B', overall_rating: '1.5', recommendation: 'REJECT' },
+          { id: 23, evaluation_id: 203, candidate_name: 'Candidate C', overall_rating: '0.5', recommendation: 'REJECT' },
+          { id: 24, evaluation_id: 204, candidate_name: 'Candidate D', overall_rating: '0', recommendation: 'REJECT' },
+        ],
+      });
+
+      const result = await getAssessmentAnalytics();
+
+      expect(result.scoreDistribution).toEqual([
+        { range: '81–100 Score', label: 'High Distinction', count: 0, pct: 0, color: '#22C55E' },
+        { range: '61–80 Score', label: 'Good Performance', count: 0, pct: 0, color: '#22C55E' },
+        { range: '41–60 Score', label: 'Average Score', count: 1, pct: 25, color: '#F0B90B' },
+        { range: '21–40 Score', label: 'Needs Improvement', count: 1, pct: 25, color: '#E63946' },
+        { range: '0–20 Score', label: 'Below Threshold', count: 2, pct: 50, color: '#E63946' },
+      ]);
+      expect(result.panelEvaluations[3].overall).toBe('0.0 / 5');
     });
   });
 
@@ -456,6 +476,13 @@ describe('analyticsModel Unit Tests', () => {
       expect(result.progressSummary).toHaveLength(4);
       expect(result.funnel).toHaveLength(7);
       expect(result.funnel[4].count).toBe(1);
+      expect(result.vacancyBreakdown).toHaveLength(6);
+      expect(result.scheduledInterviews).toHaveLength(1);
+      expect(result.scheduledInterviews[0]).toMatchObject({
+        id: 'SLOT-1',
+        candidate: 'Alice Fernando',
+        status: 'COMPLETED',
+      });
     });
   });
 });
