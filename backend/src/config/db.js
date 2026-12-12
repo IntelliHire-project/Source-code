@@ -279,6 +279,18 @@ const initializeDatabase = async () => {
     `);
 
     await client.query(`
+      CREATE TABLE IF NOT EXISTS applications (
+        id SERIAL PRIMARY KEY,
+        candidate_id INTEGER NOT NULL REFERENCES candidates(id) ON DELETE CASCADE,
+        vacancy_id INTEGER NOT NULL REFERENCES vacancies(id) ON DELETE CASCADE,
+        status TEXT NOT NULL DEFAULT 'applied',
+        applied_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        UNIQUE (candidate_id, vacancy_id)
+      );
+    `);
+
+    await client.query(`
       CREATE TABLE IF NOT EXISTS payment_transactions (
         id SERIAL PRIMARY KEY,
         user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -640,6 +652,7 @@ const initializeDatabase = async () => {
       CREATE INDEX IF NOT EXISTS idx_vacancies_user_id ON vacancies(user_id);
       CREATE INDEX IF NOT EXISTS idx_vacancies_recruiter_id ON vacancies(recruiter_id);
       CREATE INDEX IF NOT EXISTS idx_vacancies_status ON vacancies(status);
+      CREATE INDEX IF NOT EXISTS idx_applications_vacancy_id ON applications(vacancy_id);
       CREATE INDEX IF NOT EXISTS idx_payment_transactions_user_id ON payment_transactions(user_id);
       CREATE INDEX IF NOT EXISTS idx_payment_transactions_status ON payment_transactions(status);
       CREATE INDEX IF NOT EXISTS idx_questions_question_code ON questions(question_code);
