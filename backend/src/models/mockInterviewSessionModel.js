@@ -11,6 +11,11 @@ const {
   reconcileTimerState,
   buildTimerSummary,
 } = require('../services/mockInterviewTimerService');
+const {
+  upsertInterviewResponses,
+  findResponsesBySessionId,
+  deleteResponsesBySessionId,
+} = require('./mockInterviewResponseModel');
 
 const ALLOWED_SESSION_STATUSES = ['in_progress', 'completed', 'abandoned'];
 
@@ -559,7 +564,16 @@ const updateInterviewSession = async (idOrCode, data = {}, user = null, executor
     ];
     const result = await executor.query(query, values);
     if (result && result.rows && result.rows.length > 0) {
-      return formatSessionRow(result.rows[0]);
+      const formatted = formatSessionRow(result.rows[0]);
+      if (
+        data.responses !== undefined ||
+        data.responseRecords !== undefined ||
+        data.singleCapture ||
+        data.replaceResponseState
+      ) {
+        await upsertInterviewResponses(formatted, executor).catch(() => {});
+      }
+      return formatted;
     }
   } catch (err) {
     console.warn('Database query failed in updateInterviewSession, updating in-memory store:', err.message);
@@ -583,7 +597,16 @@ const updateInterviewSession = async (idOrCode, data = {}, user = null, executor
     questionEvaluations,
     updatedAt: new Date().toISOString(),
   };
-  return saveInMemorySession(updated);
+  const saved = saveInMemorySession(updated);
+  if (
+    data.responses !== undefined ||
+    data.responseRecords !== undefined ||
+    data.singleCapture ||
+    data.replaceResponseState
+  ) {
+    await upsertInterviewResponses(saved, executor).catch(() => {});
+  }
+  return saved;
 };
 
 /**
@@ -662,6 +685,7 @@ const replaceSessionQuestions = async (idOrCode, data = {}, user = null, executo
     ];
     const result = await executor.query(query, values);
     if (result && result.rows && result.rows.length > 0) {
+      await deleteResponsesBySessionId(existing.id, executor).catch(() => {});
       return formatSessionRow(result.rows[0]);
     }
   } catch (err) {
@@ -869,9 +893,81 @@ const captureSessionResponse = async (idOrCode, captureData = {}, user = null, e
     executor
   );
 
+  const savedResponses = await upsertInterviewResponses(updatedSession, executor).catch(() => []);
+
   return {
     session: updatedSession,
     capturedRecord: updatedSession.responseRecords?.[String(singleQuestionIndex)] || null,
+    savedResponses,
+    responseSummary: updatedSession.responseSummary,
+  };
+};
+
+/**
+ * Saves one or more candidate interview responses (draft, captured, or submitted)
+ * to both `mock_interview_sessions` and the normalized `mock_interview_responses` table.
+ */
+const saveInterviewResponses = async (idOrCode, saveData = {}, user = null, executor = db) => {
+  const existing = await findInterviewSessionById(idOrCode, executor);
+  assertSessionAccess(existing, user, 'update');
+
+  if (existing.status !== 'in_progress') {
+    const error = new Error(`Cannot save responses for a session with status '${existing.status}'.`);
+    error.statusCode = 400;
+    throw error;
+  }
+
+  const hasSingle =
+    saveData.questionIndex !== undefined &&
+    saveData.questionIndex !== null &&
+    (saveData.answerText !== undefined ||
+      saveData.answer !== undefined ||
+      saveData.responseText !== undefined ||
+      saveData.isSkipped === true ||
+      saveData.captureAction === 'skip');
+
+  const updatedSession = await updateInterviewSession(
+    existing.id,
+    {
+      responses:
+        saveData.responses && typeof saveData.responses === 'object'
+          ? saveData.responses
+          : undefined,
+      responseRecords:
+        saveData.responseRecords && typeof saveData.responseRecords === 'object'
+          ? saveData.responseRecords
+          : undefined,
+      singleCapture: hasSingle
+        ? {
+            questionIndex: Number(saveData.questionIndex),
+            answerText:
+              saveData.answerText !== undefined
+                ? saveData.answerText
+                : saveData.answer !== undefined
+                  ? saveData.answer
+                  : saveData.responseText,
+            captureAction: saveData.captureAction || 'capture',
+            captureStatus: saveData.captureStatus || null,
+            inputMode: saveData.inputMode || existing.interviewMode || 'text',
+            timeSpentSeconds: saveData.timeSpentSeconds,
+            isSkipped: Boolean(saveData.isSkipped),
+          }
+        : null,
+      currentQuestionIndex: saveData.currentQuestionIndex,
+      durationSeconds: saveData.durationSeconds,
+      interviewMode: saveData.interviewMode,
+    },
+    user,
+    executor
+  );
+
+  const savedResponses =
+    (await upsertInterviewResponses(updatedSession, executor).catch(() => [])) ||
+    (await findResponsesBySessionId(updatedSession.id, executor).catch(() => []));
+
+  return {
+    session: updatedSession,
+    savedResponses,
     responseSummary: updatedSession.responseSummary,
   };
 };
@@ -1074,7 +1170,9 @@ const completeInterviewSession = async (idOrCode, completionData = {}, user = nu
     ];
     const result = await executor.query(query, values);
     if (result && result.rows && result.rows.length > 0) {
-      return formatSessionRow(result.rows[0]);
+      const formatted = formatSessionRow(result.rows[0]);
+      await upsertInterviewResponses(formatted, executor).catch(() => {});
+      return formatted;
     }
   } catch (err) {
     console.warn('Database query failed in completeInterviewSession, updating in-memory store:', err.message);
@@ -1153,6 +1251,7 @@ module.exports = {
   replaceSessionQuestions,
   appendSessionTurn,
   captureSessionResponse,
+  saveInterviewResponses,
   clearSessionQuestionResponse,
   syncSessionTimer,
   completeInterviewSession,

@@ -27,6 +27,7 @@ import {
   getMockInterviewSessionById,
   saveMockInterviewSessionProgress,
   captureMockInterviewResponse,
+  saveMockInterviewResponses,
   clearMockInterviewResponse,
   syncMockInterviewSessionTimer,
   submitMockInterviewSessionTurn,
@@ -395,6 +396,7 @@ export default function MockInterviewSession() {
               s.responseRecords || {}
             );
 
+            let hasNewerLocalDraft = false;
             const localDraft = loadLocalResponseDraft(s.sessionCode || s.id);
             if (localDraft?.responseRecords && typeof localDraft.responseRecords === 'object') {
               Object.entries(localDraft.responseRecords).forEach(([k, localRec]) => {
@@ -407,8 +409,18 @@ export default function MockInterviewSession() {
                 ) {
                   mergedRecords[k] = localRec;
                   mergedResponses[k] = localRec.answerText || '';
+                  hasNewerLocalDraft = true;
                 }
               });
+            }
+
+            if (hasNewerLocalDraft) {
+              saveMockInterviewResponses(s.id, {
+                responses: mergedResponses,
+                responseRecords: mergedRecords,
+                currentQuestionIndex: s.currentQuestionIndex,
+                durationSeconds: s.durationSeconds,
+              }).catch(() => {});
             }
 
             const restoredTimers = {};

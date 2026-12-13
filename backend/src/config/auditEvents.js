@@ -222,6 +222,14 @@ const AUDIT_EVENT_CATALOG = Object.freeze({
     defaultStatus: 'success',
     targetType: 'mock_interview_session',
   },
+  MOCK_INTERVIEW_RESPONSE_SAVED: {
+    eventType: 'MOCK_INTERVIEW_RESPONSE_SAVED',
+    actionType: 'Mock Interview Response Saved',
+    module: AUDIT_MODULES.MOCK_INTERVIEW_SERVICE,
+    defaultSeverity: 'info',
+    defaultStatus: 'success',
+    targetType: 'mock_interview_response',
+  },
   MOCK_INTERVIEW_SESSION_COMPLETED: {
     eventType: 'MOCK_INTERVIEW_SESSION_COMPLETED',
     actionType: 'Mock Interview Completed',

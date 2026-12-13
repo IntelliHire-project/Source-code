@@ -587,6 +587,33 @@ const initializeDatabase = async () => {
         ADD COLUMN IF NOT EXISTS timer_state JSONB NOT NULL DEFAULT '{}'::jsonb;
     `);
 
+    await client.query(`
+      CREATE TABLE IF NOT EXISTS mock_interview_responses (
+        id SERIAL PRIMARY KEY,
+        session_id INTEGER NOT NULL REFERENCES mock_interview_sessions(id) ON DELETE CASCADE,
+        user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+        question_index INTEGER NOT NULL,
+        question_id TEXT,
+        question_title TEXT,
+        topic TEXT,
+        answer_text TEXT NOT NULL DEFAULT '',
+        capture_status TEXT NOT NULL DEFAULT 'draft',
+        input_mode TEXT NOT NULL DEFAULT 'text',
+        word_count INTEGER NOT NULL DEFAULT 0,
+        character_count INTEGER NOT NULL DEFAULT 0,
+        line_count INTEGER NOT NULL DEFAULT 0,
+        time_spent_seconds INTEGER NOT NULL DEFAULT 0,
+        revision_count INTEGER NOT NULL DEFAULT 0,
+        is_skipped BOOLEAN NOT NULL DEFAULT false,
+        started_at TIMESTAMPTZ,
+        submitted_at TIMESTAMPTZ,
+        last_updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        UNIQUE (session_id, question_index)
+      );
+    `);
+
     // ----------------------------------------------------
     // Audit Log Table
     // ----------------------------------------------------
@@ -686,6 +713,9 @@ const initializeDatabase = async () => {
       CREATE INDEX IF NOT EXISTS idx_mock_sessions_role_id ON mock_interview_sessions(role_id);
       CREATE INDEX IF NOT EXISTS idx_mock_sessions_status ON mock_interview_sessions(status);
       CREATE INDEX IF NOT EXISTS idx_mock_sessions_created_at ON mock_interview_sessions(created_at);
+      CREATE INDEX IF NOT EXISTS idx_mock_responses_session_id ON mock_interview_responses(session_id);
+      CREATE INDEX IF NOT EXISTS idx_mock_responses_user_id ON mock_interview_responses(user_id);
+      CREATE INDEX IF NOT EXISTS idx_mock_responses_status ON mock_interview_responses(capture_status);
       CREATE INDEX IF NOT EXISTS idx_audit_logs_event_id ON audit_logs(event_id);
       CREATE INDEX IF NOT EXISTS idx_audit_logs_occurred_at ON audit_logs(occurred_at DESC);
       CREATE INDEX IF NOT EXISTS idx_audit_logs_actor_user_id ON audit_logs(actor_user_id);
