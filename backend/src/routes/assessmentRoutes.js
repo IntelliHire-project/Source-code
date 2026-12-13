@@ -17,6 +17,13 @@ const {
   getSubmissionReportHandler,
   evaluateSubmissionHandler,
 } = require('../controllers/submissionController');
+const {
+  sendAssessmentInvitesHandler,
+  getAssessmentInvitationsHandler,
+  resolveInvitationTokenHandler,
+  startInvitationHandler,
+  getMyInvitationsHandler,
+} = require('../controllers/invitationController');
 
 const router = express.Router();
 
@@ -43,10 +50,13 @@ const optionalAuth = (req, res, next) => {
   next();
 };
 
-// 1. Aggregate Statistics & Submission Static Routes (MUST be placed before /:id)
+// 1. Aggregate Statistics, Submissions & Invitation Static Routes (MUST be placed before /:id)
 router.get('/meta/stats', optionalAuth, getAssessmentStatsHandler);
 router.get('/stats', optionalAuth, getAssessmentStatsHandler);
 router.get('/my-submissions', authMiddleware, roleMiddleware('candidate', 'admin'), getMySubmissionsHandler);
+router.get('/my-invitations', authMiddleware, roleMiddleware('candidate', 'admin'), getMyInvitationsHandler);
+router.get('/invite/:token', optionalAuth, resolveInvitationTokenHandler);
+router.post('/invite/:token/start', authMiddleware, roleMiddleware('candidate', 'admin'), startInvitationHandler);
 router.get('/submissions', authMiddleware, roleMiddleware('recruiter', 'admin'), getAssessmentSubmissionsHandler);
 router.get('/submissions/:submissionId', authMiddleware, roleMiddleware('recruiter', 'admin', 'candidate'), getSubmissionReportHandler);
 router.put('/submissions/:submissionId/evaluate', authMiddleware, roleMiddleware('recruiter', 'admin'), evaluateSubmissionHandler);
@@ -54,9 +64,11 @@ router.put('/submissions/:submissionId/evaluate', authMiddleware, roleMiddleware
 // 2. List all assessments (with query filters, search, and pagination)
 router.get('/', optionalAuth, getAssessmentsHandler);
 
-// 3. Candidate submission & recruiter per-assessment submissions
+// 3. Candidate submission & recruiter per-assessment submissions/invitations
 router.post('/:id/submit', authMiddleware, roleMiddleware('candidate', 'admin'), submitAssessmentHandler);
 router.get('/:id/submissions', authMiddleware, roleMiddleware('recruiter', 'admin'), getAssessmentSubmissionsHandler);
+router.post('/:id/invite', authMiddleware, roleMiddleware('recruiter', 'admin'), sendAssessmentInvitesHandler);
+router.get('/:id/invitations', authMiddleware, roleMiddleware('recruiter', 'admin'), getAssessmentInvitationsHandler);
 
 // 4. Retrieve a single assessment by ID or code (e.g., A-1001)
 router.get('/:id', optionalAuth, getAssessmentHandler);
