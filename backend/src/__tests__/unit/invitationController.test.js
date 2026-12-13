@@ -1,4 +1,4 @@
-jest.mock('../../key', () => ({
+jest.mock('../../../key', () => ({
   appUrl: '',
 }));
 
@@ -37,7 +37,7 @@ jest.mock('../../utils/response', () => ({
   ),
 }));
 
-const keys = require('../../key');
+const keys = require('../../../key');
 const { findAssessmentByIdOrCode } = require('../../models/assessmentModel');
 const { findCandidateByUserId } = require('../../models/candidateModel');
 const { findRecruiterByUserId } = require('../../models/recruiterModel');

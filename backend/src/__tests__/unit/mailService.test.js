@@ -6,7 +6,7 @@ jest.mock('nodemailer', () => ({
   })),
 }));
 
-jest.mock('../../key', () => ({
+jest.mock('../../../key', () => ({
   appUrl: '',
   smtpHost: '',
   smtpPort: '',
@@ -16,7 +16,7 @@ jest.mock('../../key', () => ({
 }));
 
 const nodemailer = require('nodemailer');
-const keys = require('../../key');
+const keys = require('../../../key');
 const {
   resolveBaseUrl,
   sendVerificationEmail,
