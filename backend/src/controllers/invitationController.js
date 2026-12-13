@@ -1,17 +1,39 @@
 const keys = require('../../key');
 const { findAssessmentByIdOrCode } = require('../models/assessmentModel');
+const { findCandidateByUserId } = require('../models/candidateModel');
 const { findRecruiterByUserId } = require('../models/recruiterModel');
 const {
   upsertAssessmentInvitation,
   findInvitationsByAssessment,
+  findInvitationByToken,
+  findInvitationsForCandidate,
+  linkCandidateUserToInvitations,
+  markInvitationOpened,
+  markInvitationStarted,
 } = require('../models/invitationModel');
 const { sendAssessmentInviteEmail } = require('../services/mailService');
 const {
   normalizeEmail,
   normalizeInviteMode,
   validateInvitationForSend,
+  validateInvitationAccess,
 } = require('../utils/assessmentInviteToken');
 const { successResponse, errorResponse } = require('../utils/response');
+
+/**
+ * Resolves the authenticated candidate's profile ID from a user ID (non-fatal).
+ * @param {number|null} userId
+ * @returns {Promise<number|null>}
+ */
+const resolveCandidateProfileId = async (userId) => {
+  if (!userId) return null;
+  try {
+    const candidate = await findCandidateByUserId(userId);
+    return candidate ? candidate.id : null;
+  } catch {
+    return null;
+  }
+};
 
 /**
  * Resolves the authenticated recruiter's profile ID from req.user.
@@ -280,7 +302,139 @@ const getAssessmentInvitationsHandler = async (req, res) => {
   }
 };
 
+/**
+ * Resolves an invitation by raw token, enforces access/expiry/ownership checks,
+ * and links email-only invitations when a matching candidate user is authenticated.
+ * @param {string} token
+ * @param {object|null} [user=null]
+ * @returns {Promise<{ invitation: object, access: { valid: true, isCompleted: boolean, isExpired: false } }>}
+ */
+const resolveAndValidateInviteForRequest = async (token, user = null) => {
+  if (!token || !String(token).trim()) {
+    const error = new Error('Invitation token is required.');
+    error.statusCode = 400;
+    throw error;
+  }
+
+  let invitation = await findInvitationByToken(token);
+  const access = validateInvitationAccess(invitation, { candidateUser: user });
+
+  if (
+    user &&
+    String(user.role || '').toLowerCase() === 'candidate' &&
+    user.email &&
+    invitation.candidateUserId == null
+  ) {
+    const candidateId = await resolveCandidateProfileId(user.id);
+    const linkedCount = await linkCandidateUserToInvitations({
+      userId: user.id,
+      email: user.email,
+      candidateId,
+    });
+    if (linkedCount > 0) {
+      invitation = (await findInvitationByToken(token)) || invitation;
+    }
+  }
+
+  return { invitation, access };
+};
+
+/**
+ * GET /api/assessments/invite/:token
+ * Validates an invitation link (with optional auth) and marks Sent invites as Opened.
+ */
+const resolveInvitationTokenHandler = async (req, res) => {
+  try {
+    const { token } = req.params;
+    const { invitation, access } = await resolveAndValidateInviteForRequest(token, req.user || null);
+
+    let resolvedInvitation = invitation;
+    if (!access.isCompleted) {
+      const opened = await markInvitationOpened(invitation.numericId);
+      if (opened) {
+        resolvedInvitation = opened;
+      }
+    }
+
+    return successResponse(res, 'Assessment invitation resolved successfully.', {
+      invitation: resolvedInvitation,
+      requiresAuth: !req.user,
+      isCompleted: access.isCompleted,
+    });
+  } catch (error) {
+    console.error('Error resolving assessment invitation:', error);
+    const statusCode = error.statusCode || 500;
+    return errorResponse(res, error.message || 'Failed to resolve assessment invitation.', statusCode);
+  }
+};
+
+/**
+ * POST /api/assessments/invite/:token/start
+ * Marks a valid invitation as Started once an authenticated candidate begins the assessment.
+ */
+const startInvitationHandler = async (req, res) => {
+  try {
+    if (!req.user) {
+      return errorResponse(res, 'Authentication required to start this assessment.', 401);
+    }
+
+    const { token } = req.params;
+    const { invitation, access } = await resolveAndValidateInviteForRequest(token, req.user);
+
+    if (access.isCompleted) {
+      return errorResponse(res, 'You have already completed this assessment.', 409);
+    }
+
+    const started = await markInvitationStarted(invitation.numericId);
+    return successResponse(res, 'Assessment invitation started.', {
+      invitation: started || invitation,
+    });
+  } catch (error) {
+    console.error('Error starting assessment invitation:', error);
+    const statusCode = error.statusCode || 500;
+    return errorResponse(res, error.message || 'Failed to start assessment invitation.', statusCode);
+  }
+};
+
+/**
+ * GET /api/assessments/my-invitations
+ * Lists all active invitations assigned to the authenticated candidate (linking email-only invites).
+ */
+const getMyInvitationsHandler = async (req, res) => {
+  try {
+    if (!req.user) {
+      return errorResponse(res, 'Authentication required.', 401);
+    }
+
+    if (req.user.email) {
+      const candidateId = await resolveCandidateProfileId(req.user.id);
+      await linkCandidateUserToInvitations({
+        userId: req.user.id,
+        email: req.user.email,
+        candidateId,
+      });
+    }
+
+    const invitations = await findInvitationsForCandidate({
+      userId: req.user.id,
+      email: req.user.email || null,
+    });
+
+    return successResponse(res, 'Candidate invitations retrieved successfully.', {
+      invitations,
+      total: invitations.length,
+    });
+  } catch (error) {
+    console.error('Error fetching candidate invitations:', error);
+    const statusCode = error.statusCode || 500;
+    return errorResponse(res, error.message || 'Failed to retrieve candidate invitations.', statusCode);
+  }
+};
+
 module.exports = {
   sendAssessmentInvitesHandler,
   getAssessmentInvitationsHandler,
+  resolveInvitationTokenHandler,
+  startInvitationHandler,
+  getMyInvitationsHandler,
 };

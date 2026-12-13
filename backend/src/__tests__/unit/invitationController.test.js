@@ -1,9 +1,13 @@
-jest.mock('../../key', () => ({
+jest.mock('../../../key', () => ({
   appUrl: '',
 }));
 
 jest.mock('../../models/assessmentModel', () => ({
   findAssessmentByIdOrCode: jest.fn(),
+}));
+
+jest.mock('../../models/candidateModel', () => ({
+  findCandidateByUserId: jest.fn(),
 }));
 
 jest.mock('../../models/recruiterModel', () => ({
@@ -13,6 +17,11 @@ jest.mock('../../models/recruiterModel', () => ({
 jest.mock('../../models/invitationModel', () => ({
   upsertAssessmentInvitation: jest.fn(),
   findInvitationsByAssessment: jest.fn(),
+  findInvitationByToken: jest.fn(),
+  findInvitationsForCandidate: jest.fn(),
+  linkCandidateUserToInvitations: jest.fn(),
+  markInvitationOpened: jest.fn(),
+  markInvitationStarted: jest.fn(),
 }));
 
 jest.mock('../../services/mailService', () => ({
@@ -28,17 +37,26 @@ jest.mock('../../utils/response', () => ({
   ),
 }));
 
-const keys = require('../../key');
+const keys = require('../../../key');
 const { findAssessmentByIdOrCode } = require('../../models/assessmentModel');
+const { findCandidateByUserId } = require('../../models/candidateModel');
 const { findRecruiterByUserId } = require('../../models/recruiterModel');
 const {
   upsertAssessmentInvitation,
   findInvitationsByAssessment,
+  findInvitationByToken,
+  findInvitationsForCandidate,
+  linkCandidateUserToInvitations,
+  markInvitationOpened,
+  markInvitationStarted,
 } = require('../../models/invitationModel');
 const { sendAssessmentInviteEmail } = require('../../services/mailService');
 const {
   sendAssessmentInvitesHandler,
   getAssessmentInvitationsHandler,
+  resolveInvitationTokenHandler,
+  startInvitationHandler,
+  getMyInvitationsHandler,
 } = require('../../controllers/invitationController');
 
 describe('invitationController Unit Tests (Step 2.2)', () => {
@@ -309,6 +327,167 @@ describe('invitationController Unit Tests (Step 2.2)', () => {
 
       expect(res.status).toHaveBeenCalledWith(403);
       expect(findInvitationsByAssessment).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('resolveInvitationTokenHandler (Step 2.3)', () => {
+    const validInvite = {
+      id: 'INV-1001',
+      numericId: 1,
+      assessmentCode: 'A-1001',
+      assessmentTitle: 'React Senior Test',
+      candidateUserId: null,
+      candidateEmail: 'alex@example.com',
+      status: 'Sent',
+      expiresAt: '2026-12-20T00:00:00.000Z',
+    };
+
+    test('returns 404 for unknown token and 410 for expired token', async () => {
+      req.user = null;
+      req.params = { token: 'unknown-token' };
+      findInvitationByToken.mockResolvedValueOnce(null);
+
+      await resolveInvitationTokenHandler(req, res);
+      expect(res.status).toHaveBeenCalledWith(404);
+
+      req.params = { token: 'expired-token' };
+      findInvitationByToken.mockResolvedValueOnce({
+        ...validInvite,
+        status: 'Expired',
+        expiresAt: '2026-12-01T00:00:00.000Z',
+      });
+
+      await resolveInvitationTokenHandler(req, res);
+      expect(res.status).toHaveBeenCalledWith(410);
+    });
+
+    test('marks Sent invite Opened and indicates requiresAuth=true when user is not logged in', async () => {
+      req.user = null;
+      req.params = { token: 'raw-tok-1' };
+      findInvitationByToken.mockResolvedValueOnce(validInvite);
+      markInvitationOpened.mockResolvedValueOnce({ ...validInvite, status: 'Opened' });
+
+      await resolveInvitationTokenHandler(req, res);
+
+      expect(markInvitationOpened).toHaveBeenCalledWith(1);
+      expect(res.status).toHaveBeenCalledWith(200);
+      expect(res.json).toHaveBeenCalledWith(
+        expect.objectContaining({
+          working: true,
+          requiresAuth: true,
+          isCompleted: false,
+          invitation: expect.objectContaining({ status: 'Opened' }),
+        })
+      );
+    });
+
+    test('rejects mismatched candidate account with 403', async () => {
+      req.user = { id: 99, email: 'other@example.com', role: 'candidate' };
+      req.params = { token: 'raw-tok-1' };
+      findInvitationByToken.mockResolvedValueOnce(validInvite);
+
+      await resolveInvitationTokenHandler(req, res);
+
+      expect(res.status).toHaveBeenCalledWith(403);
+      expect(markInvitationOpened).not.toHaveBeenCalled();
+    });
+
+    test('links matching candidate user, skips markInvitationOpened when Completed, and returns read-only state', async () => {
+      req.user = { id: 42, email: 'Alex@Example.com', role: 'candidate' };
+      req.params = { token: 'raw-tok-1' };
+      const completedInvite = { ...validInvite, status: 'Completed' };
+      findInvitationByToken
+        .mockResolvedValueOnce(completedInvite)
+        .mockResolvedValueOnce({ ...completedInvite, candidateUserId: 42 });
+      findCandidateByUserId.mockResolvedValueOnce({ id: 9 });
+      linkCandidateUserToInvitations.mockResolvedValueOnce(1);
+
+      await resolveInvitationTokenHandler(req, res);
+
+      expect(linkCandidateUserToInvitations).toHaveBeenCalledWith({
+        userId: 42,
+        email: 'Alex@Example.com',
+        candidateId: 9,
+      });
+      expect(markInvitationOpened).not.toHaveBeenCalled();
+      expect(res.status).toHaveBeenCalledWith(200);
+      expect(res.json).toHaveBeenCalledWith(
+        expect.objectContaining({
+          requiresAuth: false,
+          isCompleted: true,
+          invitation: expect.objectContaining({ candidateUserId: 42 }),
+        })
+      );
+    });
+  });
+
+  describe('startInvitationHandler (Step 2.3)', () => {
+    const validInvite = {
+      id: 'INV-1001',
+      numericId: 1,
+      assessmentCode: 'A-1001',
+      candidateUserId: 42,
+      candidateEmail: 'alex@example.com',
+      status: 'Opened',
+      expiresAt: '2026-12-20T00:00:00.000Z',
+    };
+
+    test('requires authentication, blocks already Completed invites with 409, and marks Started', async () => {
+      req.user = null;
+      req.params = { token: 'raw-tok-1' };
+      await startInvitationHandler(req, res);
+      expect(res.status).toHaveBeenCalledWith(401);
+
+      req.user = { id: 42, email: 'alex@example.com', role: 'candidate' };
+      findInvitationByToken.mockResolvedValueOnce({ ...validInvite, status: 'Completed' });
+      await startInvitationHandler(req, res);
+      expect(res.status).toHaveBeenCalledWith(409);
+
+      findInvitationByToken.mockResolvedValueOnce(validInvite);
+      markInvitationStarted.mockResolvedValueOnce({ ...validInvite, status: 'Started' });
+      await startInvitationHandler(req, res);
+
+      expect(markInvitationStarted).toHaveBeenCalledWith(1);
+      expect(res.status).toHaveBeenCalledWith(200);
+      expect(res.json).toHaveBeenCalledWith(
+        expect.objectContaining({
+          working: true,
+          invitation: expect.objectContaining({ status: 'Started' }),
+        })
+      );
+    });
+  });
+
+  describe('getMyInvitationsHandler (Step 2.3)', () => {
+    test('links email-only invitations and returns candidate invitations list', async () => {
+      req.user = { id: 42, email: 'alex@example.com', role: 'candidate' };
+      findCandidateByUserId.mockResolvedValueOnce({ id: 9 });
+      linkCandidateUserToInvitations.mockResolvedValueOnce(1);
+      findInvitationsForCandidate.mockResolvedValueOnce([
+        { id: 'INV-1001', assessmentCode: 'A-1001', status: 'Sent' },
+      ]);
+
+      await getMyInvitationsHandler(req, res);
+
+      expect(linkCandidateUserToInvitations).toHaveBeenCalledWith({
+        userId: 42,
+        email: 'alex@example.com',
+        candidateId: 9,
+      });
+      expect(findInvitationsForCandidate).toHaveBeenCalledWith({
+        userId: 42,
+        email: 'alex@example.com',
+      });
+      expect(res.status).toHaveBeenCalledWith(200);
+      expect(res.json).toHaveBeenCalledWith(
+        expect.objectContaining({
+          working: true,
+          total: 1,
+          invitations: expect.arrayContaining([
+            expect.objectContaining({ id: 'INV-1001' }),
+          ]),
+        })
+      );
     });
   });
 });

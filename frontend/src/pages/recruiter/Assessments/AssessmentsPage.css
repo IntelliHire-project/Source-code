@@ -2075,3 +2075,85 @@
   opacity: 0.6;
   cursor: not-allowed;
 }
+
+/* ── Quick Invite Modal Helpers ── */
+.am-invite-banner {
+  padding: 12px 14px;
+  border-radius: 8px;
+  font-size: 0.82rem;
+  line-height: 1.45;
+  margin-bottom: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.am-invite-banner--warn {
+  border: 1px solid rgba(240, 185, 11, 0.4);
+  background: rgba(240, 185, 11, 0.1);
+  color: #fde68a;
+}
+
+.am-invite-banner--error {
+  border: 1px solid rgba(239, 68, 68, 0.45);
+  background: rgba(239, 68, 68, 0.12);
+  color: #fca5a5;
+}
+
+.am-invite-banner--success {
+  border: 1px solid rgba(34, 197, 94, 0.4);
+  background: rgba(34, 197, 94, 0.12);
+  color: #86efac;
+}
+
+.am-invite-banner__row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.am-invite-banner__lead {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.am-invite-link-box {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 6px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: #0d0e15;
+  color: #e2e8f0;
+  font-size: 0.76rem;
+}
+
+.am-invite-link-box span {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.am-invite-link-box button {
+  padding: 5px 10px;
+  border-radius: 5px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: #1d1f2b;
+  color: #f8fafc;
+  font-size: 0.72rem;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  cursor: pointer;
+}
+
+.am-invite-link-box button:hover {
+  border-color: #F0B90B;
+  color: #F0B90B;
+}
