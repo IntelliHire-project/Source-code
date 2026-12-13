@@ -20,6 +20,7 @@ import {
   getAssessmentById,
   sendAssessmentInvites,
 } from '../../../api/assessmentApi';
+import { copyToClipboard } from '../../../utils/assessmentInviteUtils';
 import AssessmentShell from './AssessmentShell';
 import './AssessmentFlow.css';
 
@@ -44,13 +45,6 @@ const getInitials = (name = '', email = '') => {
     return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
   }
   return source.slice(0, 2).toUpperCase();
-};
-
-const copyToClipboard = (text) => {
-  if (!text || typeof navigator === 'undefined' || !navigator.clipboard?.writeText) {
-    return;
-  }
-  Promise.resolve(navigator.clipboard.writeText(text)).catch(() => {});
 };
 
 function AssessmentCandidatesPage() {

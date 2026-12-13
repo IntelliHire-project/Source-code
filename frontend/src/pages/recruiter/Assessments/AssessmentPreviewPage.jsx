@@ -20,6 +20,7 @@ import {
 } from 'lucide-react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { getAssessmentById, sendAssessmentInvites, updateAssessment } from '../../../api/assessmentApi';
+import { parseEmailEntries, copyToClipboard, buildInvitePayload } from '../../../utils/assessmentInviteUtils';
 import AssessmentShell from './AssessmentShell';
 import './AssessmentFlow.css';
 
@@ -80,30 +81,6 @@ const DEFAULT_QUESTIONS = [
     evalMode: 'Auto-graded',
   },
 ];
-
-const parseEmailEntries = (rawInput = '') => {
-  const seen = new Set();
-  const emails = [];
-  String(rawInput)
-    .split(/[\s,;]+/)
-    .map((entry) => entry.trim())
-    .filter(Boolean)
-    .forEach((entry) => {
-      const key = entry.toLowerCase();
-      if (!seen.has(key)) {
-        seen.add(key);
-        emails.push(entry);
-      }
-    });
-  return emails;
-};
-
-const copyToClipboard = (text) => {
-  if (!text || typeof navigator === 'undefined' || !navigator.clipboard?.writeText) {
-    return;
-  }
-  Promise.resolve(navigator.clipboard.writeText(text)).catch(() => { });
-};
 
 function AssessmentPreviewPage() {
   const navigate = useNavigate();
@@ -193,19 +170,12 @@ function AssessmentPreviewPage() {
       return;
     }
 
-    const payload =
-      parsedEmails.length === 1
-        ? {
-          email: parsedEmails[0],
-          name: candidateName.trim() || undefined,
-          mode: inviteMode,
-          expiresInHours: Number(expiresInHours) || 72,
-        }
-        : {
-          recipients: parsedEmails.map((email) => ({ email })),
-          mode: inviteMode,
-          expiresInHours: Number(expiresInHours) || 72,
-        };
+    const payload = buildInvitePayload({
+      emails: parsedEmails,
+      candidateName,
+      mode: inviteMode,
+      expiresInHours,
+    });
 
     try {
       setSendingInvite(true);
