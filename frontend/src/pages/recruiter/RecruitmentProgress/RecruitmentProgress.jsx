@@ -20,6 +20,7 @@ import {
 import RecruiterSidebar from '../../../components/common/RecruiterSidebar';
 import TopBar from '../../../components/TopBar/TopBar';
 import { getInterviewSlots } from '../../../services/interviewService';
+import { getRecruitmentProgress } from '../../../services/analyticsService';
 import '../../../style.css';
 import './RecruitmentProgress.css';
 
@@ -28,16 +29,6 @@ const PROGRESS_STATS = [
   { label: 'Hired This Month', value: '48', icon: UserCheck, color: '#22C55E', bg: 'rgba(34,197,94,0.12)', change: '+6 candidates' },
   { label: 'Avg Time to Hire', value: '18d', icon: Calendar, color: '#6B8CFF', bg: 'rgba(107,140,255,0.12)', change: '-2 days faster' },
   { label: 'Offer Accept Rate', value: '82%', icon: Award, color: '#F0B90B', bg: 'rgba(240,185,11,0.10)', change: 'Strong alignment' },
-];
-
-const FUNNEL_STAGES = [
-  { stage: 'Applied', count: 48, pct: 100, color: '#6B8CFF' },
-  { stage: 'CV Screened', count: 32, pct: 67, color: '#F0B90B' },
-  { stage: 'Shortlisted', count: 9, pct: 19, color: '#F0B90B' },
-  { stage: 'Assessment', count: 9, pct: 19, color: '#22C55E' },
-  { stage: 'Interview Allocated', count: 3, pct: 6, color: '#22C55E' },
-  { stage: 'Interview Completed', count: 1, pct: 2, color: '#22C55E' },
-  { stage: 'Hired', count: 1, pct: 2, color: '#22C55E' },
 ];
 
 const STAGE_PROGRESS_RECORDS = [
@@ -71,6 +62,19 @@ const formatCleanTime = (startStr, endStr) => {
   }
   return clean;
 };
+
+/**
+ * Normalizes backend stage records so SCHEDULED sessions align with
+ * frontend ALLOCATED filters/badges and unallocated open slots are excluded.
+ */
+const normalizeBackendRecords = (stageRecords) =>
+  stageRecords
+    .filter((r) => r.status !== 'AVAILABLE' && r.candidate && !r.candidate.startsWith('—'))
+    .map((r) => ({
+      ...r,
+      time: formatCleanTime(r.time),
+      status: r.status === 'SCHEDULED' ? 'ALLOCATED' : r.status,
+    }));
 
 const loadProgressRecords = () => {
   try {
@@ -117,12 +121,29 @@ export default function RecruitmentProgress() {
   const pageSize = 5;
 
   useEffect(() => {
-    const handleSync = () => {
+    let isMounted = true;
+
+    const syncProgress = async () => {
+      const res = await getRecruitmentProgress();
+      if (!isMounted) return;
+      if (res && Array.isArray(res.stageRecords)) {
+        const backendRecords = normalizeBackendRecords(res.stageRecords);
+        if (backendRecords.length > 0) {
+          setAllRecords(backendRecords);
+          return;
+        }
+      }
       setAllRecords(loadProgressRecords());
+    };
+
+    syncProgress();
+    const handleSync = () => {
+      syncProgress();
     };
     window.addEventListener('storage', handleSync);
     window.addEventListener('focus', handleSync);
     return () => {
+      isMounted = false;
       window.removeEventListener('storage', handleSync);
       window.removeEventListener('focus', handleSync);
     };
@@ -149,13 +170,13 @@ export default function RecruitmentProgress() {
     { ...PROGRESS_STATS[3], label: 'Pending Reschedule', value: reschedules, change: reschedules > 0 ? 'Requires attention' : 'All confirmed' },
   ];
   const funnelStages = [
-    { stage: 'Applied', count: 48, conversion: 100, dropOff: 0, color: '#6B8CFF' },
-    { stage: 'CV Screened', count: 32, conversion: 67, dropOff: 16, color: '#F0B90B' },
-    { stage: 'Shortlisted', count: 9, conversion: 28, dropOff: 23, color: '#F0B90B' },
-    { stage: 'Assessment', count: 9, conversion: 100, dropOff: 0, color: '#22C55E' },
-    { stage: 'Interview Allocated', count: totalAllocated, conversion: Math.round((totalAllocated / 9) * 100), dropOff: 9 - totalAllocated, color: '#22C55E' },
-    { stage: 'Interview Completed', count: completed, conversion: totalAllocated ? Math.round((completed / totalAllocated) * 100) : 0, dropOff: totalAllocated - completed, color: '#22C55E' },
-    { stage: 'Hired', count: completed, conversion: completed ? 100 : 0, dropOff: 0, color: '#22C55E' },
+    { stage: 'Applied', count: 48, pct: 100, conversion: 100, dropOff: 0, color: '#6B8CFF' },
+    { stage: 'CV Screened', count: 32, pct: 67, conversion: 67, dropOff: 16, color: '#F0B90B' },
+    { stage: 'Shortlisted', count: 9, pct: 19, conversion: 28, dropOff: 23, color: '#F0B90B' },
+    { stage: 'Assessment', count: 9, pct: 19, conversion: 100, dropOff: 0, color: '#22C55E' },
+    { stage: 'Interview Allocated', count: totalAllocated, pct: Math.min(100, Math.round((totalAllocated / 48) * 100)), conversion: Math.round((totalAllocated / 9) * 100), dropOff: Math.max(0, 9 - totalAllocated), color: '#22C55E' },
+    { stage: 'Interview Completed', count: completed, pct: Math.min(100, Math.round((completed / 48) * 100)), conversion: totalAllocated ? Math.round((completed / totalAllocated) * 100) : 0, dropOff: Math.max(0, totalAllocated - completed), color: '#22C55E' },
+    { stage: 'Hired', count: completed, pct: Math.min(100, Math.round((completed / 48) * 100)), conversion: completed ? 100 : 0, dropOff: 0, color: '#22C55E' },
   ];
   const activeFilterCount = [stageFilter !== 'all', roleFilter !== 'all', statusFilter !== 'all', Boolean(searchQuery.trim())].filter(Boolean).length;
   const filtersActive = activeFilterCount > 0;

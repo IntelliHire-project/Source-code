@@ -22,6 +22,10 @@ jest.mock('../../models/interviewModel', () => ({
   clearAllInterviewData: jest.fn(),
 }));
 
+jest.mock('../../services/mailService', () => ({
+  sendInterviewReminderEmail: jest.fn(),
+}));
+
 jest.mock('../../utils/response', () => ({
   successResponse: jest.fn((res, message, data = {}, statusCode = 200) =>
     res.status(statusCode).json({ working: true, message, ...data })
@@ -54,6 +58,9 @@ const {
   getPanelMemberList,
   clearAllInterviewData,
 } = require('../../models/interviewModel');
+const {
+  sendInterviewReminderEmail,
+} = require('../../services/mailService');
 const { successResponse, errorResponse } = require('../../utils/response');
 const {
   getSlotsHandler,
@@ -468,7 +475,13 @@ describe('interviewController Unit Tests', () => {
       );
     });
 
-    test('sendRemindersHandler dispatches automated reminder log for candidate and panel', async () => {
+    test('sendRemindersHandler dispatches automated reminder email and log for candidate and panel', async () => {
+      sendInterviewReminderEmail.mockResolvedValueOnce({
+        delivered: true,
+        mode: 'smtp',
+        recipients: ['alice@example.com', 'saman.tech@company.com', 'nirosha.hr@company.com'],
+      });
+
       req.body = {
         slotId: 4,
         candidateId: 'APP-001',
@@ -477,10 +490,23 @@ describe('interviewController Unit Tests', () => {
         panelEmails: ['saman.tech@company.com', 'nirosha.hr@company.com'],
         type: '24h',
         reminderMethod: 'both',
+        jobPosition: 'Senior Software Engineer',
+        interviewDate: '2026-12-15',
+        startTime: '09:00 AM',
+        endTime: '10:00 AM',
       };
 
       await sendRemindersHandler(req, res);
 
+      expect(sendInterviewReminderEmail).toHaveBeenCalledWith(
+        expect.objectContaining({
+          candidateEmail: 'alice@example.com',
+          candidateName: 'Alice Fernando',
+          panelEmails: ['saman.tech@company.com', 'nirosha.hr@company.com'],
+          type: '24h',
+          jobPosition: 'Senior Software Engineer',
+        })
+      );
       expect(successResponse).toHaveBeenCalledWith(
         res,
         'Automated 24h interview reminder successfully dispatched to candidate (alice@example.com) and panel members (saman.tech@company.com, nirosha.hr@company.com)!',
@@ -490,9 +516,54 @@ describe('interviewController Unit Tests', () => {
             candidateEmail: 'alice@example.com',
             type: '24h',
             reminderMethod: 'both',
+            deliveryMode: 'smtp',
+            emailDelivered: true,
             status: 'SENT',
           }),
         })
+      );
+    });
+
+    test('sendRemindersHandler skips SMTP email when reminderMethod is google_calendar only', async () => {
+      req.body = {
+        slotId: 4,
+        candidateEmail: 'alice@example.com',
+        panelEmails: 'saman.tech@company.com',
+        type: '1h',
+        reminderMethod: 'google_calendar',
+      };
+
+      await sendRemindersHandler(req, res);
+
+      expect(sendInterviewReminderEmail).not.toHaveBeenCalled();
+      expect(successResponse).toHaveBeenCalledWith(
+        res,
+        expect.any(String),
+        expect.objectContaining({
+          reminder: expect.objectContaining({
+            reminderMethod: 'google_calendar',
+            deliveryMode: 'calendar-only',
+            emailDelivered: false,
+            status: 'SENT',
+          }),
+        })
+      );
+    });
+
+    test('sendRemindersHandler returns 500 when email dispatch fails unexpectedly', async () => {
+      sendInterviewReminderEmail.mockRejectedValueOnce(new Error('SMTP connection timeout'));
+      req.body = {
+        candidateEmail: 'alice@example.com',
+        panelEmails: 'saman.tech@company.com',
+        reminderMethod: 'email',
+      };
+
+      await sendRemindersHandler(req, res);
+
+      expect(errorResponse).toHaveBeenCalledWith(
+        res,
+        'Failed to dispatch interview reminder.',
+        500
       );
     });
   });

@@ -21,6 +21,7 @@ const {
   getPanelMemberList,
   clearAllInterviewData,
 } = require('../models/interviewModel');
+const { sendInterviewReminderEmail } = require('../services/mailService');
 const { successResponse, errorResponse } = require('../utils/response');
 
 /**
@@ -350,22 +351,61 @@ const clearAllSlotsHandler = async (req, res) => {
  */
 const sendRemindersHandler = async (req, res) => {
   try {
-    const { slotId, candidateId, candidateEmail, candidateName, panelEmails, type = '24h', reminderMethod = 'both' } = req.body;
+    const {
+      slotId,
+      candidateId,
+      candidateEmail,
+      candidateName,
+      panelEmails,
+      type = '24h',
+      reminderMethod = 'both',
+      jobPosition,
+      round,
+      interviewDate,
+      startTime,
+      endTime,
+      meetingLink,
+      interviewType,
+    } = req.body || {};
+
+    const resolvedCandidateEmail = candidateEmail || 'candidate@example.com';
+    const resolvedCandidateName = candidateName || 'Candidate';
+    const resolvedPanelEmails = panelEmails || 'panel@company.com';
+
+    let emailResult = { delivered: false, mode: 'calendar-only', recipients: [] };
+    if (reminderMethod !== 'google_calendar') {
+      emailResult = await sendInterviewReminderEmail({
+        candidateEmail: resolvedCandidateEmail,
+        candidateName: resolvedCandidateName,
+        panelEmails: resolvedPanelEmails,
+        type,
+        jobPosition,
+        round,
+        interviewDate,
+        startTime,
+        endTime,
+        meetingLink,
+        interviewType,
+      });
+    }
+
     const reminderLog = {
       id: `REM-${Date.now()}`,
       slotId: slotId || null,
       candidateId: candidateId || null,
-      candidateEmail: candidateEmail || 'candidate@example.com',
-      candidateName: candidateName || 'Candidate',
-      panelEmails: panelEmails || 'panel@company.com',
+      candidateEmail: resolvedCandidateEmail,
+      candidateName: resolvedCandidateName,
+      panelEmails: resolvedPanelEmails,
       type, // '24h' | '1h' | 'INSTANT'
       reminderMethod, // 'email' | 'google_calendar' | 'both'
+      deliveryMode: emailResult.mode || (emailResult.delivered ? 'smtp' : 'dev-fallback'),
+      emailDelivered: Boolean(emailResult.delivered),
       sentAt: new Date().toISOString(),
       status: 'SENT',
     };
     return successResponse(
       res,
-      `Automated ${type} interview reminder successfully dispatched to candidate (${candidateEmail || candidateName}) and panel members (${Array.isArray(panelEmails) ? panelEmails.join(', ') : panelEmails})!`,
+      `Automated ${type} interview reminder successfully dispatched to candidate (${resolvedCandidateEmail || resolvedCandidateName}) and panel members (${Array.isArray(resolvedPanelEmails) ? resolvedPanelEmails.join(', ') : resolvedPanelEmails})!`,
       { reminder: reminderLog }
     );
   } catch (error) {
