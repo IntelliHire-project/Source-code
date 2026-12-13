@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import {
+  AlertCircle,
   BarChart3,
   CalendarDays,
   CheckCircle2,
@@ -12,12 +13,13 @@ import {
   FileQuestion,
   FileText,
   Loader2,
+  Mail,
   PlayCircle,
   Share2,
   Users,
 } from 'lucide-react';
 import { useNavigate, useParams } from 'react-router-dom';
-import { getAssessmentById } from '../../../api/assessmentApi';
+import { getAssessmentById, sendAssessmentInvites, updateAssessment } from '../../../api/assessmentApi';
 import AssessmentShell from './AssessmentShell';
 import './AssessmentFlow.css';
 
@@ -79,14 +81,46 @@ const DEFAULT_QUESTIONS = [
   },
 ];
 
+const parseEmailEntries = (rawInput = '') => {
+  const seen = new Set();
+  const emails = [];
+  String(rawInput)
+    .split(/[\s,;]+/)
+    .map((entry) => entry.trim())
+    .filter(Boolean)
+    .forEach((entry) => {
+      const key = entry.toLowerCase();
+      if (!seen.has(key)) {
+        seen.add(key);
+        emails.push(entry);
+      }
+    });
+  return emails;
+};
+
+const copyToClipboard = (text) => {
+  if (!text || typeof navigator === 'undefined' || !navigator.clipboard?.writeText) {
+    return;
+  }
+  Promise.resolve(navigator.clipboard.writeText(text)).catch(() => {});
+};
+
 function AssessmentPreviewPage() {
   const navigate = useNavigate();
   const { assessmentId } = useParams();
   const [assessment, setAssessment] = useState(null);
   const [loading, setLoading] = useState(Boolean(assessmentId));
   const [copied, setCopied] = useState(false);
+  const [linkCopied, setLinkCopied] = useState(false);
   const [inviteMode, setInviteMode] = useState('Optional');
-  const [inviteSent, setInviteSent] = useState(false);
+  const [recipientInput, setRecipientInput] = useState('');
+  const [candidateName, setCandidateName] = useState('');
+  const [expiresInHours, setExpiresInHours] = useState(72);
+  const [sendingInvite, setSendingInvite] = useState(false);
+  const [publishing, setPublishing] = useState(false);
+  const [inviteError, setInviteError] = useState('');
+  const [inviteResult, setInviteResult] = useState(null);
+  const [generatedInviteUrl, setGeneratedInviteUrl] = useState('');
 
   // Default to all questions open directly; keys set to true represent collapsed questions
   const [collapsedQuestions, setCollapsedQuestions] = useState({});
@@ -110,14 +144,101 @@ function AssessmentPreviewPage() {
     }
   }, [assessmentId]);
 
-  const candidateLink = `https://intellihire.test/a/${assessmentId}?mode=${inviteMode.toLowerCase()}`;
+  const resolvedAssessmentCode = assessment?.assessmentCode || assessmentId;
+  const origin = typeof window !== 'undefined' && window.location?.origin ? window.location.origin : '';
+  const defaultCandidateLink = `${origin}/a/${resolvedAssessmentCode}`;
+  const candidateLink = generatedInviteUrl || defaultCandidateLink;
 
-  const sendInvite = () => {
-    setInviteSent(true);
-    if (inviteMode !== 'Skip') {
-      navigator.clipboard?.writeText(candidateLink);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 2500);
+  const parsedEmails = parseEmailEntries(recipientInput);
+  const rawStatus = assessment?.status || 'Active';
+  const normalizedStatus = String(rawStatus).trim().toLowerCase();
+  const isDraft = normalizedStatus === 'draft';
+  const isArchived = normalizedStatus === 'archived';
+  const canInvite = !isDraft && !isArchived;
+
+  const handlePublishAssessment = async () => {
+    if (!assessmentId || publishing) return;
+    try {
+      setPublishing(true);
+      setInviteError('');
+      const res = await updateAssessment(assessmentId, { status: 'Active' });
+      if (res?.assessment) {
+        setAssessment((prev) => ({ ...prev, ...res.assessment, status: 'Active' }));
+      } else {
+        setAssessment((prev) => (prev ? { ...prev, status: 'Active' } : prev));
+      }
+    } catch (err) {
+      setInviteError(err.response?.data?.message || err.message || 'Failed to publish assessment.');
+    } finally {
+      setPublishing(false);
+    }
+  };
+
+  const sendInvite = async () => {
+    if (sendingInvite) return;
+    setInviteError('');
+    setInviteResult(null);
+
+    if (!canInvite) {
+      setInviteError(
+        isDraft
+          ? 'Cannot send invitations while the assessment is in Draft status. Publish the assessment first.'
+          : 'Invitations can only be sent for active assessments.'
+      );
+      return;
+    }
+
+    if (parsedEmails.length === 0) {
+      setInviteError('Please enter at least one candidate email address.');
+      return;
+    }
+
+    const payload =
+      parsedEmails.length === 1
+        ? {
+            email: parsedEmails[0],
+            name: candidateName.trim() || undefined,
+            mode: inviteMode,
+            expiresInHours: Number(expiresInHours) || 72,
+          }
+        : {
+            recipients: parsedEmails.map((email) => ({ email })),
+            mode: inviteMode,
+            expiresInHours: Number(expiresInHours) || 72,
+          };
+
+    try {
+      setSendingInvite(true);
+      const res = await sendAssessmentInvites(resolvedAssessmentCode, payload);
+      setInviteResult(res);
+
+      const devUrl = res?.invitation?.devInviteUrl || res?.sent?.[0]?.devInviteUrl || '';
+      if (devUrl) {
+        setGeneratedInviteUrl(devUrl);
+        copyToClipboard(devUrl);
+        setLinkCopied(true);
+        setTimeout(() => setLinkCopied(false), 2500);
+      } else {
+        setGeneratedInviteUrl('');
+      }
+
+      if (!res?.failedCount) {
+        setRecipientInput('');
+        setCandidateName('');
+      }
+
+      try {
+        const refreshed = await getAssessmentById(assessmentId);
+        if (refreshed?.assessment) {
+          setAssessment(refreshed.assessment);
+        }
+      } catch {
+        // Non-fatal: preview remains usable even if count refresh fails
+      }
+    } catch (err) {
+      setInviteError(err.response?.data?.message || err.message || 'Failed to send assessment invitation.');
+    } finally {
+      setSendingInvite(false);
     }
   };
 
@@ -487,59 +608,161 @@ function AssessmentPreviewPage() {
                   <div className="ap-section-head">
                     <div>
                       <h2>Assessment Delivery</h2>
-                      <p>Choose whether this invite is mandatory or optional for the shortlisted candidate.</p>
+                      <p>Email a unique sign-in link to one or more candidates.</p>
                     </div>
-                    <span className="ap-chip">Shortlist Only</span>
+                    <span className="ap-chip">{canInvite ? 'Active' : status}</span>
                   </div>
+
+                  {!canInvite && (
+                    <div className="ap-invite-warn" role="alert">
+                      <div className="ap-invite-warn-row">
+                        <AlertCircle size={16} />
+                        <span>
+                          {isDraft
+                            ? 'This assessment is in Draft status. Publish it before sending invitations.'
+                            : 'Archived assessments cannot send new invitations.'}
+                        </span>
+                      </div>
+                      {isDraft && (
+                        <button
+                          type="button"
+                          className="ap-publish-inline"
+                          onClick={handlePublishAssessment}
+                          disabled={publishing}
+                        >
+                          {publishing ? 'Publishing...' : 'Publish Assessment'}
+                        </button>
+                      )}
+                    </div>
+                  )}
+
                   <div className="ap-mode-group" role="tablist" aria-label="Assessment invite mode">
                     {['Mandatory', 'Optional', 'Skip'].map((mode) => (
                       <button
                         key={mode}
                         type="button"
                         className={inviteMode === mode ? 'is-active' : ''}
-                        onClick={() => setInviteMode(mode)}
+                        onClick={() => {
+                          setInviteMode(mode);
+                          setInviteError('');
+                        }}
                       >
                         {mode}
                       </button>
                     ))}
                   </div>
+
+                  <div className="ap-invite-fields">
+                    <div className="ap-invite-field">
+                      <label htmlFor="ap-candidate-emails">Candidate Email(s)</label>
+                      <textarea
+                        id="ap-candidate-emails"
+                        placeholder="alex@example.com or comma-separated emails"
+                        value={recipientInput}
+                        onChange={(e) => {
+                          setRecipientInput(e.target.value);
+                          if (inviteError) setInviteError('');
+                        }}
+                      />
+                      <small>Enter one email or separate multiple emails with commas or new lines.</small>
+                    </div>
+
+                    {parsedEmails.length <= 1 && (
+                      <div className="ap-invite-field">
+                        <label htmlFor="ap-candidate-name">Candidate Name (Optional)</label>
+                        <input
+                          id="ap-candidate-name"
+                          type="text"
+                          placeholder="e.g. Alex Rivera"
+                          value={candidateName}
+                          onChange={(e) => setCandidateName(e.target.value)}
+                        />
+                      </div>
+                    )}
+
+                    <div className="ap-invite-field">
+                      <label htmlFor="ap-invite-expiry">Link Expiration</label>
+                      <select
+                        id="ap-invite-expiry"
+                        value={expiresInHours}
+                        onChange={(e) => setExpiresInHours(Number(e.target.value))}
+                      >
+                        <option value={24}>24 hours</option>
+                        <option value={48}>48 hours</option>
+                        <option value={72}>72 hours (Recommended)</option>
+                        <option value={168}>7 days</option>
+                      </select>
+                    </div>
+                  </div>
+
                   <ul className="ap-checklist">
-                    <li>Email notification to the candidate</li>
-                    <li>In-app notification with a secure link</li>
-                    <li>Link expires in 72 hours</li>
-                    <li>Recruiter can resend or waive later</li>
+                    <li>Email notification with unique invitation link</li>
+                    <li>Candidate signs in with the invited email to submit</li>
+                    <li>Resend blocked automatically once Completed</li>
                   </ul>
+
+                  {inviteError && (
+                    <div className="ap-invite-error" role="alert">
+                      <div className="ap-invite-error-row">
+                        <AlertCircle size={16} />
+                        <span>{inviteError}</span>
+                      </div>
+                    </div>
+                  )}
+
                   <button
                     className="af-primary ap-send-btn"
                     type="button"
+                    disabled={!canInvite || sendingInvite}
                     onClick={sendInvite}
                   >
-                    <PlayCircle size={16} />
-                    {inviteSent
-                      ? inviteMode === 'Skip'
-                        ? 'Marked as Skipped'
-                        : 'Invitation Sent'
+                    {sendingInvite ? <Loader2 size={16} className="spin" /> : inviteMode === 'Skip' ? <PlayCircle size={16} /> : <Mail size={16} />}
+                    {sendingInvite
+                      ? 'Sending...'
                       : inviteMode === 'Skip'
-                        ? 'Skip Assessment'
-                        : `Send ${inviteMode} Invite`}
+                        ? 'Skip Candidate(s)'
+                        : parsedEmails.length > 1
+                          ? `Send ${parsedEmails.length} ${inviteMode} Invites`
+                          : `Send ${inviteMode} Invite`}
                   </button>
-                  {inviteSent && (
+
+                  {inviteResult && (
                     <div className="af-success ap-success">
-                      {inviteMode === 'Skip'
-                        ? 'Assessment skipped for this role. The candidate will not receive an invite.'
-                        : 'Invite sent to the shortlisted candidate and copied to clipboard.'}
+                      <span>
+                        {inviteResult.sentCount > 0
+                          ? generatedInviteUrl
+                            ? `Invitation recorded (${inviteResult.sentCount} sent in dev mode) and tokenized link copied.`
+                            : `Email invitation sent to ${inviteResult.sentCount} candidate${inviteResult.sentCount === 1 ? '' : 's'}.`
+                          : inviteResult.skippedCount > 0
+                            ? `Marked ${inviteResult.skippedCount} candidate${inviteResult.skippedCount === 1 ? '' : 's'} as skipped.`
+                            : inviteResult.message}
+                      </span>
+                      {Array.isArray(inviteResult.failed) && inviteResult.failed.length > 0 && (
+                        <ul className="ap-partial-failures">
+                          {inviteResult.failed.map((fail) => (
+                            <li key={fail.email}>
+                              {fail.email}: {fail.message}
+                            </li>
+                          ))}
+                        </ul>
+                      )}
                     </div>
                   )}
+
                   <div className="ap-link">
-                    <span>Candidate link</span>
+                    <span>
+                      {generatedInviteUrl ? 'Generated invite link (Dev)' : 'Candidate portal link'}
+                      {linkCopied ? ' — Copied!' : ''}
+                    </span>
                     <button
                       type="button"
                       onClick={() => {
-                        navigator.clipboard?.writeText(candidateLink);
-                        setCopied(true);
+                        copyToClipboard(candidateLink);
+                        setLinkCopied(true);
+                        setTimeout(() => setLinkCopied(false), 2500);
                       }}
                     >
-                      <span>{candidateLink.replace('https://', '')}</span>
+                      <span>{candidateLink.replace(/^https?:\/\//, '')}</span>
                       <Copy size={16} />
                     </button>
                   </div>

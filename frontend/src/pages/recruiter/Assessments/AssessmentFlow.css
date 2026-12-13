@@ -779,9 +779,135 @@ input[type="number"]::-webkit-inner-spin-button, input[type="number"]::-webkit-o
   transition: all 0.15s;
 }
 
+.ap-link button span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .ap-link button:hover {
   border-color: #ffd400;
   color: #fff;
+}
+
+.ap-send-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.ap-invite-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.ap-invite-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.ap-invite-field label {
+  color: #a8a9b1;
+  font-size: 0.68rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+
+.ap-invite-field input,
+.ap-invite-field textarea,
+.ap-invite-field select {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 9px 11px;
+  border: 1px solid #383a45;
+  border-radius: 6px;
+  background: #14151c;
+  color: #f4f4f6;
+  font: inherit;
+  font-size: 0.82rem;
+  outline: none;
+}
+
+.ap-invite-field textarea {
+  min-height: 64px;
+  resize: vertical;
+}
+
+.ap-invite-field input:focus,
+.ap-invite-field textarea:focus,
+.ap-invite-field select:focus {
+  border-color: #ffd400;
+}
+
+.ap-invite-field small {
+  color: #8d8e96;
+  font-size: 0.72rem;
+}
+
+.ap-invite-warn,
+.ap-invite-error {
+  padding: 10px 12px;
+  border-radius: 7px;
+  font-size: 0.78rem;
+  line-height: 1.45;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.ap-invite-warn {
+  border: 1px solid #735b18;
+  background: rgba(255, 212, 0, 0.08);
+  color: #fde68a;
+}
+
+.ap-invite-warn-row,
+.ap-invite-error-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.ap-invite-error {
+  border: 1px solid #7f2934;
+  background: rgba(227, 49, 66, 0.12);
+  color: #fda4af;
+}
+
+.ap-publish-inline {
+  align-self: flex-start;
+  min-height: 32px;
+  padding: 0 12px;
+  border-radius: 6px;
+  border: 1px solid #f2ca00;
+  background: #ffd400;
+  color: #171308;
+  font: inherit;
+  font-size: 0.76rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.ap-publish-inline:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.ap-success {
+  margin: 0 !important;
+  flex-direction: column;
+  align-items: flex-start !important;
+  font-size: 0.78rem;
+  line-height: 1.45;
+}
+
+.ap-partial-failures {
+  margin: 4px 0 0;
+  padding-left: 16px;
+  color: #fca5a5;
+  font-size: 0.74rem;
 }
 
 @media (max-width: 1100px) {
