@@ -127,7 +127,7 @@ function AssessmentCandidatesPage() {
   const assessmentStatus = String(assessment?.status || 'Active').trim().toLowerCase();
   const isDraft = assessmentStatus === 'draft';
   const isArchived = assessmentStatus === 'archived';
-  const canInvite = !isDraft && !isArchived;
+  const canInvite = !loading && !isDraft && !isArchived;
 
   const refreshInvitations = async () => {
     try {
