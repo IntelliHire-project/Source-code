@@ -94,6 +94,10 @@ export default function AssessmentAnalytics() {
       if (!isMounted) return;
       if (res && Array.isArray(res.panelEvaluations) && res.panelEvaluations.length > 0) {
         setAllEvals(res.panelEvaluations);
+        return;
+      }
+      if (res && Array.isArray(res.panelEvaluations)) {
+        setAllEvals(res.panelEvaluations);
       } else {
         setAllEvals(loadPanelEvaluations());
       }

@@ -67,11 +67,56 @@ async function getLiveDatabaseState() {
   }
 }
 
+async function getLiveVacancyState() {
+  try {
+    const result = await db.query(`
+      SELECT id, title, department, status
+      FROM vacancies
+      WHERE COALESCE(status, '') <> ''
+      ORDER BY id ASC
+    `);
+    return result?.rows || [];
+  } catch (err) {
+    console.warn('[AnalyticsModel] Vacancy DB query warning:', err.message);
+    return [];
+  }
+}
+
+async function getLiveAssessmentSubmissionState() {
+  try {
+    const result = await db.query(`
+      SELECT
+        sub.id,
+        sub.final_score,
+        sub.auto_score,
+        sub.manual_score,
+        sub.recommendation,
+        sub.status,
+        sub.evaluated_at,
+        sub.submitted_at,
+        a.job_role,
+        a.title AS assessment_title,
+        v.title AS vacancy_title,
+        u.full_name AS candidate_name
+      FROM assessment_submissions sub
+      JOIN assessments a ON a.id = sub.assessment_id
+      LEFT JOIN vacancies v ON v.id = a.vacancy_id
+      LEFT JOIN users u ON u.id = sub.candidate_user_id
+      ORDER BY sub.submitted_at DESC
+    `);
+    return result?.rows || [];
+  } catch (err) {
+    console.warn('[AnalyticsModel] Assessment submission DB query warning:', err.message);
+    return [];
+  }
+}
+
 /**
  * 1. Get Applicant Analytics Data (Dynamically linked to actual vacancies & allocations)
  */
 async function getApplicantAnalytics({ position = 'all', department = 'all', search = '' } = {}) {
   const liveRows = await getLiveDatabaseState();
+  const liveVacancies = await getLiveVacancyState();
 
   // Count allocated candidates per job position
   const allocationsByPosition = {};
@@ -90,6 +135,25 @@ async function getApplicantAnalytics({ position = 'all', department = 'all', sea
       shortlisted: dynamicShortlisted,
     };
   });
+
+  if (liveVacancies.length > 0) {
+    tableData = liveVacancies.map((vacancy) => {
+      const existing = tableData.find(
+        (item) => item.position.toLowerCase() === String(vacancy.title || '').toLowerCase()
+      );
+      return existing || {
+        id: `V-${vacancy.id}`,
+        position: vacancy.title,
+        department: vacancy.department || 'General',
+        total: 0,
+        newApplicants: 0,
+        shortlisted: 0,
+        rejected: 0,
+        pending: 0,
+        avgScore: 0,
+      };
+    });
+  }
 
   // Apply filters
   if (position && position !== 'all') {
@@ -183,6 +247,7 @@ function buildScoreDistribution(panelEvaluations) {
  */
 async function getAssessmentAnalytics() {
   const liveRows = await getLiveDatabaseState();
+  const liveSubmissions = await getLiveAssessmentSubmissionState();
 
   // Find evaluated slots from database
   const evaluatedRows = liveRows.filter((s) => s.evaluation_id && s.candidate_name);
@@ -205,6 +270,28 @@ async function getAssessmentAnalytics() {
       recommendation: rec,
       evaluatedBy: s.evaluated_by || 'Saman Tech',
     };
+  });
+
+  liveSubmissions.forEach((submission) => {
+    if (!submission.candidate_name) return;
+    const numericScore = Number(submission.final_score ?? submission.manual_score ?? submission.auto_score);
+    const fivePointScore = Number.isFinite(numericScore)
+      ? Math.max(0, Math.min(5, numericScore / 20))
+      : 4.5;
+    const rec = String(submission.recommendation || '').toUpperCase();
+    panelEvaluations.push({
+      id: `E-SUB-${submission.id}`,
+      candidate: submission.candidate_name,
+      role: submission.job_role || submission.vacancy_title || 'Senior Software Engineer',
+      round: submission.assessment_title || 'Technical Assessment',
+      comm: 4,
+      tech: 5,
+      problem: 4,
+      teamwork: 4,
+      overall: `${fivePointScore.toFixed(1)} / 5`,
+      recommendation: rec === 'HIRE' ? 'Hire' : rec === 'REJECT' ? 'Reject' : 'Hold',
+      evaluatedBy: 'Assessment System',
+    });
   });
 
   // Calculate live statistics based on real evaluations
@@ -402,8 +489,20 @@ async function getOverviewAnalytics() {
     getShortlistingAnalytics(),
     getRecruitmentProgress(),
   ]);
+  const liveVacancies = await getLiveVacancyState();
+  const activeVacancies = liveVacancies.filter((vacancy) =>
+    ['active', 'open', 'published'].includes(String(vacancy.status || '').toLowerCase())
+  ).length;
+  const todayKey = new Date().toISOString().slice(0, 10);
+  const interviewsToday = progress.stageRecords.filter((record) => {
+    if (!record.date) return false;
+    const parsed = new Date(record.date);
+    return !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === todayKey;
+  }).length;
 
   return {
+    activeVacancies,
+    interviewsToday,
     applicantSummary: applicant.totals,
     assessmentSummary: assessment.stats,
     shortlistingSummary: shortlisting.stats,

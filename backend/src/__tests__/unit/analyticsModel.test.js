@@ -26,7 +26,7 @@ describe('analyticsModel Unit Tests', () => {
 
       const result = await getApplicantAnalytics();
 
-      expect(db.query).toHaveBeenCalledTimes(1);
+      expect(db.query).toHaveBeenCalledTimes(2);
       expect(result.tableData).toHaveLength(6);
       expect(result.totals).toEqual({
         total: 167,
@@ -447,28 +447,36 @@ describe('analyticsModel Unit Tests', () => {
   // =========================================================================
   describe('getOverviewAnalytics', () => {
     test('aggregates applicant, assessment, shortlisting, and progress summaries into overview payload', async () => {
-      db.query.mockResolvedValue({
-        rows: [
-          {
-            id: 1,
-            job_position: 'Senior Software Engineer',
-            round: 'Technical Interview',
-            interview_date: null,
-            start_time: '09:00 AM',
-            end_time: '10:00 AM',
-            interview_type: 'Online',
-            slot_status: 'COMPLETED',
-            candidate_name: 'Alice Fernando',
-            evaluation_id: 1,
-            overall_rating: '5.0',
-            recommendation: 'HIRE',
-          },
-        ],
+      db.query.mockImplementation(async (sql) => {
+        if (String(sql).includes('FROM vacancies')) {
+          return { rows: [] };
+        }
+        if (String(sql).includes('FROM assessment_submissions')) {
+          return { rows: [] };
+        }
+        return {
+          rows: [
+            {
+              id: 1,
+              job_position: 'Senior Software Engineer',
+              round: 'Technical Interview',
+              interview_date: null,
+              start_time: '09:00 AM',
+              end_time: '10:00 AM',
+              interview_type: 'Online',
+              slot_status: 'COMPLETED',
+              candidate_name: 'Alice Fernando',
+              evaluation_id: 1,
+              overall_rating: '5.0',
+              recommendation: 'HIRE',
+            },
+          ],
+        };
       });
 
       const result = await getOverviewAnalytics();
 
-      expect(db.query).toHaveBeenCalledTimes(4);
+      expect(db.query).toHaveBeenCalledTimes(7);
       expect(result).toHaveProperty('applicantSummary');
       expect(result.applicantSummary.total).toBe(167);
       expect(result.assessmentSummary).toHaveLength(4);
