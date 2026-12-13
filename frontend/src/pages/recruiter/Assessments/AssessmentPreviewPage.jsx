@@ -102,7 +102,7 @@ const copyToClipboard = (text) => {
   if (!text || typeof navigator === 'undefined' || !navigator.clipboard?.writeText) {
     return;
   }
-  Promise.resolve(navigator.clipboard.writeText(text)).catch(() => {});
+  Promise.resolve(navigator.clipboard.writeText(text)).catch(() => { });
 };
 
 function AssessmentPreviewPage() {
@@ -196,16 +196,16 @@ function AssessmentPreviewPage() {
     const payload =
       parsedEmails.length === 1
         ? {
-            email: parsedEmails[0],
-            name: candidateName.trim() || undefined,
-            mode: inviteMode,
-            expiresInHours: Number(expiresInHours) || 72,
-          }
+          email: parsedEmails[0],
+          name: candidateName.trim() || undefined,
+          mode: inviteMode,
+          expiresInHours: Number(expiresInHours) || 72,
+        }
         : {
-            recipients: parsedEmails.map((email) => ({ email })),
-            mode: inviteMode,
-            expiresInHours: Number(expiresInHours) || 72,
-          };
+          recipients: parsedEmails.map((email) => ({ email })),
+          mode: inviteMode,
+          expiresInHours: Number(expiresInHours) || 72,
+        };
 
     try {
       setSendingInvite(true);
@@ -441,17 +441,17 @@ function AssessmentPreviewPage() {
                     const typePillClass = isMcq
                       ? 'ap-type-pill--mcq'
                       : isCoding
-                      ? 'ap-type-pill--coding'
-                      : isShort
-                      ? 'ap-type-pill--short'
-                      : 'ap-type-pill--default';
+                        ? 'ap-type-pill--coding'
+                        : isShort
+                          ? 'ap-type-pill--short'
+                          : 'ap-type-pill--default';
 
                     const diffClass =
                       question.difficulty?.toLowerCase() === 'easy'
                         ? 'diff-easy'
                         : question.difficulty?.toLowerCase() === 'hard'
-                        ? 'diff-hard'
-                        : 'diff-medium';
+                          ? 'diff-hard'
+                          : 'diff-medium';
 
                     return (
                       <article
