@@ -11,6 +11,11 @@ import {
   fetchAssessmentSubmissions,
   fetchSubmissionReport,
   evaluateSubmission,
+  sendAssessmentInvites,
+  fetchAssessmentInvitations,
+  resolveAssessmentInvite,
+  startAssessmentInvite,
+  fetchMyInvitations,
 } from '../api/assessmentApi';
 
 jest.mock('../api/apiInstance', () => ({
@@ -157,6 +162,66 @@ describe('assessmentApi', () => {
 
     expect(apiInstance.put).toHaveBeenCalledWith('/assessments/submissions/SUB-1001/evaluate', evalPayload);
     expect(result).toEqual({ working: true, submission: { id: 'SUB-1001', finalScore: 90 } });
+  });
+
+  test('sendAssessmentInvites sends POST to /assessments/:id/invite and guards blank assessmentId', async () => {
+    const invitePayload = { email: 'alex@example.com', name: 'Alex', mode: 'Mandatory' };
+    apiInstance.post.mockResolvedValueOnce({
+      data: { working: true, sentCount: 1, invitation: { id: 'INV-1001' } },
+    });
+
+    const result = await sendAssessmentInvites('A-1001', invitePayload);
+
+    expect(apiInstance.post).toHaveBeenCalledWith('/assessments/A-1001/invite', invitePayload);
+    expect(result).toEqual({ working: true, sentCount: 1, invitation: { id: 'INV-1001' } });
+    await expect(sendAssessmentInvites('  ', invitePayload)).rejects.toThrow('Assessment ID is required.');
+  });
+
+  test('fetchAssessmentInvitations sends GET to /assessments/:id/invitations', async () => {
+    apiInstance.get.mockResolvedValueOnce({
+      data: { working: true, assessmentId: 'A-1001', invitations: [], total: 0 },
+    });
+
+    const result = await fetchAssessmentInvitations('A-1001');
+
+    expect(apiInstance.get).toHaveBeenCalledWith('/assessments/A-1001/invitations');
+    expect(result).toEqual({ working: true, assessmentId: 'A-1001', invitations: [], total: 0 });
+    await expect(fetchAssessmentInvitations(null)).rejects.toThrow('Assessment ID is required.');
+  });
+
+  test('resolveAssessmentInvite sends GET to /assessments/invite/:token with encoded token', async () => {
+    apiInstance.get.mockResolvedValueOnce({
+      data: { working: true, requiresAuth: true, invitation: { id: 'INV-1001' } },
+    });
+
+    const result = await resolveAssessmentInvite('tok/abc+123');
+
+    expect(apiInstance.get).toHaveBeenCalledWith('/assessments/invite/tok%2Fabc%2B123');
+    expect(result).toEqual({ working: true, requiresAuth: true, invitation: { id: 'INV-1001' } });
+    await expect(resolveAssessmentInvite('')).rejects.toThrow('Invitation token is required.');
+  });
+
+  test('startAssessmentInvite sends POST to /assessments/invite/:token/start', async () => {
+    apiInstance.post.mockResolvedValueOnce({
+      data: { working: true, invitation: { id: 'INV-1001', status: 'Started' } },
+    });
+
+    const result = await startAssessmentInvite('tok-123');
+
+    expect(apiInstance.post).toHaveBeenCalledWith('/assessments/invite/tok-123/start');
+    expect(result).toEqual({ working: true, invitation: { id: 'INV-1001', status: 'Started' } });
+    await expect(startAssessmentInvite('   ')).rejects.toThrow('Invitation token is required.');
+  });
+
+  test('fetchMyInvitations sends GET to /assessments/my-invitations', async () => {
+    apiInstance.get.mockResolvedValueOnce({
+      data: { working: true, invitations: [{ id: 'INV-1001' }], total: 1 },
+    });
+
+    const result = await fetchMyInvitations();
+
+    expect(apiInstance.get).toHaveBeenCalledWith('/assessments/my-invitations');
+    expect(result).toEqual({ working: true, invitations: [{ id: 'INV-1001' }], total: 1 });
   });
 });
 
