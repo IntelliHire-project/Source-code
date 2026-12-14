@@ -13,10 +13,15 @@ import {
   RotateCcw,
   Save,
   Eye,
+  Trash2,
+  AlertCircle,
+  GraduationCap,
+  Sliders,
+  Send,
+  Check,
 } from 'lucide-react';
 import RecruiterSidebar from '../../../components/common/RecruiterSidebar';
 import TopBar from '../../../components/TopBar/TopBar';
-import TagInput from '../../../components/common/TagInput';
 import CalendarPicker from '../../../components/common/CalendarPicker';
 import PillToggleGroup from '../../../components/common/PillToggleGroup';
 import ProgressBar from '../../../components/common/ProgressBar';
@@ -66,7 +71,36 @@ const LOCATION_SUGGESTIONS = [
   'Berlin, Germany',
 ];
 
-const INITIAL_SKILLS = ['React', 'TypeScript', 'REST APIs'];
+const COMMON_SKILL_SUGGESTIONS = [
+  'React.js',
+  'Node.js',
+  'JavaScript',
+  'TypeScript',
+  'PostgreSQL',
+  'Docker',
+  'Python',
+  'FastAPI',
+  'AWS',
+  'Redis',
+  'Kubernetes',
+  'CI/CD',
+  'Git',
+  'Tailwind CSS',
+  'Redux',
+  'MongoDB',
+  'REST APIs',
+  'Linux',
+];
+
+const IMPORTANCE_WEIGHT_OPTIONS = [
+  { value: 5, label: '5 - Critical' },
+  { value: 4, label: '4 - High' },
+  { value: 3, label: '3 - Moderate' },
+  { value: 2, label: '2 - Low' },
+  { value: 1, label: '1 - Nice to have' },
+];
+
+const EDUCATION_LEVEL_OPTIONS = ['Bachelor', 'Master', 'PhD', 'Diploma', 'None'];
 
 const ASSESSMENT_OPTIONS = [
   { label: 'Yes', value: 'yes' },
@@ -202,12 +236,40 @@ function AutocompleteInput({ suggestions, value, onChange, placeholder, label, h
   );
 }
 
-const parseSkills = (data) => {
-  if (Array.isArray(data?.skills) && data.skills.length > 0) return data.skills;
-  if (typeof data?.skills === 'string' && data.skills.trim()) {
-    return data.skills.split(',').map((s) => s.trim()).filter(Boolean);
+const normalizeSkillItem = (item) => {
+  if (typeof item === 'string') {
+    const trimmed = item.trim();
+    return trimmed ? { name: trimmed, importance_weight: 3, is_required: true } : null;
   }
-  return INITIAL_SKILLS;
+  if (item && typeof item === 'object') {
+    const name = String(item.name || item.skill || item.skill_name || '').trim();
+    if (!name) return null;
+    const rawWeight = Number(item.importance_weight ?? item.weight ?? 3);
+    const importance_weight = Number.isFinite(rawWeight)
+      ? Math.min(5, Math.max(1, Math.round(rawWeight)))
+      : 3;
+    const is_required =
+      item.is_required !== undefined
+        ? Boolean(item.is_required)
+        : item.isRequired !== undefined
+        ? Boolean(item.isRequired)
+        : true;
+    return { name, importance_weight, is_required };
+  }
+  return null;
+};
+
+const parseSkills = (data) => {
+  if (Array.isArray(data?.skills)) {
+    return data.skills.map(normalizeSkillItem).filter(Boolean);
+  }
+  if (typeof data?.skills === 'string' && data.skills.trim()) {
+    return data.skills
+      .split(',')
+      .map((s) => normalizeSkillItem(s))
+      .filter(Boolean);
+  }
+  return [];
 };
 
 const parseQualifications = (data) => {
@@ -315,6 +377,41 @@ function CreateVacancyPage() {
   const [jobTitle, setJobTitle] = useState(incomingRaw.jobTitle || incomingRaw.title || '');
   const [jobDescription, setJobDescription] = useState(incomingRaw.jobDescription || incomingRaw.description || '');
   const [skills, setSkills] = useState(parseSkills(incomingRaw));
+  const [skillNameInput, setSkillNameInput] = useState('');
+  const [skillIsRequired, setSkillIsRequired] = useState(true);
+  const [skillImportanceWeight, setSkillImportanceWeight] = useState(5);
+  const [skillError, setSkillError] = useState('');
+  const skillInputRef = useRef(null);
+
+  const [minExperienceYears, setMinExperienceYears] = useState(
+    incomingRaw.min_experience_years ?? incomingRaw.minExperienceYears ?? '0'
+  );
+  const [requiredEducationLevel, setRequiredEducationLevel] = useState(
+    incomingRaw.required_education_level || incomingRaw.requiredEducationLevel || 'Bachelor'
+  );
+  const [requiredEducationField, setRequiredEducationField] = useState(
+    incomingRaw.required_education_field || incomingRaw.requiredEducationField || ''
+  );
+  const [projectRequirements, setProjectRequirements] = useState(
+    incomingRaw.project_requirements || incomingRaw.projectRequirements || ''
+  );
+  const [certificationRequirements, setCertificationRequirements] = useState(
+    incomingRaw.certification_requirements || incomingRaw.certificationRequirements || ''
+  );
+
+  const [skillWeight, setSkillWeight] = useState(
+    incomingRaw.skill_weight ?? incomingRaw.skillWeight ?? 50
+  );
+  const [educationWeight, setEducationWeight] = useState(
+    incomingRaw.education_weight ?? incomingRaw.educationWeight ?? 20
+  );
+  const [experienceWeight, setExperienceWeight] = useState(
+    incomingRaw.experience_weight ?? incomingRaw.experienceWeight ?? 20
+  );
+  const [projectWeight, setProjectWeight] = useState(
+    incomingRaw.project_weight ?? incomingRaw.projectWeight ?? 10
+  );
+
   const [qualifications, setQualifications] = useState(parseQualifications(incomingRaw));
   const [experienceLevel, setExperienceLevel] = useState(parseExperienceLevel(incomingRaw));
   const [requireAssessmentTest, setRequireAssessmentTest] = useState(
@@ -337,6 +434,15 @@ function CreateVacancyPage() {
     setJobTitle(v.jobTitle || v.title || '');
     setJobDescription(v.jobDescription || v.description || '');
     setSkills(parseSkills(v));
+    setMinExperienceYears(v.min_experience_years ?? v.minExperienceYears ?? '0');
+    setRequiredEducationLevel(v.required_education_level || v.requiredEducationLevel || 'Bachelor');
+    setRequiredEducationField(v.required_education_field || v.requiredEducationField || '');
+    setProjectRequirements(v.project_requirements || v.projectRequirements || '');
+    setCertificationRequirements(v.certification_requirements || v.certificationRequirements || '');
+    setSkillWeight(v.skill_weight ?? v.skillWeight ?? 50);
+    setEducationWeight(v.education_weight ?? v.educationWeight ?? 20);
+    setExperienceWeight(v.experience_weight ?? v.experienceWeight ?? 20);
+    setProjectWeight(v.project_weight ?? v.projectWeight ?? 10);
     setQualifications(parseQualifications(v));
     setExperienceLevel(parseExperienceLevel(v));
     setRequireAssessmentTest(
@@ -413,7 +519,33 @@ function CreateVacancyPage() {
     if (timerRef.current) clearInterval(timerRef.current);
     timerRef.current = setInterval(() => setLastEdited((p) => p + 1), 60000);
     return () => clearInterval(timerRef.current);
-  }, [jobTitle, jobDescription, skills, qualifications, experienceLevel, openings, salaryMin, salaryMax, deadline, shortlistCount, milestones, category, workMode, jobType, selectedLocation, responsibilities]);
+  }, [
+    jobTitle,
+    jobDescription,
+    skills,
+    minExperienceYears,
+    requiredEducationLevel,
+    requiredEducationField,
+    projectRequirements,
+    certificationRequirements,
+    skillWeight,
+    educationWeight,
+    experienceWeight,
+    projectWeight,
+    qualifications,
+    experienceLevel,
+    openings,
+    salaryMin,
+    salaryMax,
+    deadline,
+    shortlistCount,
+    milestones,
+    category,
+    workMode,
+    jobType,
+    selectedLocation,
+    responsibilities,
+  ]);
 
   useEffect(() => {
     if (!showMilestoneModal) return;
@@ -449,6 +581,100 @@ function CreateVacancyPage() {
     setMilestones(milestones.map((m) => (m.id === id ? { ...m, [field]: value } : m)));
 
   const [isSaving, setIsSaving] = useState(false);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [formError, setFormError] = useState('');
+
+  const parsedSkillWeight = Number(skillWeight) || 0;
+  const parsedEducationWeight = Number(educationWeight) || 0;
+  const parsedExperienceWeight = Number(experienceWeight) || 0;
+  const parsedProjectWeight = Number(projectWeight) || 0;
+  const totalWeight =
+    parsedSkillWeight +
+    parsedEducationWeight +
+    parsedExperienceWeight +
+    parsedProjectWeight;
+  const isWeightValid = Math.abs(totalWeight - 100) < 0.01;
+
+  const handleQuickAddSkillChip = (chipName) => {
+    setSkillNameInput(chipName);
+    setSkillError('');
+    if (skillInputRef.current) {
+      skillInputRef.current.focus();
+    }
+  };
+
+  const handleAddSkill = () => {
+    const trimmed = skillNameInput.trim();
+    if (!trimmed) {
+      setSkillError('Please enter a skill name.');
+      return;
+    }
+    const isDuplicate = skills.some(
+      (s) => s.name.trim().toLowerCase() === trimmed.toLowerCase()
+    );
+    if (isDuplicate) {
+      setSkillError(`"${trimmed}" is already in the skills list.`);
+      return;
+    }
+    setSkills((prev) => [
+      ...prev,
+      {
+        name: trimmed,
+        importance_weight: Number(skillImportanceWeight) || 3,
+        is_required: Boolean(skillIsRequired),
+      },
+    ]);
+    setSkillNameInput('');
+    setSkillError('');
+    setFormError('');
+  };
+
+  const handleSkillInputKeyDown = (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      handleAddSkill();
+    }
+  };
+
+  const handleRemoveSkill = (skillName) => {
+    setSkills((prev) => prev.filter((s) => s.name !== skillName));
+  };
+
+  const buildVacancyPayload = (statusOverride = 'published') => ({
+    title: jobTitle.trim(),
+    description: jobDescription.trim(),
+    min_experience_years: Number(minExperienceYears) || 0,
+    required_education_level: requiredEducationLevel,
+    required_education_field: requiredEducationField.trim(),
+    project_requirements: projectRequirements.trim(),
+    certification_requirements: certificationRequirements.trim(),
+    skill_weight: parsedSkillWeight,
+    education_weight: parsedEducationWeight,
+    experience_weight: parsedExperienceWeight,
+    project_weight: parsedProjectWeight,
+    skills: skills.map((s) => ({
+      name: s.name,
+      importance_weight: Number(s.importance_weight),
+      is_required: Boolean(s.is_required),
+    })),
+    jobTitle: jobTitle.trim(),
+    jobDescription: jobDescription.trim(),
+    qualifications,
+    experienceLevel,
+    requireAssessmentTest,
+    openings,
+    salaryMin,
+    salaryMax,
+    deadline,
+    shortlistCount,
+    milestones: completedMilestones,
+    category,
+    workMode,
+    jobType,
+    selectedLocation,
+    responsibilities: responsibilities.filter(Boolean),
+    status: statusOverride,
+  });
 
   const formatTime = (mins) => {
     if (mins === 0) return 'Just now';
@@ -467,32 +693,14 @@ function CreateVacancyPage() {
   };
 
   const handleSaveDraft = async () => {
+    setFormError('');
     if (!jobTitle.trim()) {
-      alert('Please enter a job title before saving as draft.');
+      setFormError('Please enter a job title before saving as draft.');
       return;
     }
     setIsSaving(true);
     try {
-      const payload = {
-        jobTitle,
-        jobDescription,
-        skills,
-        qualifications,
-        experienceLevel,
-        requireAssessmentTest,
-        openings,
-        salaryMin,
-        salaryMax,
-        deadline,
-        shortlistCount,
-        milestones: completedMilestones,
-        category,
-        workMode,
-        jobType,
-        selectedLocation,
-        responsibilities: responsibilities.filter(Boolean),
-        status: 'draft',
-      };
+      const payload = buildVacancyPayload('draft');
 
       let savedVacancy = null;
       if (editingId) {
@@ -524,32 +732,78 @@ function CreateVacancyPage() {
       });
     } catch (err) {
       console.error('Failed to save draft:', err);
-      alert(err.response?.data?.message || 'Failed to save draft. Please check your network and try again.');
+      setFormError(
+        err.response?.data?.message ||
+          'Failed to save draft. Please check your network and try again.'
+      );
     } finally {
       setIsSaving(false);
+    }
+  };
+
+  const handleSubmitVacancy = async (e) => {
+    if (e) e.preventDefault();
+    setFormError('');
+
+    if (!jobTitle.trim()) {
+      setFormError('Job title is required before creating the vacancy.');
+      return;
+    }
+    if (!jobDescription.trim()) {
+      setFormError('Job description is required before creating the vacancy.');
+      return;
+    }
+    if (skills.length === 0) {
+      setFormError('Please add at least one skill in the Skills & Qualifications section.');
+      return;
+    }
+    if (!isWeightValid) {
+      setFormError('Criterion scoring weights must sum to exactly 100%.');
+      return;
+    }
+
+    setIsSubmitting(true);
+    try {
+      const payload = buildVacancyPayload('published');
+      let response;
+      if (editingId) {
+        try {
+          response = await updateVacancy(editingId, payload);
+        } catch (updateErr) {
+          if (updateErr.response?.status === 404 || String(editingId).startsWith('VAC-')) {
+            response = await createVacancy({ ...payload, vacancyCode: editingId });
+          } else {
+            throw updateErr;
+          }
+        }
+      } else {
+        response = await createVacancy(payload);
+      }
+
+      const created = response?.vacancy || response?.data?.vacancy || response?.data || response;
+      const targetVacancyId =
+        created?.id || created?.vacancyCode || created?.numericId || editingId;
+
+      if (targetVacancyId) {
+        navigate(`/recruiter/vacancies/${targetVacancyId}`);
+      } else {
+        navigate('/recruiter/vacancies');
+      }
+    } catch (err) {
+      console.error('Failed to submit vacancy:', err);
+      setFormError(
+        err.response?.data?.message ||
+          'Failed to create vacancy. Please review your inputs and try again.'
+      );
+    } finally {
+      setIsSubmitting(false);
     }
   };
 
   const handlePreviewVacancy = () => {
     navigate('/recruiter/vacancy-preview', {
       state: {
-        jobTitle,
-        jobDescription,
-        skills,
-        qualifications,
-        experienceLevel,
-        requireAssessmentTest,
-        openings,
-        salaryMin,
-        salaryMax,
-        deadline,
-        shortlistCount,
-        milestones: completedMilestones,
-        category,
-        workMode,
-        jobType,
-        selectedLocation,
-        responsibilities: responsibilities.filter(Boolean),
+        ...buildVacancyPayload('draft'),
         id: editingId,
         vacancyCode: editingId,
         isEdit: Boolean(editingId),
@@ -605,7 +859,7 @@ function CreateVacancyPage() {
                 type="button"
                 className="cv-btn cv-btn--preview"
                 onClick={handlePreviewVacancy}
-                disabled={isSaving}
+                disabled={isSaving || isSubmitting}
               >
                 <Eye size={15} />
                 <span>Preview Vacancy</span>
@@ -766,21 +1020,155 @@ function CreateVacancyPage() {
                   </div>
                   <div>
                     <h2 className="cv-card__title">Skills &amp; Qualifications</h2>
-                    <p className="cv-card__subtitle">Required competencies for this role</p>
+                    <p className="cv-card__subtitle">
+                      Define weighted technical &amp; soft skills for candidate ranking
+                    </p>
                   </div>
                 </div>
 
                 <div className="cv-card__body">
+                  {/* Quick Add common skill suggestion chips */}
                   <div className="cv-field">
-                    <label className="cv-label">Target Skills</label>
-                    <TagInput
-                      tags={skills}
-                      onChange={setSkills}
-                      placeholder="Type a skill and press Enter…"
-                    />
+                    <label className="cv-label">Quick Add Common Skills</label>
+                    <div className="cv-quick-chips" role="group" aria-label="Quick add common skills">
+                      {COMMON_SKILL_SUGGESTIONS.map((chip) => {
+                        const alreadyAdded = skills.some(
+                          (s) => s.name.toLowerCase() === chip.toLowerCase()
+                        );
+                        return (
+                          <button
+                            key={chip}
+                            type="button"
+                            className={`cv-quick-chip ${alreadyAdded ? 'cv-quick-chip--added' : ''}`}
+                            onClick={() => handleQuickAddSkillChip(chip)}
+                          >
+                            <Plus size={12} />
+                            <span>{chip}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* Inline skill builder row */}
+                  <div className="cv-field">
+                    <label className="cv-label" htmlFor="cv-skill-name-input">
+                      Add Skill Requirement
+                    </label>
+                    <div className="cv-skill-builder">
+                      <input
+                        ref={skillInputRef}
+                        id="cv-skill-name-input"
+                        type="text"
+                        className="cv-input cv-skill-builder__name"
+                        value={skillNameInput}
+                        onChange={(e) => {
+                          setSkillNameInput(e.target.value);
+                          if (skillError) setSkillError('');
+                        }}
+                        onKeyDown={handleSkillInputKeyDown}
+                        placeholder="e.g., React.js, Python, Docker…"
+                      />
+                      <select
+                        aria-label="Skill type"
+                        className="cv-input cv-select cv-skill-builder__type"
+                        value={skillIsRequired ? 'required' : 'preferred'}
+                        onChange={(e) => setSkillIsRequired(e.target.value === 'required')}
+                      >
+                        <option value="required">Required</option>
+                        <option value="preferred">Preferred</option>
+                      </select>
+                      <select
+                        aria-label="Importance weight"
+                        className="cv-input cv-select cv-skill-builder__weight"
+                        value={skillImportanceWeight}
+                        onChange={(e) => setSkillImportanceWeight(Number(e.target.value))}
+                      >
+                        {IMPORTANCE_WEIGHT_OPTIONS.map((opt) => (
+                          <option key={opt.value} value={opt.value}>
+                            {opt.label}
+                          </option>
+                        ))}
+                      </select>
+                      <button
+                        type="button"
+                        className="cv-btn cv-btn--preview cv-skill-builder__add"
+                        onClick={handleAddSkill}
+                      >
+                        <Plus size={15} />
+                        <span>Add Skill</span>
+                      </button>
+                    </div>
+                    {skillError && (
+                      <div className="cv-inline-alert cv-inline-alert--compact" role="alert">
+                        <AlertCircle size={15} />
+                        <span>{skillError}</span>
+                      </div>
+                    )}
                     <span className="cv-field-hint">
-                      Add key technical and soft skills the ideal candidate should have.
+                      Set importance weights from 1 (Nice to have) to 5 (Critical). Duplicates are prevented.
                     </span>
+                  </div>
+
+                  {/* Dynamic skills list/table */}
+                  <div className="cv-field">
+                    <div className="cv-skills-table-header">
+                      <span className="cv-label">
+                        Configured Skills ({skills.length})
+                      </span>
+                    </div>
+                    {skills.length === 0 ? (
+                      <div className="cv-skills-empty">
+                        No skills added yet. Click a suggestion above or type a skill and click Add Skill.
+                      </div>
+                    ) : (
+                      <div className="cv-skills-table-wrap">
+                        <table className="cv-skills-table">
+                          <thead>
+                            <tr>
+                              <th>Skill Name</th>
+                              <th>Type</th>
+                              <th>Importance Weight</th>
+                              <th aria-label="Remove skill" />
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {skills.map((skill) => (
+                              <tr key={skill.name}>
+                                <td className="cv-skills-table__name">{skill.name}</td>
+                                <td>
+                                  <span
+                                    className={`cv-skill-badge ${
+                                      skill.is_required
+                                        ? 'cv-skill-badge--required'
+                                        : 'cv-skill-badge--preferred'
+                                    }`}
+                                  >
+                                    {skill.is_required ? 'Required' : 'Preferred'}
+                                  </span>
+                                </td>
+                                <td>
+                                  <span className="cv-skill-weight-pill">
+                                    Weight: {skill.importance_weight} / 5
+                                  </span>
+                                </td>
+                                <td className="cv-skills-table__action">
+                                  <button
+                                    type="button"
+                                    className="cv-skill-remove-btn"
+                                    onClick={() => handleRemoveSkill(skill.name)}
+                                    aria-label={`Remove ${skill.name}`}
+                                    title={`Remove ${skill.name}`}
+                                  >
+                                    <Trash2 size={15} />
+                                  </button>
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    )}
                   </div>
 
                   <div className="cv-field">
@@ -807,6 +1195,220 @@ function CreateVacancyPage() {
                       onChange={(e) => setQualifications(e.target.value)}
                       placeholder="e.g. Bachelor's degree in CS, 3+ years experience…"
                     />
+                  </div>
+                </div>
+              </section>
+
+              {/* Card 3 — Experience, Education & Project/Certification Requirements */}
+              <section className="cv-card">
+                <div className="cv-card__header">
+                  <div className="cv-card__icon cv-card__icon--gold">
+                    <GraduationCap size={18} />
+                  </div>
+                  <div>
+                    <h2 className="cv-card__title">
+                      Experience, Education &amp; Project/Certification Requirements
+                    </h2>
+                    <p className="cv-card__subtitle">
+                      Structured criteria used by the AI ranking engine
+                    </p>
+                  </div>
+                </div>
+
+                <div className="cv-card__body">
+                  <div className="cv-grid-2">
+                    <div className="cv-field">
+                      <label className="cv-label" htmlFor="cv-min-exp-years">
+                        Minimum Experience (Years)
+                      </label>
+                      <input
+                        id="cv-min-exp-years"
+                        type="number"
+                        min="0"
+                        step="0.5"
+                        className="cv-input"
+                        value={minExperienceYears}
+                        onChange={(e) => setMinExperienceYears(e.target.value)}
+                        placeholder="e.g. 3"
+                      />
+                      <span className="cv-field-hint">Set 0 for fresh graduates</span>
+                    </div>
+
+                    <div className="cv-field">
+                      <label className="cv-label" htmlFor="cv-req-edu-level">
+                        Required Education Level
+                      </label>
+                      <select
+                        id="cv-req-edu-level"
+                        className="cv-input cv-select"
+                        value={requiredEducationLevel}
+                        onChange={(e) => setRequiredEducationLevel(e.target.value)}
+                      >
+                        {EDUCATION_LEVEL_OPTIONS.map((lvl) => (
+                          <option key={lvl} value={lvl}>
+                            {lvl}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
+
+                  <div className="cv-field">
+                    <label className="cv-label" htmlFor="cv-req-edu-field">
+                      Required Education Field
+                    </label>
+                    <input
+                      id="cv-req-edu-field"
+                      type="text"
+                      className="cv-input"
+                      value={requiredEducationField}
+                      onChange={(e) => setRequiredEducationField(e.target.value)}
+                      placeholder="e.g., Computer Science"
+                    />
+                  </div>
+
+                  <div className="cv-field">
+                    <label className="cv-label" htmlFor="cv-project-reqs">
+                      Project Requirements
+                    </label>
+                    <input
+                      id="cv-project-reqs"
+                      type="text"
+                      className="cv-input"
+                      value={projectRequirements}
+                      onChange={(e) => setProjectRequirements(e.target.value)}
+                      placeholder="e.g., Microservices, REST APIs, Payment Gateway"
+                    />
+                    <span className="cv-field-hint">
+                      Comma-separated keywords for relevant project experience.
+                    </span>
+                  </div>
+
+                  <div className="cv-field">
+                    <label className="cv-label" htmlFor="cv-cert-reqs">
+                      Certification Requirements
+                    </label>
+                    <input
+                      id="cv-cert-reqs"
+                      type="text"
+                      className="cv-input"
+                      value={certificationRequirements}
+                      onChange={(e) => setCertificationRequirements(e.target.value)}
+                      placeholder="e.g., AWS Certified, Scrum Master, CKA"
+                    />
+                    <span className="cv-field-hint">
+                      Comma-separated certifications expected or preferred for this role.
+                    </span>
+                  </div>
+                </div>
+              </section>
+
+              {/* Card 4 — Configurable Criterion Scoring Weights */}
+              <section className="cv-card">
+                <div className="cv-card__header cv-card__header--between">
+                  <div className="cv-card__header-left">
+                    <div className="cv-card__icon cv-card__icon--info">
+                      <Sliders size={18} />
+                    </div>
+                    <div>
+                      <h2 className="cv-card__title">Configurable Criterion Scoring Weights</h2>
+                      <p className="cv-card__subtitle">
+                        Control how candidate scores are weighted (must total 100%)
+                      </p>
+                    </div>
+                  </div>
+                  <div
+                    className={`cv-weight-total-badge ${
+                      isWeightValid ? 'cv-weight-total-badge--valid' : 'cv-weight-total-badge--invalid'
+                    }`}
+                    role="status"
+                    aria-live="polite"
+                  >
+                    <span>Total: {Number(totalWeight.toFixed(2))}%</span>
+                    <span className="cv-weight-total-badge__sep">·</span>
+                    <span>
+                      {isWeightValid ? '✓ Valid' : '✗ Must Equal 100%'}
+                    </span>
+                  </div>
+                </div>
+
+                <div className="cv-card__body">
+                  <div className="cv-weights-grid">
+                    <div className="cv-field">
+                      <label className="cv-label" htmlFor="cv-weight-skills">
+                        Skill Weight (%)
+                      </label>
+                      <div className="cv-weight-input-wrap">
+                        <input
+                          id="cv-weight-skills"
+                          type="number"
+                          min="0"
+                          max="100"
+                          step="1"
+                          className="cv-input cv-input--pct"
+                          value={skillWeight}
+                          onChange={(e) => setSkillWeight(e.target.value)}
+                        />
+                        <span className="cv-weight-suffix">%</span>
+                      </div>
+                    </div>
+
+                    <div className="cv-field">
+                      <label className="cv-label" htmlFor="cv-weight-education">
+                        Education Weight (%)
+                      </label>
+                      <div className="cv-weight-input-wrap">
+                        <input
+                          id="cv-weight-education"
+                          type="number"
+                          min="0"
+                          max="100"
+                          step="1"
+                          className="cv-input cv-input--pct"
+                          value={educationWeight}
+                          onChange={(e) => setEducationWeight(e.target.value)}
+                        />
+                        <span className="cv-weight-suffix">%</span>
+                      </div>
+                    </div>
+
+                    <div className="cv-field">
+                      <label className="cv-label" htmlFor="cv-weight-experience">
+                        Experience Weight (%)
+                      </label>
+                      <div className="cv-weight-input-wrap">
+                        <input
+                          id="cv-weight-experience"
+                          type="number"
+                          min="0"
+                          max="100"
+                          step="1"
+                          className="cv-input cv-input--pct"
+                          value={experienceWeight}
+                          onChange={(e) => setExperienceWeight(e.target.value)}
+                        />
+                        <span className="cv-weight-suffix">%</span>
+                      </div>
+                    </div>
+
+                    <div className="cv-field">
+                      <label className="cv-label" htmlFor="cv-weight-project">
+                        Project Weight (%)
+                      </label>
+                      <div className="cv-weight-input-wrap">
+                        <input
+                          id="cv-weight-project"
+                          type="number"
+                          min="0"
+                          max="100"
+                          step="1"
+                          className="cv-input cv-input--pct"
+                          value={projectWeight}
+                          onChange={(e) => setProjectWeight(e.target.value)}
+                        />
+                        <span className="cv-weight-suffix">%</span>
+                      </div>
+                    </div>
                   </div>
                 </div>
               </section>
@@ -951,6 +1553,13 @@ function CreateVacancyPage() {
             </aside>
           </div>
 
+          {formError && (
+            <div className="cv-inline-alert" role="alert">
+              <AlertCircle size={18} />
+              <span>{formError}</span>
+            </div>
+          )}
+
           {/* ── Footer action bar ── */}
           <footer className="cv-footer">
             <div className="cv-footer__left">
@@ -964,7 +1573,7 @@ function CreateVacancyPage() {
                 type="button"
                 className="cv-btn cv-btn--discard"
                 onClick={handleDiscardChanges}
-                disabled={isSaving}
+                disabled={isSaving || isSubmitting}
               >
                 <RotateCcw size={15} />
                 <span>Discard Changes</span>
@@ -973,7 +1582,7 @@ function CreateVacancyPage() {
                 type="button"
                 className="cv-btn cv-btn--draft"
                 onClick={handleSaveDraft}
-                disabled={isSaving}
+                disabled={isSaving || isSubmitting}
               >
                 <Save size={15} />
                 <span>{isSaving ? 'Saving Draft…' : 'Save Draft'}</span>
@@ -982,10 +1591,25 @@ function CreateVacancyPage() {
                 type="button"
                 className="cv-btn cv-btn--preview"
                 onClick={handlePreviewVacancy}
-                disabled={isSaving}
+                disabled={isSaving || isSubmitting}
               >
                 <Eye size={15} />
                 <span>Preview Vacancy</span>
+              </button>
+              <button
+                type="button"
+                className="cv-btn cv-btn--submit"
+                onClick={handleSubmitVacancy}
+                disabled={isSubmitting || isSaving || !isWeightValid}
+              >
+                {isSubmitting ? <Check size={15} /> : <Send size={15} />}
+                <span>
+                  {isSubmitting
+                    ? 'Submitting…'
+                    : editingId
+                    ? 'Update Vacancy'
+                    : 'Create Vacancy'}
+                </span>
               </button>
             </div>
           </footer>
