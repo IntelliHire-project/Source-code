@@ -1579,7 +1579,7 @@ function RecruiterInterviewTimeSlotManagementPage() {
   useEffect(() => {
     if (location.state?.editSlot) {
       const slot = location.state.editSlot;
-      setActiveZohoType(location.state.activeZohoType || 'Log');
+      setActiveZohoType(location.state.activeZohoType || 'Google Meet');
       setEditingSlotId(slot.id || 'SLOT-101');
       setShowInlineForm(true);
       setFormData({
@@ -1612,16 +1612,13 @@ function RecruiterInterviewTimeSlotManagementPage() {
     if (type === 'In-Person' || type === 'Physical') {
       selectedMedia = 'In-Person';
       isOnline = false;
-    } else if (type === 'Log') {
-      selectedMedia = 'Log';
-      isOnline = false;
     }
-    const resolvedType = isOnline ? 'Online' : (type === 'Log' ? 'Logged' : 'Physical');
+    const resolvedType = isOnline ? 'Online' : 'Physical';
     const initialDate = panels[0]?.selectedDate || new Date().toISOString().split('T')[0];
     const initialCreds = isOnline
       ? generateMeetingCredentials(selectedMedia)
       : {
-          meetingLocation: type === 'Log' ? 'Past Session Evaluation Log' : 'Executive Boardroom 3B, 2nd Floor, HQ Tower',
+          meetingLocation: 'Executive Boardroom 3B, 2nd Floor, HQ Tower',
           meetingId: '',
           meetingPasscode: '',
         };
@@ -2079,11 +2076,7 @@ function RecruiterInterviewTimeSlotManagementPage() {
       setPositionFilter(formData.jobPosition);
       setCurrentPage(1);
 
-      if (activeZohoType === 'Log') {
-        setToast({ type: 'success', message: 'Interview evaluation record logged successfully!' });
-      } else {
-        setToast({ type: 'success', message: 'Interview slot created successfully!' });
-      }
+      setToast({ type: 'success', message: 'Interview slot created successfully!' });
     }
 
     setFormData(emptyForm);
@@ -2380,16 +2373,12 @@ function RecruiterInterviewTimeSlotManagementPage() {
                       ? `Edit Interview Time Slot #${editingSlotId}`
                       : (activeZohoType === 'In-Person'
                         ? 'Schedule In-person Physical Interview'
-                        : (activeZohoType === 'Log'
-                          ? 'Log Completed / Past Interview Data'
-                          : 'Schedule Online Video Interview'))}
+                        : 'Schedule Online Video Interview')}
                   </h2>
                   <p style={{ fontSize: '0.86rem', color: '#9599A6', margin: '4px 0 0 0' }}>
                     {activeZohoType === 'In-Person'
                       ? 'Set up physical office venue, room location, building access & panel members'
-                      : (activeZohoType === 'Log'
-                        ? 'Log past candidate interview outcome, ratings, and panel evaluation notes'
-                        : 'Configure Google Meet / MS Teams link, panel member emails, and calendar sync')}
+                      : 'Configure Google Meet / MS Teams / Zoom link, panel member emails, and calendar sync'}
                   </p>
                 </div>
                 <button
@@ -2557,12 +2546,10 @@ function RecruiterInterviewTimeSlotManagementPage() {
                   <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '14px' }}>
                     <div>
                       <h4 style={{ margin: 0, fontSize: '0.95rem', fontWeight: 700, color: '#FFFFFF' }}>
-                        {activeZohoType === 'Log' ? '3. CONDUCTED SESSION PANEL & TIME SLOT' : '3. PANEL ASSIGNMENTS & DYNAMIC TIME SLOTS GENERATOR'}
+                        3. PANEL ASSIGNMENTS &amp; DYNAMIC TIME SLOTS GENERATOR
                       </h4>
                       <p style={{ margin: '4px 0 0 0', fontSize: '0.78rem', color: '#9599A6' }}>
-                        {activeZohoType === 'Log'
-                          ? 'Record panel member emails & the completed interview session time'
-                          : 'Set candidate capacity per panel to auto-generate exact time slots & sync panel emails to Google Calendar'}
+                        Set candidate capacity per panel to auto-generate exact time slots &amp; sync panel emails to Google Calendar
                       </p>
                     </div>
                     <button
@@ -3167,14 +3154,12 @@ function RecruiterInterviewTimeSlotManagementPage() {
                 {/* ── Section 4: Mode-Specific Venue / Link Details ── */}
                 <div style={{ padding: '18px', backgroundColor: '#16171F', border: '1px solid #2A2C38', borderRadius: '12px', marginBottom: '18px' }}>
                   <h4 style={{ margin: 0, fontSize: '0.95rem', fontWeight: 700, color: '#FFFFFF' }}>
-                    {activeZohoType === 'Log' ? '4. PAST EVALUATION RATING & RECOMMENDATION' : '4. ADDITIONAL DETAILS & VENUE'}
+                    4. ADDITIONAL DETAILS &amp; VENUE
                   </h4>
                   <p style={{ margin: '4px 0 14px 0', fontSize: '0.78rem', color: '#9599A6' }}>
                     {activeZohoType === 'In-Person'
                       ? 'Specify physical office premises location and candidate entry guidance.'
-                      : (activeZohoType === 'Log'
-                        ? 'Record candidate performance evaluation and hiring committee recommendation.'
-                        : 'Select meeting platform, configure video call links, and provide instructions.')}
+                      : 'Select meeting platform, configure video call links, and provide instructions.'}
                   </p>
                   <div className="form-grid-2">
                     {activeZohoType === 'In-Person' ? (
@@ -3190,32 +3175,6 @@ function RecruiterInterviewTimeSlotManagementPage() {
                           style={{ backgroundColor: '#1E222D', color: '#FFFFFF' }}
                         />
                       </div>
-                    ) : activeZohoType === 'Log' ? (
-                      <>
-                        <div className="form-group">
-                          <label className="form-label" style={{ fontSize: '0.74rem', color: '#9599A6', fontWeight: 600 }}>CANDIDATE EVALUATION RATING</label>
-                          <div className="select-input-wrap">
-                            <select className="form-control" style={{ backgroundColor: '#1E222D', color: '#FFFFFF' }}>
-                              <option value="5">⭐⭐⭐⭐⭐ (5 Stars - Exceptional)</option>
-                              <option value="4">⭐⭐⭐⭐ (4 Stars - Strong Hire)</option>
-                              <option value="3">⭐⭐⭐ (3 Stars - Average / Borderline)</option>
-                              <option value="2">⭐⭐ (2 Stars - Weak Candidate)</option>
-                              <option value="1">⭐ (1 Star - Reject)</option>
-                            </select>
-                          </div>
-                        </div>
-                        <div className="form-group">
-                          <label className="form-label" style={{ fontSize: '0.74rem', color: '#9599A6', fontWeight: 600 }}>FINAL HIRING DECISION RECOMMENDATION</label>
-                          <div className="select-input-wrap">
-                            <select className="form-control" style={{ backgroundColor: '#1E222D', color: '#FFFFFF' }}>
-                              <option value="NEXT_ROUND">✅ Recommended for Next Round</option>
-                              <option value="HIRED">🎉 Direct Hire Recommendation</option>
-                              <option value="HOLD">⏳ Hold / Under Further Review</option>
-                              <option value="REJECTED">❌ Not Recommended / Rejected</option>
-                            </select>
-                          </div>
-                        </div>
-                      </>
                     ) : (
                       <div className="form-group" style={{ gridColumn: 'span 2' }}>
                         {/* Interview Platform Selector */}
@@ -3672,9 +3631,7 @@ function RecruiterInterviewTimeSlotManagementPage() {
                       <label className="form-label" style={{ fontSize: '0.74rem', color: '#9599A6', fontWeight: 600, display: 'block', marginBottom: '6px' }}>
                         {activeZohoType === 'In-Person'
                           ? 'SECURITY & BUILDING INSTRUCTIONS'
-                          : (activeZohoType === 'Log'
-                            ? 'PANEL EVALUATION FEEDBACK NOTES & REMARKS'
-                            : 'ADDITIONAL INSTRUCTIONS')}
+                          : 'ADDITIONAL INSTRUCTIONS'}
                       </label>
                       <textarea
                         name="additionalNotes"
@@ -3682,9 +3639,7 @@ function RecruiterInterviewTimeSlotManagementPage() {
                         placeholder={
                           activeZohoType === 'In-Person'
                             ? 'e.g. Show ID at main reception, visitor pass required at security desk...'
-                            : (activeZohoType === 'Log'
-                              ? 'e.g. Excellent problem solving skills, strong technical depth, clear communication...'
-                              : 'Instructions for panel members or candidates (e.g. Please join 5 mins early, keep webcam enabled)...')
+                            : 'Instructions for panel members or candidates (e.g. Please join 5 mins early, keep webcam enabled)...'
                         }
                         value={formData.additionalNotes}
                         onChange={handleFieldChange}
@@ -3704,17 +3659,16 @@ function RecruiterInterviewTimeSlotManagementPage() {
                     </div>
 
                     {/* Direct System Rescheduling Policy (Configured during Initial Scheduling) */}
-                    {activeZohoType !== 'Log' && (
-                      <div
-                        style={{
-                          gridColumn: 'span 2',
-                          backgroundColor: '#1E222D',
-                          border: '1px solid rgba(107, 140, 255, 0.25)',
-                          borderRadius: '10px',
-                          padding: '14px 16px',
-                          marginTop: '4px',
-                        }}
-                      >
+                    <div
+                      style={{
+                        gridColumn: 'span 2',
+                        backgroundColor: '#1E222D',
+                        border: '1px solid rgba(107, 140, 255, 0.25)',
+                        borderRadius: '10px',
+                        padding: '14px 16px',
+                        marginTop: '4px',
+                      }}
+                    >
                         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '8px', marginBottom: '10px' }}>
                           <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                             <RefreshCw size={15} style={{ color: '#60A5FA' }} />
@@ -3797,13 +3751,12 @@ function RecruiterInterviewTimeSlotManagementPage() {
                             </div>
                           </div>
                         )}
-                      </div>
-                    )}
+                    </div>
                   </div>
                 </div>
 
                 {/* ── Section 5: Auto-Assign Candidates Preview ── */}
-                {!editingSlotId && activeZohoType !== 'Log' && (
+                {!editingSlotId && (
                   <div style={{ padding: '18px', backgroundColor: '#16171F', border: '1px solid #2A2C38', borderRadius: '12px', marginBottom: '18px' }}>
                     <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '12px' }}>
                       <h4 style={{ margin: 0, fontSize: '0.95rem', fontWeight: 700, color: '#FFFFFF' }}>
@@ -4533,9 +4486,7 @@ function RecruiterInterviewTimeSlotManagementPage() {
                 <div className="form-actions-row" style={{ marginTop: '24px', display: 'flex', gap: '12px', alignItems: 'center', flexWrap: 'wrap' }}>
                   <button type="submit" className="btn-primary-accent" style={{ padding: '12px 24px' }}>
                     <span>
-                      {editingSlotId
-                        ? 'Update Interview Slot'
-                        : (activeZohoType === 'Log' ? 'Save Logged Interview' : 'Save & Sync Google Calendar')}
+                      {editingSlotId ? 'Update Interview Slot' : 'Save & Sync Google Calendar'}
                     </span>
                   </button>
                   <button
