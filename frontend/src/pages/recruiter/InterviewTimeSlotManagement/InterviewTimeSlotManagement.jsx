@@ -376,6 +376,18 @@ export const generateValidMeetingUrl = (platform = 'Google Meet') => {
   return generateMeetingCredentials(platform).meetingLocation;
 };
 
+function parseSlotTimeMinutes(slotTimeStr) {
+  if (!slotTimeStr || typeof slotTimeStr !== 'string') return null;
+  const match = slotTimeStr.trim().match(/^(\d{1,2}):(\d{2})\s*(AM|PM)?/i);
+  if (!match) return null;
+  let h = parseInt(match[1], 10);
+  const m = parseInt(match[2], 10);
+  const ampm = match[3] ? match[3].toUpperCase() : '';
+  if (ampm === 'PM' && h < 12) h += 12;
+  if (ampm === 'AM' && h === 12) h = 0;
+  return h * 60 + m;
+}
+
 function isSlotTimeInPast(slotDate, slotTimeStr) {
   if (!slotDate || !slotTimeStr) return false;
   const today = new Date();
@@ -383,18 +395,12 @@ function isSlotTimeInPast(slotDate, slotTimeStr) {
   if (slotDate < todayStr) return true;
   if (slotDate > todayStr) return false;
   const currentMinutes = today.getHours() * 60 + today.getMinutes();
-  let slotMinutes = 0;
-  const match = slotTimeStr.match(/^(\d{1,2}):(\d{2})\s*(AM|PM)?/i);
-  if (match) {
-    let h = parseInt(match[1], 10);
-    const m = parseInt(match[2], 10);
-    const ampm = match[3] ? match[3].toUpperCase() : '';
-    if (ampm === 'PM' && h < 12) h += 12;
-    if (ampm === 'AM' && h === 12) h = 0;
-    slotMinutes = h * 60 + m;
-  }
+  const slotMinutes = parseSlotTimeMinutes(slotTimeStr) ?? 0;
   return slotMinutes <= currentMinutes;
 }
+
+const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const GOOGLE_MEET_URL_PATTERN = /^https:\/\/meet\.google\.com\/([a-z0-9]{3}-[a-z0-9]{4}-[a-z0-9]{3}|new)(\?.*)?$/i;
 
 const emptyForm = {
   jobPosition: defaultVacancy,
@@ -1341,6 +1347,7 @@ function RecruiterInterviewTimeSlotManagementPage() {
   };
 
   const handlePanelEmailChange = (panelId, emailVal) => {
+    if (formError) setFormError('');
     setPanels(prev =>
       prev.map(p => (p.id === panelId ? { ...p, emails: emailVal } : p))
     );
@@ -1353,6 +1360,7 @@ function RecruiterInterviewTimeSlotManagementPage() {
   };
 
   const handleSlotTimeChange = (panelId, slotId, field, val) => {
+    if (formError) setFormError('');
     setPanels(prev => {
       const next = prev.map(p => {
         if (p.id !== panelId) return p;
@@ -1592,6 +1600,7 @@ function RecruiterInterviewTimeSlotManagementPage() {
 
   const handleFieldChange = event => {
     const { name, value } = event.target;
+    if (formError) setFormError('');
     setFormData(current => ({ ...current, [name]: value }));
   };
 
@@ -1751,33 +1760,87 @@ function RecruiterInterviewTimeSlotManagementPage() {
     }, 100);
   };
 
+  const validateFormSubmission = ({ effectiveDate, currentSlotInterviewType }) => {
+    if (!effectiveDate) {
+      return 'Interview date is required.';
+    }
+
+    const emailSources = editingSlotId
+      ? [{ name: panels[0]?.name || 'Panel', emails: formData.panelEmails || panels[0]?.emails || '' }]
+      : panels;
+
+    for (const panel of emailSources) {
+      const parsedEmails = String(panel.emails || '')
+        .split(',')
+        .map((email) => email.trim())
+        .filter(Boolean);
+      if (parsedEmails.length === 0) {
+        return `At least one panel member email is required for ${panel.name || 'each panel'}.`;
+      }
+      const invalidEmail = parsedEmails.find((email) => !EMAIL_PATTERN.test(email));
+      if (invalidEmail) {
+        return `Invalid panel member email "${invalidEmail}" in ${panel.name || 'panel'}.`;
+      }
+    }
+
+    const trimmedLocation = String(formData.meetingLocation || '').trim();
+    const isPhysical = currentSlotInterviewType === 'Physical' || formData.interviewMedia === 'In-Person';
+    if (isPhysical) {
+      if (trimmedLocation.length < 3) {
+        return 'Physical office venue and room location is required.';
+      }
+    } else {
+      if (!/^https?:\/\/\S+$/i.test(trimmedLocation)) {
+        return 'A valid video meeting URL starting with https:// or http:// is required.';
+      }
+      if ((formData.interviewMedia || 'Google Meet') === 'Google Meet' && !GOOGLE_MEET_URL_PATTERN.test(trimmedLocation)) {
+        return 'Please enter a valid Google Meet link (e.g. https://meet.google.com/abc-defg-hij).';
+      }
+    }
+
+    if (editingSlotId) {
+      const editStart = parseSlotTimeMinutes(formData.startTime);
+      const editEnd = parseSlotTimeMinutes(formData.endTime);
+      if (editStart !== null && editEnd !== null && editEnd <= editStart) {
+        return 'End time must be later than start time.';
+      }
+      return '';
+    }
+
+    for (const p of panels) {
+      for (const s of (p.slots || [])) {
+        const startMins = parseSlotTimeMinutes(s.startTime);
+        const endMins = parseSlotTimeMinutes(s.endTime);
+        if (startMins !== null && endMins !== null && endMins <= startMins) {
+          return `End time must be later than start time in ${p.name || 'panel'}.`;
+        }
+        const avail = checkSlotAvailability(p, s);
+        if (avail.status === 'CONFLICT') {
+          return `Cannot save: ${avail.message}`;
+        }
+      }
+    }
+
+    return '';
+  };
+
   const handleSubmit = event => {
     event.preventDefault();
     setFormError('');
 
     const effectiveDate = formData.interviewDate || panels[0]?.selectedDate || new Date().toISOString().split('T')[0];
-
-    if (!effectiveDate) {
-      setToast({ type: 'error', message: 'Interview date is required.' });
-      setFormError('Interview date is required.');
-      return;
-    }
-
-    const formattedDate = formatDate(effectiveDate);
+    const formattedDate = effectiveDate ? formatDate(effectiveDate) : '';
     const roundSummary = roundTypes.join(', ');
-
     const currentSlotInterviewType = formData.interviewType || (formData.interviewMedia === 'In-Person' || activeZohoType === 'In-Person' ? 'Physical' : 'Online');
 
-    // Mandatory Panel Member Availability Check before assignment/creation
-    for (const p of panels) {
-      for (const s of (p.slots || [])) {
-        const avail = checkSlotAvailability(p, s);
-        if (avail.status === 'CONFLICT') {
-          setToast({ type: 'error', message: `Cannot save: ${avail.message}` });
-          setFormError(`Cannot save: ${avail.message}`);
-          return;
-        }
-      }
+    const validationError = validateFormSubmission({
+      effectiveDate,
+      currentSlotInterviewType,
+    });
+    if (validationError) {
+      setToast({ type: 'error', message: validationError });
+      setFormError(validationError);
+      return;
     }
 
     if (editingSlotId) {
@@ -4368,6 +4431,29 @@ function RecruiterInterviewTimeSlotManagementPage() {
                         )}
                       </div>
                     )}
+                  </div>
+                )}
+
+                {formError && (
+                  <div
+                    role="alert"
+                    className="slot-form-error-banner"
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: '8px',
+                      padding: '10px 14px',
+                      marginTop: '16px',
+                      borderRadius: '8px',
+                      backgroundColor: 'rgba(239, 68, 68, 0.12)',
+                      border: '1px solid rgba(239, 68, 68, 0.35)',
+                      color: '#FCA5A5',
+                      fontSize: '0.84rem',
+                      fontWeight: 600,
+                    }}
+                  >
+                    <AlertCircle size={16} style={{ color: '#EF4444', flexShrink: 0 }} />
+                    <span>{formError}</span>
                   </div>
                 )}
 
