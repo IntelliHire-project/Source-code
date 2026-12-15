@@ -52,6 +52,7 @@ const {
   saveSessionProgressHandler,
   getSessionResponsesHandler,
   captureSessionResponseHandler,
+  saveInterviewResponsesHandler,
   clearSessionResponseHandler,
   getSessionTimerHandler,
   updateSessionTimerHandler,
@@ -151,6 +152,8 @@ router.patch('/sessions/:id', optionalAuth, validateUserRoleAccess, validateUpda
 router.delete('/sessions/:id', optionalAuth, validateUserRoleAccess, deleteInterviewSessionHandler);
 router.get('/sessions/:id/responses', optionalAuth, validateUserRoleAccess, getSessionResponsesHandler);
 router.post('/sessions/:id/responses', optionalAuth, validateUserRoleAccess, validateCaptureResponse, captureSessionResponseHandler);
+router.put('/sessions/:id/responses', optionalAuth, validateUserRoleAccess, validateCaptureResponse, saveInterviewResponsesHandler);
+router.post('/sessions/:id/responses/save', optionalAuth, validateUserRoleAccess, validateCaptureResponse, saveInterviewResponsesHandler);
 router.put('/sessions/:id/responses/:questionIndex', optionalAuth, validateUserRoleAccess, validateCaptureResponse, captureSessionResponseHandler);
 router.patch('/sessions/:id/responses/:questionIndex', optionalAuth, validateUserRoleAccess, validateCaptureResponse, captureSessionResponseHandler);
 router.delete('/sessions/:id/responses/:questionIndex', optionalAuth, validateUserRoleAccess, validateQuestionIndexParam, clearSessionResponseHandler);

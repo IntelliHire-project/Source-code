@@ -6,6 +6,7 @@ const {
   replaceSessionQuestions,
   appendSessionTurn,
   captureSessionResponse,
+  saveInterviewResponses,
   clearSessionQuestionResponse,
   syncSessionTimer,
   completeInterviewSession,
@@ -13,11 +14,13 @@ const {
   deleteInterviewSession,
   assertSessionAccess,
 } = require('../models/mockInterviewSessionModel');
+const { findResponsesBySessionId } = require('../models/mockInterviewResponseModel');
 const {
   findJobDescriptionById,
   findLatestJobDescription,
 } = require('../models/mockInterviewJobDescriptionModel');
 const { getSelectedRole } = require('../models/mockInterviewRoleModel');
+const { recordAuditEvent } = require('../models/auditLogModel');
 const { createMockInterviewAgent } = require('../services/mockInterviewAgentService');
 const {
   generateQuestionsFromJobDescription,
@@ -63,6 +66,258 @@ const handleSessionError = (res, error, fallbackMessage) => {
   console.error(`${fallbackMessage}:`, error);
   const statusCode = error.statusCode || error.status || 500;
   return errorResponse(res, error.message || fallbackMessage, statusCode);
+};
+
+const resolveAuditActor = (req, session = null, fallbackName = 'Candidate') => {
+  if (req?.user) {
+    return {
+      userId: req.user.id,
+      name: req.user.fullName || session?.candidateName || fallbackName,
+      email: req.user.email || null,
+      role: req.user.role || 'candidate',
+    };
+  }
+  return {
+    userId: session?.userId ?? null,
+    name: session?.candidateName || fallbackName,
+    email: null,
+    role: session?.userId ? 'candidate' : 'anonymous',
+  };
+};
+
+/**
+ * Records a canonical MOCK_INTERVIEW_SESSION_STARTED audit event for interview start
+ * attempts (both successful starts and failures) without blocking the primary flow.
+ */
+const recordInterviewStartAuditEvent = async ({
+  req,
+  session = null,
+  candidateName = 'Candidate',
+  generationSource = null,
+  status = 'success',
+  errorMessage = null,
+}) => {
+  try {
+    const isFailure = status === 'failure';
+    const actor = resolveAuditActor(req, session, candidateName);
+
+    const targetLabel = session
+      ? `${session.sessionCode || `#${session.id}`} - ${session.roleTitle}`
+      : req?.body?.roleTitle || req?.body?.roleId || 'Mock Interview Session';
+
+    const questionCount = Array.isArray(session?.questions) ? session.questions.length : 0;
+
+    return await recordAuditEvent({
+      eventType: 'MOCK_INTERVIEW_SESSION_STARTED',
+      req,
+      actor,
+      status: isFailure ? 'failure' : 'success',
+      severity: isFailure ? 'medium' : 'info',
+      target: {
+        type: 'mock_interview_session',
+        id: session ? String(session.id) : null,
+        label: targetLabel,
+      },
+      description: isFailure
+        ? `${actor.name} failed to start mock interview session (${targetLabel}): ${errorMessage || 'Unknown error'}`
+        : `${actor.name} started ${session.interviewMode} mock interview session (${session.sessionCode || session.id}) for ${session.roleTitle}.`,
+      changes: session
+        ? {
+            before: null,
+            after: {
+              status: session.status,
+              interviewMode: session.interviewMode,
+              persona: session.persona,
+              questionCount,
+              timeLimitSeconds: session.timeLimitSeconds,
+            },
+            fields: ['status', 'interviewMode', 'persona', 'questions', 'timeLimitSeconds'],
+          }
+        : {},
+      metadata: session
+        ? {
+            sessionId: session.id,
+            sessionCode: session.sessionCode,
+            roleId: session.roleId,
+            roleTitle: session.roleTitle,
+            category: session.category,
+            interviewMode: session.interviewMode,
+            persona: session.persona,
+            focusType: session.focusType,
+            difficulty: session.difficulty,
+            questionCount,
+            generationSource,
+            timeLimitSeconds: session.timeLimitSeconds,
+            startedAt: session.startedAt,
+          }
+        : {
+            roleId: req?.body?.roleId || null,
+            roleTitle: req?.body?.roleTitle || null,
+            interviewMode: req?.body?.interviewMode || 'text',
+            persona: req?.body?.persona || 'balanced',
+            errorMessage: errorMessage || null,
+          },
+    });
+  } catch (auditError) {
+    console.warn('Failed to record interview start audit event:', auditError.message);
+    return null;
+  }
+};
+
+/**
+ * Records a canonical MOCK_INTERVIEW_RESPONSE_SAVED or MOCK_INTERVIEW_RESPONSE_SUBMITTED
+ * audit event when candidate interview responses are saved, captured, cleared, or submitted.
+ */
+const recordInterviewResponseSavedAuditEvent = async ({
+  req,
+  session,
+  eventType = 'MOCK_INTERVIEW_RESPONSE_SAVED',
+  questionIndex = null,
+  captureAction = 'save',
+  savedCount = null,
+  wordCount = null,
+  timeSpentSeconds = null,
+  agentAction = null,
+  answerScore = null,
+  status = 'success',
+  errorMessage = null,
+}) => {
+  try {
+    if (!session && status !== 'failure') return null;
+    const isFailure = status === 'failure';
+    const actor = resolveAuditActor(req, session);
+    const qIdx =
+      questionIndex !== null && questionIndex !== undefined ? Number(questionIndex) : null;
+    const qLabel =
+      qIdx !== null
+        ? `Q${qIdx + 1}`
+        : `${savedCount ?? session?.responseSummary?.answeredCount ?? 0} response(s)`;
+    const sessionLabel = session?.sessionCode || session?.id || req?.params?.id || 'unknown';
+
+    return await recordAuditEvent({
+      eventType,
+      req,
+      actor,
+      status: isFailure ? 'failure' : 'success',
+      severity: isFailure ? 'medium' : 'info',
+      target: {
+        type: 'mock_interview_response',
+        id: session ? String(session.id) : req?.params?.id ? String(req.params.id) : null,
+        label: `${sessionLabel} (${qLabel})`,
+      },
+      description: isFailure
+        ? `${actor.name} failed to record interview response (${qLabel}) for session ${sessionLabel}: ${errorMessage || 'Unknown error'}`
+        : `${actor.name} ${eventType === 'MOCK_INTERVIEW_RESPONSE_SUBMITTED' ? 'submitted' : 'saved'} interview response (${qLabel}) for session ${sessionLabel}.`,
+      metadata: {
+        sessionId: session?.id ?? null,
+        sessionCode: session?.sessionCode ?? null,
+        questionIndex: qIdx,
+        captureAction,
+        wordCount:
+          wordCount !== null && wordCount !== undefined
+            ? Number(wordCount)
+            : qIdx !== null
+              ? session?.responseRecords?.[String(qIdx)]?.wordCount ?? null
+              : null,
+        timeSpentSeconds:
+          timeSpentSeconds !== null && timeSpentSeconds !== undefined
+            ? Number(timeSpentSeconds)
+            : qIdx !== null
+              ? session?.responseRecords?.[String(qIdx)]?.timeSpentSeconds ?? null
+              : null,
+        agentAction: agentAction || null,
+        answerScore: answerScore !== null && answerScore !== undefined ? Number(answerScore) : null,
+        answeredCount: session?.responseSummary?.answeredCount ?? 0,
+        totalQuestions: session?.responseSummary?.totalQuestions ?? 0,
+        totalWords: session?.responseSummary?.totalWords ?? 0,
+        durationSeconds: session?.durationSeconds ?? 0,
+        ...(errorMessage ? { errorMessage } : {}),
+      },
+    });
+  } catch (auditError) {
+    console.warn('Failed to record interview response audit event:', auditError.message);
+    return null;
+  }
+};
+
+/**
+ * Records a canonical MOCK_INTERVIEW_SESSION_COMPLETED or MOCK_INTERVIEW_SESSION_ABANDONED
+ * audit event when an interview session finishes or ends early.
+ */
+const recordInterviewCompletionAuditEvent = async ({
+  req,
+  session = null,
+  previousStatus = 'in_progress',
+  eventType = 'MOCK_INTERVIEW_SESSION_COMPLETED',
+  evaluation = null,
+  status = null,
+  errorMessage = null,
+}) => {
+  try {
+    const isAbandoned = eventType === 'MOCK_INTERVIEW_SESSION_ABANDONED';
+    const isFailure = status === 'failure';
+    const actor = resolveAuditActor(req, session);
+    const targetId = session ? String(session.id) : req?.params?.id ? String(req.params.id) : null;
+    const targetLabel = session
+      ? `${session.sessionCode || `#${session.id}`} - ${session.roleTitle}`
+      : `Session ${targetId || 'unknown'}`;
+
+    const resolvedStatus = isFailure
+      ? 'failure'
+      : status || (isAbandoned ? 'warning' : 'success');
+    const resolvedSeverity = isFailure ? 'medium' : isAbandoned ? 'low' : 'info';
+
+    return await recordAuditEvent({
+      eventType,
+      req,
+      actor,
+      status: resolvedStatus,
+      severity: resolvedSeverity,
+      target: {
+        type: 'mock_interview_session',
+        id: targetId,
+        label: targetLabel,
+      },
+      description: isFailure
+        ? `${actor.name} failed to ${isAbandoned ? 'end' : 'complete'} mock interview session (${targetLabel}): ${errorMessage || 'Unknown error'}`
+        : isAbandoned
+          ? `${actor.name} ended mock interview session early (${targetLabel}) at question ${(session?.currentQuestionIndex ?? 0) + 1}.`
+          : `${actor.name} completed mock interview session (${targetLabel}) with score ${session?.overallScore ?? evaluation?.overallScore ?? 'N/A'}.`,
+      changes: session
+        ? {
+            before: { status: previousStatus },
+            after: {
+              status: session.status,
+              overallScore: session.overallScore ?? null,
+              answeredCount: session.responseSummary?.answeredCount ?? 0,
+              completedAt: session.completedAt || null,
+            },
+            fields: isAbandoned
+              ? ['status', 'durationSeconds', 'currentQuestionIndex']
+              : ['status', 'overallScore', 'evaluation', 'completedAt'],
+          }
+        : {},
+      metadata: {
+        sessionId: session?.id ?? null,
+        sessionCode: session?.sessionCode ?? null,
+        roleId: session?.roleId ?? null,
+        roleTitle: session?.roleTitle ?? null,
+        interviewMode: session?.interviewMode ?? null,
+        durationSeconds: session?.durationSeconds ?? req?.body?.durationSeconds ?? 0,
+        currentQuestionIndex: session?.currentQuestionIndex ?? null,
+        answeredCount: session?.responseSummary?.answeredCount ?? 0,
+        totalQuestions: session?.responseSummary?.totalQuestions ?? 0,
+        totalWords: session?.responseSummary?.totalWords ?? 0,
+        overallScore: session?.overallScore ?? evaluation?.overallScore ?? null,
+        evaluationSource: evaluation?.source || null,
+        completedAt: session?.completedAt || null,
+        ...(errorMessage ? { errorMessage } : {}),
+      },
+    });
+  } catch (auditError) {
+    console.warn('Failed to record interview completion audit event:', auditError.message);
+    return null;
+  }
 };
 
 /**
@@ -230,6 +485,14 @@ const startInterviewSessionHandler = async (req, res) => {
       req.user
     );
 
+    const auditEvent = await recordInterviewStartAuditEvent({
+      req,
+      session,
+      candidateName,
+      generationSource,
+      status: 'success',
+    });
+
     return successResponse(
       res,
       'Mock interview session started successfully.',
@@ -238,10 +501,20 @@ const startInterviewSessionHandler = async (req, res) => {
         opening,
         generationSource,
         agentProfile: agent.getConfiguration(),
+        ...(auditEvent?.eventId ? { auditEventId: auditEvent.eventId } : {}),
       },
       201
     );
   } catch (error) {
+    await recordInterviewStartAuditEvent({
+      req,
+      candidateName:
+        (req.body?.candidateName && String(req.body.candidateName).trim()) ||
+        (req.user && req.user.fullName) ||
+        'Candidate',
+      status: 'failure',
+      errorMessage: error.message,
+    });
     return handleSessionError(res, error, 'Failed to start mock interview session');
   }
 };
@@ -311,6 +584,15 @@ const saveSessionProgressHandler = async (req, res) => {
     }
 
     const session = await updateInterviewSession(id, req.body || {}, req.user);
+    if (req.body?.responses || req.body?.responseRecords) {
+      await recordInterviewResponseSavedAuditEvent({
+        req,
+        session,
+        questionIndex: req.body?.currentQuestionIndex ?? null,
+        captureAction: 'autosave',
+        savedCount: Object.keys(req.body?.responses || req.body?.responseRecords || {}).length,
+      });
+    }
     return successResponse(res, 'Mock interview session progress saved.', { session });
   } catch (error) {
     return handleSessionError(res, error, 'Failed to save mock interview session progress');
@@ -380,12 +662,33 @@ const submitSessionTurnHandler = async (req, res) => {
       req.user
     );
 
+    const auditEvent = await recordInterviewResponseSavedAuditEvent({
+      req,
+      session: updatedSession,
+      eventType: 'MOCK_INTERVIEW_RESPONSE_SUBMITTED',
+      questionIndex,
+      captureAction: 'turn_submit',
+      timeSpentSeconds,
+      agentAction: agentResponse?.action || null,
+      answerScore: answerEvaluation?.score ?? null,
+    });
+
     return successResponse(res, 'Interview turn processed successfully.', {
       session: updatedSession,
       agentResponse,
       answerEvaluation,
+      ...(auditEvent?.eventId ? { auditEventId: auditEvent.eventId } : {}),
     });
   } catch (error) {
+    await recordInterviewResponseSavedAuditEvent({
+      req,
+      session: null,
+      eventType: 'MOCK_INTERVIEW_RESPONSE_SUBMITTED',
+      questionIndex: req.body?.questionIndex ?? null,
+      captureAction: 'turn_submit',
+      status: 'failure',
+      errorMessage: error.message,
+    });
     return handleSessionError(res, error, 'Failed to process interview turn');
   }
 };
@@ -471,11 +774,40 @@ const completeInterviewSessionHandler = async (req, res) => {
       req.user
     );
 
+    if (
+      (req.body?.responses && Object.keys(req.body.responses).length > 0) ||
+      (req.body?.responseRecords && Object.keys(req.body.responseRecords).length > 0)
+    ) {
+      await recordInterviewResponseSavedAuditEvent({
+        req,
+        session: completedSession,
+        eventType: 'MOCK_INTERVIEW_RESPONSE_SUBMITTED',
+        captureAction: 'final_submit',
+        savedCount: completedSession.responseSummary?.answeredCount ?? 0,
+      });
+    }
+
+    const auditEvent = await recordInterviewCompletionAuditEvent({
+      req,
+      session: completedSession,
+      previousStatus: session.status,
+      eventType: 'MOCK_INTERVIEW_SESSION_COMPLETED',
+      evaluation,
+      status: 'success',
+    });
+
     return successResponse(res, 'Mock interview session completed and evaluated.', {
       session: completedSession,
       evaluation,
+      ...(auditEvent?.eventId ? { auditEventId: auditEvent.eventId } : {}),
     });
   } catch (error) {
+    await recordInterviewCompletionAuditEvent({
+      req,
+      eventType: 'MOCK_INTERVIEW_SESSION_COMPLETED',
+      status: 'failure',
+      errorMessage: error.message,
+    });
     return handleSessionError(res, error, 'Failed to complete mock interview session');
   }
 };
@@ -488,8 +820,26 @@ const abandonInterviewSessionHandler = async (req, res) => {
   try {
     const { id } = req.params;
     const session = await abandonInterviewSession(id, req.body || {}, req.user);
-    return successResponse(res, 'Mock interview session ended.', { session });
+
+    const auditEvent = await recordInterviewCompletionAuditEvent({
+      req,
+      session,
+      previousStatus: 'in_progress',
+      eventType: 'MOCK_INTERVIEW_SESSION_ABANDONED',
+      status: 'warning',
+    });
+
+    return successResponse(res, 'Mock interview session ended.', {
+      session,
+      ...(auditEvent?.eventId ? { auditEventId: auditEvent.eventId } : {}),
+    });
   } catch (error) {
+    await recordInterviewCompletionAuditEvent({
+      req,
+      eventType: 'MOCK_INTERVIEW_SESSION_ABANDONED',
+      status: 'failure',
+      errorMessage: error.message,
+    });
     return handleSessionError(res, error, 'Failed to end mock interview session');
   }
 };
@@ -614,6 +964,7 @@ const getSessionResponsesHandler = async (req, res) => {
     const { id } = req.params;
     const session = await findInterviewSessionById(id);
     assertSessionAccess(session, req.user, 'view');
+    const savedResponses = await findResponsesBySessionId(session.id).catch(() => []);
 
     return successResponse(res, 'Session responses retrieved successfully.', {
       sessionId: session.id,
@@ -622,6 +973,7 @@ const getSessionResponsesHandler = async (req, res) => {
       currentQuestionIndex: session.currentQuestionIndex,
       responses: session.responses || {},
       responseRecords: session.responseRecords || {},
+      savedResponses,
       responseSummary: session.responseSummary || null,
     });
   } catch (error) {
@@ -639,25 +991,73 @@ const captureSessionResponseHandler = async (req, res) => {
   try {
     const { id } = req.params;
     const body = req.body || {};
+    const targetQuestionIndex =
+      req.params?.questionIndex !== undefined
+        ? Number(req.params.questionIndex)
+        : body.questionIndex;
+
     const result = await captureSessionResponse(
       id,
       {
         ...body,
-        questionIndex:
-          req.params?.questionIndex !== undefined
-            ? Number(req.params.questionIndex)
-            : body.questionIndex,
+        questionIndex: targetQuestionIndex,
       },
       req.user
     );
 
+    const resolvedAction = body.captureAction || 'capture';
+    if (resolvedAction !== 'draft') {
+      await recordInterviewResponseSavedAuditEvent({
+        req,
+        session: result.session,
+        eventType:
+          resolvedAction === 'submit'
+            ? 'MOCK_INTERVIEW_RESPONSE_SUBMITTED'
+            : 'MOCK_INTERVIEW_RESPONSE_SAVED',
+        questionIndex: targetQuestionIndex ?? result.session.currentQuestionIndex,
+        captureAction: resolvedAction,
+      });
+    }
+
     return successResponse(res, 'Interview response captured successfully.', {
       session: result.session,
       capturedRecord: result.capturedRecord,
+      savedResponses: result.savedResponses || [],
       responseSummary: result.responseSummary,
     });
   } catch (error) {
     return handleSessionError(res, error, 'Failed to capture interview response');
+  }
+};
+
+/**
+ * Saves one or more candidate interview responses to both the session and
+ * normalized mock_interview_responses persistence store.
+ * PUT /api/mock-interviews/sessions/:id/responses
+ * POST /api/mock-interviews/sessions/:id/responses/save
+ */
+const saveInterviewResponsesHandler = async (req, res) => {
+  try {
+    const { id } = req.params;
+    const body = req.body || {};
+    const result = await saveInterviewResponses(id, body, req.user);
+
+    const auditEvent = await recordInterviewResponseSavedAuditEvent({
+      req,
+      session: result.session,
+      questionIndex: body.questionIndex !== undefined ? Number(body.questionIndex) : null,
+      captureAction: body.captureAction || 'save',
+      savedCount: result.savedResponses?.length ?? null,
+    });
+
+    return successResponse(res, 'Interview responses saved successfully.', {
+      session: result.session,
+      savedResponses: result.savedResponses,
+      responseSummary: result.responseSummary,
+      ...(auditEvent?.eventId ? { auditEventId: auditEvent.eventId } : {}),
+    });
+  } catch (error) {
+    return handleSessionError(res, error, 'Failed to save interview responses');
   }
 };
 
@@ -669,6 +1069,13 @@ const clearSessionResponseHandler = async (req, res) => {
   try {
     const { id, questionIndex } = req.params;
     const result = await clearSessionQuestionResponse(id, Number(questionIndex), req.user);
+
+    await recordInterviewResponseSavedAuditEvent({
+      req,
+      session: result.session,
+      questionIndex: Number(questionIndex),
+      captureAction: 'clear',
+    });
 
     return successResponse(res, 'Interview response cleared successfully.', {
       session: result.session,
@@ -744,6 +1151,7 @@ module.exports = {
   saveSessionProgressHandler,
   getSessionResponsesHandler,
   captureSessionResponseHandler,
+  saveInterviewResponsesHandler,
   clearSessionResponseHandler,
   getSessionTimerHandler,
   updateSessionTimerHandler,
