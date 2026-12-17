@@ -661,6 +661,7 @@ function AssessmentsTab() {
   const [inviteLinkCopied, setInviteLinkCopied] = useState(false);
 
   const [customVacancy, setCustomVacancy] = useState('');
+  const [wizardErrors, setWizardErrors] = useState({});
 
   const [form, setForm] = useState({
     title: '', vacancy: '', duration: 90, passing: 70,
@@ -794,6 +795,7 @@ function AssessmentsTab() {
   const openWizard = () => {
     setWizardStep(1);
     setCustomVacancy('');
+    setWizardErrors({});
     setForm({
       title: '', vacancy: '', duration: 90, passing: 70,
       autoSend: false, randomize: false, blockCopyPaste: false,
@@ -805,6 +807,48 @@ function AssessmentsTab() {
     });
     setSelectedQs([]);
     setWizardOpen(true);
+  };
+
+  const clearWizardError = (field) => {
+    setWizardErrors(prev => {
+      if (!prev[field]) return prev;
+      const next = { ...prev };
+      delete next[field];
+      return next;
+    });
+  };
+
+  const validateWizardStep1 = () => {
+    const nextErrors = {};
+    if (!form.vacancy || !String(form.vacancy).trim()) {
+      nextErrors.vacancy = 'Please select a target job vacancy.';
+    } else if (form.vacancy === 'Other' && !customVacancy.trim()) {
+      nextErrors.customVacancy = 'Please enter a custom vacancy or role name.';
+    }
+
+    if (!form.title.trim()) {
+      nextErrors.title = 'Please enter an assessment title.';
+    }
+
+    const durationNum = Number(form.duration);
+    if (form.duration === '' || form.duration == null || Number.isNaN(durationNum) || durationNum < 10 || durationNum > 300) {
+      nextErrors.duration = 'Time limit must be between 10 and 300 minutes.';
+    }
+
+    const passingNum = Number(form.passing);
+    if (form.passing === '' || form.passing == null || Number.isNaN(passingNum) || passingNum < 1 || passingNum > 100) {
+      nextErrors.passing = 'Passing threshold must be between 1% and 100%.';
+    }
+
+    setWizardErrors(nextErrors);
+    return Object.keys(nextErrors).length === 0;
+  };
+
+  const handleWizardNextStep = () => {
+    if (wizardStep === 1 && !validateWizardStep1()) {
+      return;
+    }
+    setWizardStep(prev => prev + 1);
   };
 
   const publishAssessment = async () => {
@@ -950,9 +994,17 @@ function AssessmentsTab() {
             <div className="am-modal__body">
               {wizardStep === 1 && (
                 <div className="am-form-grid am-form-grid--wide">
-                  <label className="am-form-label" style={{ gridColumn: '1/-1' }}>Target Job Vacancy
+                  {Object.keys(wizardErrors).length > 0 && (
+                    <div className="am-wizard-error-banner" role="alert" style={{ gridColumn: '1/-1' }}>
+                      <AlertCircle size={15} />
+                      <span>Please fill in all required fields before proceeding to Step 2.</span>
+                    </div>
+                  )}
+
+                  <label className="am-form-label" style={{ gridColumn: '1/-1' }}>
+                    <span>Target Job Vacancy <span className="am-required">*</span></span>
                     <select
-                      className="am-form-input"
+                      className={`am-form-input ${wizardErrors.vacancy ? 'is-error' : ''}`}
                       value={form.vacancy}
                       onChange={e => {
                         const val = e.target.value;
@@ -960,6 +1012,10 @@ function AssessmentsTab() {
                           ...prev,
                           vacancy: val,
                         }));
+                        clearWizardError('vacancy');
+                        if (val !== 'Other') {
+                          clearWizardError('customVacancy');
+                        }
                       }}
                     >
                       <option value="">— Select a published vacancy —</option>
@@ -970,24 +1026,35 @@ function AssessmentsTab() {
                       <option>Java Backend Developer</option>
                       <option value="Other">Other (Custom vacancy / role...)</option>
                     </select>
+                    {wizardErrors.vacancy && (
+                      <span className="am-field-error"><AlertCircle size={12} /> {wizardErrors.vacancy}</span>
+                    )}
                   </label>
 
                   {form.vacancy === 'Other' && (
                     <label className="am-form-label" style={{ gridColumn: '1/-1' }}>
-                      Custom Vacancy / Role Name *
+                      <span>Custom Vacancy / Role Name <span className="am-required">*</span></span>
                       <input
-                        className="am-form-input"
+                        className={`am-form-input ${wizardErrors.customVacancy ? 'is-error' : ''}`}
                         value={customVacancy}
-                        onChange={e => setCustomVacancy(e.target.value)}
+                        onChange={e => {
+                          setCustomVacancy(e.target.value);
+                          clearWizardError('customVacancy');
+                        }}
                         placeholder="Type custom role or vacancy (e.g. Lead Mobile Developer)..."
                         autoFocus
                       />
+                      {wizardErrors.customVacancy && (
+                        <span className="am-field-error"><AlertCircle size={12} /> {wizardErrors.customVacancy}</span>
+                      )}
                     </label>
                   )}
 
-                  <label className="am-form-label" style={{ gridColumn: '1/-1' }}>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '6px' }}>
-                      <span>Assessment Title *</span>
+                  <div className="am-form-label" style={{ gridColumn: '1/-1' }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '2px' }}>
+                      <label htmlFor="am-wizard-title">
+                        Assessment Title <span className="am-required">*</span>
+                      </label>
                       <button
                         type="button"
                         className="am-auto-gen-btn"
@@ -998,6 +1065,7 @@ function AssessmentsTab() {
                           } else {
                             setForm(prev => ({ ...prev, title: 'Technical Assessment' }));
                           }
+                          clearWizardError('title');
                         }}
                         title="Auto-generate title based on selected vacancy"
                       >
@@ -1005,29 +1073,44 @@ function AssessmentsTab() {
                       </button>
                     </div>
                     <input
-                      className="am-form-input"
+                      id="am-wizard-title"
+                      className={`am-form-input ${wizardErrors.title ? 'is-error' : ''}`}
                       value={form.title}
-                      onChange={e => setForm({ ...form, title: e.target.value })}
+                      onChange={e => {
+                        setForm({ ...form, title: e.target.value });
+                        clearWizardError('title');
+                      }}
                       placeholder="e.g., Senior Software Engineer — React Assessment"
                     />
-                  </label>
-                  <label className="am-form-label">Time Limit (minutes)
+                    {wizardErrors.title && (
+                      <span className="am-field-error"><AlertCircle size={12} /> {wizardErrors.title}</span>
+                    )}
+                  </div>
+                  <label className="am-form-label">
+                    <span>Time Limit (minutes) <span className="am-required">*</span></span>
                     <div className="am-stepper-wrap">
                       <Clock3 size={15} className="am-stepper-icon" />
                       <input
-                        className="am-form-input am-stepper-input"
+                        className={`am-form-input am-stepper-input ${wizardErrors.duration ? 'is-error' : ''}`}
                         type="number"
                         min={10}
                         max={300}
                         value={form.duration}
-                        onChange={e => setForm({ ...form, duration: Math.max(0, +e.target.value) })}
+                        onChange={e => {
+                          const raw = e.target.value;
+                          setForm({ ...form, duration: raw === '' ? '' : Math.max(0, +raw) });
+                          clearWizardError('duration');
+                        }}
                       />
                       <div className="am-stepper-controls">
                         <button
                           type="button"
                           className="am-stepper-btn"
                           tabIndex={-1}
-                          onClick={() => setForm(f => ({ ...f, duration: Math.min(300, (Number(f.duration) || 0) + 5) }))}
+                          onClick={() => {
+                            setForm(f => ({ ...f, duration: Math.min(300, Math.max(10, (Number(f.duration) || 0) + 5)) }));
+                            clearWizardError('duration');
+                          }}
                           aria-label="Increase time limit"
                         >
                           <ChevronUp size={12} />
@@ -1036,31 +1119,45 @@ function AssessmentsTab() {
                           type="button"
                           className="am-stepper-btn"
                           tabIndex={-1}
-                          onClick={() => setForm(f => ({ ...f, duration: Math.max(10, (Number(f.duration) || 0) - 5) }))}
+                          onClick={() => {
+                            setForm(f => ({ ...f, duration: Math.max(10, (Number(f.duration) || 10) - 5) }));
+                            clearWizardError('duration');
+                          }}
                           aria-label="Decrease time limit"
                         >
                           <ChevronDown size={12} />
                         </button>
                       </div>
                     </div>
+                    {wizardErrors.duration && (
+                      <span className="am-field-error"><AlertCircle size={12} /> {wizardErrors.duration}</span>
+                    )}
                   </label>
-                  <label className="am-form-label">Passing Threshold (%)
+                  <label className="am-form-label">
+                    <span>Passing Threshold (%) <span className="am-required">*</span></span>
                     <div className="am-stepper-wrap">
                       <TrendingUp size={15} className="am-stepper-icon" />
                       <input
-                        className="am-form-input am-stepper-input"
+                        className={`am-form-input am-stepper-input ${wizardErrors.passing ? 'is-error' : ''}`}
                         type="number"
                         min={1}
                         max={100}
                         value={form.passing}
-                        onChange={e => setForm({ ...form, passing: Math.max(0, Math.min(100, +e.target.value)) })}
+                        onChange={e => {
+                          const raw = e.target.value;
+                          setForm({ ...form, passing: raw === '' ? '' : Math.max(0, Math.min(100, +raw)) });
+                          clearWizardError('passing');
+                        }}
                       />
                       <div className="am-stepper-controls">
                         <button
                           type="button"
                           className="am-stepper-btn"
                           tabIndex={-1}
-                          onClick={() => setForm(f => ({ ...f, passing: Math.min(100, (Number(f.passing) || 0) + 5) }))}
+                          onClick={() => {
+                            setForm(f => ({ ...f, passing: Math.min(100, Math.max(1, (Number(f.passing) || 0) + 5)) }));
+                            clearWizardError('passing');
+                          }}
                           aria-label="Increase passing threshold"
                         >
                           <ChevronUp size={12} />
@@ -1069,13 +1166,19 @@ function AssessmentsTab() {
                           type="button"
                           className="am-stepper-btn"
                           tabIndex={-1}
-                          onClick={() => setForm(f => ({ ...f, passing: Math.max(1, (Number(f.passing) || 0) - 5) }))}
+                          onClick={() => {
+                            setForm(f => ({ ...f, passing: Math.max(1, (Number(f.passing) || 1) - 5) }));
+                            clearWizardError('passing');
+                          }}
                           aria-label="Decrease passing threshold"
                         >
                           <ChevronDown size={12} />
                         </button>
                       </div>
                     </div>
+                    {wizardErrors.passing && (
+                      <span className="am-field-error"><AlertCircle size={12} /> {wizardErrors.passing}</span>
+                    )}
                   </label>
                 </div>
               )}
@@ -1199,8 +1302,8 @@ function AssessmentsTab() {
               <div style={{ display: 'flex', gap: 10 }}>
                 {wizardStep === 3 && <button className="am-btn am-btn--ghost" onClick={publishAssessment}>Save as Draft</button>}
                 {wizardStep < 3
-                  ? <button className="am-btn am-btn--primary" onClick={() => setWizardStep(wizardStep + 1)}>Next Step <ChevronRight size={14} /></button>
-                  : <button className="am-btn am-btn--primary" onClick={publishAssessment}><CheckCircle2 size={16} /> Publish Assessment</button>
+                  ? <button type="button" className="am-btn am-btn--primary" onClick={handleWizardNextStep}>Next Step <ChevronRight size={14} /></button>
+                  : <button type="button" className="am-btn am-btn--primary" onClick={publishAssessment}><CheckCircle2 size={16} /> Publish Assessment</button>
                 }
               </div>
             </footer>
