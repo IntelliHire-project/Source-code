@@ -994,344 +994,324 @@ function AssessmentsTab() {
             <div className="am-modal__body">
               {wizardStep === 1 && (
                 <div className="am-form-grid am-form-grid--wide">
-                    {Object.keys(wizardErrors).length > 0 && (
-                      <div className="am-wizard-error-banner" role="alert" style={{ gridColumn: '1/-1' }}>
-                        <AlertCircle size={15} />
-                        <span>Please fill in all required fields before proceeding to Step 2.</span>
-                      </div>
-                    )}
+                  {Object.keys(wizardErrors).length > 0 && (
+                    <div className="am-wizard-error-banner" role="alert" style={{ gridColumn: '1/-1' }}>
+                      <AlertCircle size={15} />
+                      <span>Please fill in all required fields before proceeding to Step 2.</span>
+                    </div>
+                  )}
 
+                  <label className="am-form-label" style={{ gridColumn: '1/-1' }}>
+                    <span>Target Job Vacancy <span className="am-required">*</span></span>
+                    <select
+                      className={`am-form-input ${wizardErrors.vacancy ? 'is-error' : ''}`}
+                      value={form.vacancy}
+                      onChange={e => {
+                        const val = e.target.value;
+                        setForm(prev => ({
+                          ...prev,
+                          vacancy: val,
+                        }));
+                        clearWizardError('vacancy');
+                        if (val !== 'Other') {
+                          clearWizardError('customVacancy');
+                        }
+                      }}
+                    >
+                      <option value="">— Select a published vacancy —</option>
+                      <option>Senior Software Engineer — React</option>
+                      <option>QA Engineer — Automation</option>
+                      <option>Business Analyst — Fintech</option>
+                      <option>Junior DevOps Engineer</option>
+                      <option>Java Backend Developer</option>
+                      <option value="Other">Other (Custom vacancy / role...)</option>
+                    </select>
+                    {wizardErrors.vacancy && (
+                      <span className="am-field-error"><AlertCircle size={12} /> {wizardErrors.vacancy}</span>
+                    )}
+                  </label>
+
+                  {form.vacancy === 'Other' && (
                     <label className="am-form-label" style={{ gridColumn: '1/-1' }}>
-                      <span>Target Job Vacancy <span className="am-required">*</span></span>
-                      <select
-                        className="am-form-input"
-                        className={`am-form-input ${wizardErrors.vacancy ? 'is-error' : ''}`}
-                        value={form.vacancy}
+                      <span>Custom Vacancy / Role Name <span className="am-required">*</span></span>
+                      <input
+                        className={`am-form-input ${wizardErrors.customVacancy ? 'is-error' : ''}`}
+                        value={customVacancy}
                         onChange={e => {
-                          const val = e.target.value;
-                          setForm(prev => ({
-                            ...prev,
-                            vacancy: val,
-                          }));
-                          clearWizardError('vacancy');
-                          if (val !== 'Other') {
-                            clearWizardError('customVacancy');
-                          }
+                          setCustomVacancy(e.target.value);
+                          clearWizardError('customVacancy');
                         }}
-                      >
-                        <option value="">— Select a published vacancy —</option>
-                        <option>Senior Software Engineer — React</option>
-                        <option>QA Engineer — Automation</option>
-                        <option>Business Analyst — Fintech</option>
-                        <option>Junior DevOps Engineer</option>
-                        <option>Java Backend Developer</option>
-                        <option value="Other">Other (Custom vacancy / role...)</option>
-                      </select>
-                      {wizardErrors.vacancy && (
-                        <span className="am-field-error"><AlertCircle size={12} /> {wizardErrors.vacancy}</span>
+                        placeholder="Type custom role or vacancy (e.g. Lead Mobile Developer)..."
+                      autoFocus
+                      />
+                      {wizardErrors.customVacancy && (
+                        <span className="am-field-error"><AlertCircle size={12} /> {wizardErrors.customVacancy}</span>
                       )}
                     </label>
+                  )}
 
-                    {form.vacancy === 'Other' && (
-                      <label className="am-form-label" style={{ gridColumn: '1/-1' }}>
-                        Custom Vacancy / Role Name *
-                        <span>Custom Vacancy / Role Name <span className="am-required">*</span></span>
-                        <input
-                          className="am-form-input"
-                          className={`am-form-input ${wizardErrors.customVacancy ? 'is-error' : ''}`}
-                          value={customVacancy}
-                          onChange={e => setCustomVacancy(e.target.value)}
-                          onChange={e => {
-                            setCustomVacancy(e.target.value);
-                            clearWizardError('customVacancy');
-                          }}
-                          placeholder="Type custom role or vacancy (e.g. Lead Mobile Developer)..."
-                          autoFocus
-                        />
-                        {wizardErrors.customVacancy && (
-                          <span className="am-field-error"><AlertCircle size={12} /> {wizardErrors.customVacancy}</span>
-                        )}
-                      </label>
-                    )}
-
-                    <label className="am-form-label" style={{ gridColumn: '1/-1' }}>
-                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '6px' }}>
-                        <span>Assessment Title *</span>
-                        <div className="am-form-label" style={{ gridColumn: '1/-1' }}>
-                          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '2px' }}>
-                            <label htmlFor="am-wizard-title">
-                              Assessment Title <span className="am-required">*</span>
-                            </label>
-                            <button
-                              type="button"
-                              className="am-auto-gen-btn"
-                              onClick={() => {
-                                const targetRole = form.vacancy === 'Other' ? customVacancy.trim() : form.vacancy;
-                                if (targetRole) {
-                                  setForm(prev => ({ ...prev, title: `${targetRole} Assessment` }));
-                                } else {
-                                  setForm(prev => ({ ...prev, title: 'Technical Assessment' }));
-                                }
-                                clearWizardError('title');
-                              }}
-                              title="Auto-generate title based on selected vacancy"
-                            >
-                              <Sparkles size={12} /> Auto-Generate Title
-                            </button>
-                          </div>
-                          <input
-                            className="am-form-input"
-                            id="am-wizard-title"
-                            className={`am-form-input ${wizardErrors.title ? 'is-error' : ''}`}
-                            value={form.title}
-                            onChange={e => setForm({ ...form, title: e.target.value })}
-                            onChange={e => {
-                              setForm({ ...form, title: e.target.value });
+                      <div className="am-form-label" style={{ gridColumn: '1/-1' }}>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '2px' }}>
+                          <label htmlFor="am-wizard-title">
+                            Assessment Title <span className="am-required">*</span>
+                          </label>
+                          <button
+                            type="button"
+                            className="am-auto-gen-btn"
+                            onClick={() => {
+                              const targetRole = form.vacancy === 'Other' ? customVacancy.trim() : form.vacancy;
+                              if (targetRole) {
+                                setForm(prev => ({ ...prev, title: `${targetRole} Assessment` }));
+                              } else {
+                                setForm(prev => ({ ...prev, title: 'Technical Assessment' }));
+                              }
                               clearWizardError('title');
                             }}
-                            placeholder="e.g., Senior Software Engineer — React Assessment"
-                          />
-                        </label>
-                        <label className="am-form-label">Time Limit (minutes)
-                          {wizardErrors.title && (
-                            <span className="am-field-error"><AlertCircle size={12} /> {wizardErrors.title}</span>
-                          )}
-                      </div>
-                      <label className="am-form-label">
-                        <span>Time Limit (minutes) <span className="am-required">*</span></span>
-                        <div className="am-stepper-wrap">
-                          <Clock3 size={15} className="am-stepper-icon" />
-                          <input
-                            className="am-form-input am-stepper-input"
-                            className={`am-form-input am-stepper-input ${wizardErrors.duration ? 'is-error' : ''}`}
-                            type="number"
-                            min={10}
-                            max={300}
-                            value={form.duration}
-                            onChange={e => setForm({ ...form, duration: Math.max(0, +e.target.value) })}
-                            onChange={e => {
-                              const raw = e.target.value;
-                              setForm({ ...form, duration: raw === '' ? '' : Math.max(0, +raw) });
-                              clearWizardError('duration');
-                            }}
-                          />
-                          <div className="am-stepper-controls">
-                            <button
-                              type="button"
-                              className="am-stepper-btn"
-                              tabIndex={-1}
-                              onClick={() => setForm(f => ({ ...f, duration: Math.min(300, (Number(f.duration) || 0) + 5) }))}
-                              onClick={() => {
-                                setForm(f => ({ ...f, duration: Math.min(300, Math.max(10, (Number(f.duration) || 0) + 5)) }));
-                                clearWizardError('duration');
-                              }}
-                              aria-label="Increase time limit"
-                            >
-                              <ChevronUp size={12} />
-                            </button>
-                            <button
-                              type="button"
-                              className="am-stepper-btn"
-                              tabIndex={-1}
-                              onClick={() => setForm(f => ({ ...f, duration: Math.max(10, (Number(f.duration) || 0) - 5) }))}
-                              onClick={() => {
-                                setForm(f => ({ ...f, duration: Math.max(10, (Number(f.duration) || 10) - 5) }));
-                                clearWizardError('duration');
-                              }}
-                              aria-label="Decrease time limit"
-                            >
-                              <ChevronDown size={12} />
-                            </button>
-                          </div>
+                            title="Auto-generate title based on selected vacancy"
+                          >
+                            <Sparkles size={12} /> Auto-Generate Title
+                          </button>
                         </div>
-                        {wizardErrors.duration && (
-                          <span className="am-field-error"><AlertCircle size={12} /> {wizardErrors.duration}</span>
+                        <input
+                          id="am-wizard-title"
+                          className={`am-form-input ${wizardErrors.title ? 'is-error' : ''}`}
+                          value={form.title}
+                          onChange={e => {
+                            setForm({ ...form, title: e.target.value });
+                            clearWizardError('title');
+                          }}
+                          placeholder="e.g., Senior Software Engineer — React Assessment"
+                        />
+                        {wizardErrors.title && (
+                          <span className="am-field-error"><AlertCircle size={12} /> {wizardErrors.title}</span>
                         )}
-                      </label>
-                      <label className="am-form-label">Passing Threshold (%)
-                        <label className="am-form-label">
-                          <span>Passing Threshold (%) <span className="am-required">*</span></span>
-                          <div className="am-stepper-wrap">
-                            <TrendingUp size={15} className="am-stepper-icon" />
-                            <input
-                              className="am-form-input am-stepper-input"
-                              className={`am-form-input am-stepper-input ${wizardErrors.passing ? 'is-error' : ''}`}
-                              type="number"
-                              min={1}
-                              max={100}
-                              value={form.passing}
-                              onChange={e => setForm({ ...form, passing: Math.max(0, Math.min(100, +e.target.value)) })}
-                              onChange={e => {
-                                const raw = e.target.value;
-                                setForm({ ...form, passing: raw === '' ? '' : Math.max(0, Math.min(100, +raw)) });
-                                clearWizardError('passing');
-                              }}
-                            />
-                            <div className="am-stepper-controls">
-                              <button
-                                type="button"
-                                className="am-stepper-btn"
-                                tabIndex={-1}
-                                onClick={() => setForm(f => ({ ...f, passing: Math.min(100, (Number(f.passing) || 0) + 5) }))}
-                                onClick={() => {
-                                  setForm(f => ({ ...f, passing: Math.min(100, Math.max(1, (Number(f.passing) || 0) + 5)) }));
-                                  clearWizardError('passing');
-                                }}
-                                aria-label="Increase passing threshold"
-                              >
-                                <ChevronUp size={12} />
-                              </button>
-                              <button
-                                type="button"
-                                className="am-stepper-btn"
-                                tabIndex={-1}
-                                onClick={() => setForm(f => ({ ...f, passing: Math.max(1, (Number(f.passing) || 0) - 5) }))}
-                                onClick={() => {
-                                  setForm(f => ({ ...f, passing: Math.max(1, (Number(f.passing) || 1) - 5) }));
-                                  clearWizardError('passing');
-                                }}
-                                aria-label="Decrease passing threshold"
-                              >
-                                <ChevronDown size={12} />
-                              </button>
-                            </div>
-                          </div>
-                          {wizardErrors.passing && (
-                            <span className="am-field-error"><AlertCircle size={12} /> {wizardErrors.passing}</span>
-                          )}
-                        </label>
                       </div>
+
+                            <label className="am-form-label">
+                              <span>Time Limit (minutes) <span className="am-required">*</span></span>
+                              <div className="am-stepper-wrap">
+                                <Clock3 size={15} className="am-stepper-icon" />
+                                <input
+                                  className={`am-form-input am-stepper-input ${wizardErrors.duration ? 'is-error' : ''}`}
+                                  type="number"
+                                  min={10}
+                                  max={300}
+                                  value={form.duration}
+                                  onChange={e => {
+                                    const raw = e.target.value;
+                                    setForm({ ...form, duration: raw === '' ? '' : Math.max(0, +raw) });
+                                    clearWizardError('duration');
+                                  }}
+                                />
+                                <div className="am-stepper-controls">
+                                  <button
+                                    type="button"
+                                    className="am-stepper-btn"
+                                    tabIndex={-1}
+                                    onClick={() => {
+                                      setForm(f => ({ ...f, duration: Math.min(300, Math.max(10, (Number(f.duration) || 0) + 5)) }));
+                                      clearWizardError('duration');
+                                    }}
+                                    aria-label="Increase time limit"
+                                  >
+                                    <ChevronUp size={12} />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="am-stepper-btn"
+                                    tabIndex={-1}
+                                    onClick={() => {
+                                      setForm(f => ({ ...f, duration: Math.max(10, (Number(f.duration) || 10) - 5) }));
+                                      clearWizardError('duration');
+                                    }}
+                                    aria-label="Decrease time limit"
+                                  >
+                                    <ChevronDown size={12} />
+                                  </button>
+                                </div>
+                              </div>
+                              {wizardErrors.duration && (
+                                <span className="am-field-error"><AlertCircle size={12} /> {wizardErrors.duration}</span>
+                              )}
+                            </label>
+
+                            <label className="am-form-label">
+                              <span>Passing Threshold (%) <span className="am-required">*</span></span>
+                              <div className="am-stepper-wrap">
+                                <TrendingUp size={15} className="am-stepper-icon" />
+                                <input
+                                  className={`am-form-input am-stepper-input ${wizardErrors.passing ? 'is-error' : ''}`}
+                                  type="number"
+                                  min={1}
+                                  max={100}
+                                  value={form.passing}
+                                  onChange={e => {
+                                    const raw = e.target.value;
+                                    setForm({ ...form, passing: raw === '' ? '' : Math.max(0, Math.min(100, +raw)) });
+                                    clearWizardError('passing');
+                                  }}
+                                />
+                                <div className="am-stepper-controls">
+                                  <button
+                                    type="button"
+                                    className="am-stepper-btn"
+                                    tabIndex={-1}
+                                    onClick={() => {
+                                      setForm(f => ({ ...f, passing: Math.min(100, Math.max(1, (Number(f.passing) || 0) + 5)) }));
+                                      clearWizardError('passing');
+                                    }}
+                                    aria-label="Increase passing threshold"
+                                  >
+                                    <ChevronUp size={12} />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="am-stepper-btn"
+                                    tabIndex={-1}
+                                    onClick={() => {
+                                      setForm(f => ({ ...f, passing: Math.max(1, (Number(f.passing) || 1) - 5) }));
+                                      clearWizardError('passing');
+                                    }}
+                                    aria-label="Decrease passing threshold"
+                                  >
+                                    <ChevronDown size={12} />
+                                  </button>
+                                </div>
+                              </div>
+                              {wizardErrors.passing && (
+                                <span className="am-field-error"><AlertCircle size={12} /> {wizardErrors.passing}</span>
+                              )}
+                            </label>
+                        </div>
               )}
 
-                      {wizardStep === 2 && (
-                        <div>
-                          <div className="am-section-builder">
-                            <div className="am-section-builder__header">
-                              <strong>Assessment Sections</strong>
-                              <button className="am-link-btn" onClick={() => setForm({ ...form, sections: [...form.sections, { name: `Section ${form.sections.length + 1}`, duration: 15 }] })}><Plus size={13} /> Add Section</button>
-                            </div>
-                            {form.sections.map((sec, i) => (
-                              <div key={i} className="am-section-row">
-                                <GripVertical size={16} className="am-grip" />
-                                <input className="am-form-input" value={sec.name} onChange={e => setForm({ ...form, sections: form.sections.map((s, j) => j === i ? { ...s, name: e.target.value } : s) })} />
-                                <input className="am-form-input am-section-duration" type="number" value={sec.duration} onChange={e => setForm({ ...form, sections: form.sections.map((s, j) => j === i ? { ...s, duration: +e.target.value } : s) })} />
-                                <span className="am-section-min">min</span>
-                                <button className="am-icon-btn danger" onClick={() => setForm({ ...form, sections: form.sections.filter((_, j) => j !== i) })}><Trash2 size={14} /></button>
+                        {wizardStep === 2 && (
+                          <div>
+                            <div className="am-section-builder">
+                              <div className="am-section-builder__header">
+                                <strong>Assessment Sections</strong>
+                                <button className="am-link-btn" onClick={() => setForm({ ...form, sections: [...form.sections, { name: `Section ${form.sections.length + 1}`, duration: 15 }] })}><Plus size={13} /> Add Section</button>
                               </div>
-                            ))}
-                          </div>
-
-                          <div className="am-qpicker-header">
-                            <div>
-                              <strong>Selected Questions ({selectedQs.length})</strong>
-                              <span className="am-badge am-badge--neutral">
-                                {selectedQs.reduce((sum, q) => sum + (q.points || 0), 0)} Total Points
-                              </span>
+                              {form.sections.map((sec, i) => (
+                                <div key={i} className="am-section-row">
+                                  <GripVertical size={16} className="am-grip" />
+                                  <input className="am-form-input" value={sec.name} onChange={e => setForm({ ...form, sections: form.sections.map((s, j) => j === i ? { ...s, name: e.target.value } : s) })} />
+                                  <input className="am-form-input am-section-duration" type="number" value={sec.duration} onChange={e => setForm({ ...form, sections: form.sections.map((s, j) => j === i ? { ...s, duration: +e.target.value } : s) })} />
+                                  <span className="am-section-min">min</span>
+                                  <button className="am-icon-btn danger" onClick={() => setForm({ ...form, sections: form.sections.filter((_, j) => j !== i) })}><Trash2 size={14} /></button>
+                                </div>
+                              ))}
                             </div>
-                            <button className="am-btn am-btn--ghost" onClick={() => setPickerOpen(true)}><BookOpen size={15} /> Select from Question Bank</button>
-                          </div>
 
-                          {selectedQs.length > 0 ? (
-                            <div className="am-wizard-sec-groups">
-                              {['Section 1: General & Aptitude', 'Section 2: Technical Concepts', 'Section 3: Coding & Problem Solving'].map(secName => {
-                                const secQs = selectedQs.filter(q => (q.section || 'Section 2: Technical Concepts') === secName);
-                                if (!secQs.length) return null;
-                                return (
-                                  <div key={secName} className="am-wizard-sec-group">
-                                    <div className="am-wizard-sec-head">
-                                      <span className="am-wizard-sec-title">{secName}</span>
-                                      <span className="am-badge am-badge--neutral">{secQs.length} Qs · {secQs.reduce((s, q) => s + (q.points || 0), 0)} pts</span>
+                            <div className="am-qpicker-header">
+                              <div>
+                                <strong>Selected Questions ({selectedQs.length})</strong>
+                                <span className="am-badge am-badge--neutral">
+                                  {selectedQs.reduce((sum, q) => sum + (q.points || 0), 0)} Total Points
+                                </span>
+                              </div>
+                              <button className="am-btn am-btn--ghost" onClick={() => setPickerOpen(true)}><BookOpen size={15} /> Select from Question Bank</button>
+                            </div>
+
+                            {selectedQs.length > 0 ? (
+                              <div className="am-wizard-sec-groups">
+                                {['Section 1: General & Aptitude', 'Section 2: Technical Concepts', 'Section 3: Coding & Problem Solving'].map(secName => {
+                                  const secQs = selectedQs.filter(q => (q.section || 'Section 2: Technical Concepts') === secName);
+                                  if (!secQs.length) return null;
+                                  return (
+                                    <div key={secName} className="am-wizard-sec-group">
+                                      <div className="am-wizard-sec-head">
+                                        <span className="am-wizard-sec-title">{secName}</span>
+                                        <span className="am-badge am-badge--neutral">{secQs.length} Qs · {secQs.reduce((s, q) => s + (q.points || 0), 0)} pts</span>
+                                      </div>
+                                      <div className="am-selected-qs">
+                                        {secQs.map(q => (
+                                          <div key={q.id} className="am-selected-q">
+                                            <span className="am-q-id">{q.id}</span>
+                                            <span className="am-selected-q__text">{q.snippet.slice(0, 60)}…</span>
+                                            <TypeBadge type={q.type} />
+                                            <button className="am-icon-btn danger" onClick={() => setSelectedQs(selectedQs.filter(x => x.id !== q.id))}><X size={14} /></button>
+                                          </div>
+                                        ))}
+                                      </div>
                                     </div>
-                                    <div className="am-selected-qs">
-                                      {secQs.map(q => (
-                                        <div key={q.id} className="am-selected-q">
-                                          <span className="am-q-id">{q.id}</span>
-                                          <span className="am-selected-q__text">{q.snippet.slice(0, 60)}…</span>
-                                          <TypeBadge type={q.type} />
-                                          <button className="am-icon-btn danger" onClick={() => setSelectedQs(selectedQs.filter(x => x.id !== q.id))}><X size={14} /></button>
-                                        </div>
-                                      ))}
-                                    </div>
-                                  </div>
-                                );
-                              })}
-                            </div>
-                          ) : (
-                            <div className="am-qpicker-empty" onClick={() => setPickerOpen(true)}>
-                              <BookOpen size={28} />
-                              <strong>No questions selected</strong>
-                              <span>Click "Select from Question Bank" to add questions by section</span>
-                            </div>
-                          )}
-                        </div>
-                      )}
+                                  );
+                                })}
+                              </div>
+                            ) : (
+                              <div className="am-qpicker-empty" onClick={() => setPickerOpen(true)}>
+                                <BookOpen size={28} />
+                                <strong>No questions selected</strong>
+                                <span>Click "Select from Question Bank" to add questions by section</span>
+                              </div>
+                            )}
+                          </div>
+                        )}
 
-                      {wizardStep === 3 && (
-                        <div className="am-rules-grid">
-                          <div className="am-rule-card">
-                            <div className="am-rule-card__icon"><Send size={20} /></div>
-                            <div className="am-rule-card__content">
-                              <strong>Auto-send to Shortlisted Candidates</strong>
-                              <small>Automatically send the assessment link to candidates shortlisted after CV screening</small>
+                        {wizardStep === 3 && (
+                          <div className="am-rules-grid">
+                            <div className="am-rule-card">
+                              <div className="am-rule-card__icon"><Send size={20} /></div>
+                              <div className="am-rule-card__content">
+                                <strong>Auto-send to Shortlisted Candidates</strong>
+                                <small>Automatically send the assessment link to candidates shortlisted after CV screening</small>
+                              </div>
+                              <label className="am-toggle">
+                                <input type="checkbox" checked={form.autoSend} onChange={e => setForm({ ...form, autoSend: e.target.checked })} />
+                                <span />
+                              </label>
                             </div>
-                            <label className="am-toggle">
-                              <input type="checkbox" checked={form.autoSend} onChange={e => setForm({ ...form, autoSend: e.target.checked })} />
-                              <span />
-                            </label>
-                          </div>
-                          <div className="am-rule-card">
-                            <div className="am-rule-card__icon"><Shuffle size={20} /></div>
-                            <div className="am-rule-card__content">
-                              <strong>Randomize Question Order</strong>
-                              <small>Shuffle the order of questions for each candidate to prevent answer sharing</small>
+                            <div className="am-rule-card">
+                              <div className="am-rule-card__icon"><Shuffle size={20} /></div>
+                              <div className="am-rule-card__content">
+                                <strong>Randomize Question Order</strong>
+                                <small>Shuffle the order of questions for each candidate to prevent answer sharing</small>
+                              </div>
+                              <label className="am-toggle">
+                                <input type="checkbox" checked={form.randomize} onChange={e => setForm({ ...form, randomize: e.target.checked })} />
+                                <span />
+                              </label>
                             </div>
-                            <label className="am-toggle">
-                              <input type="checkbox" checked={form.randomize} onChange={e => setForm({ ...form, randomize: e.target.checked })} />
-                              <span />
-                            </label>
-                          </div>
-                          <div className="am-rule-card">
-                            <div className="am-rule-card__icon"><Lock size={20} /></div>
-                            <div className="am-rule-card__content">
-                              <strong>Block Copy-Paste</strong>
-                              <small>Prevent candidates from copy-pasting content into answer fields</small>
+                            <div className="am-rule-card">
+                              <div className="am-rule-card__icon"><Lock size={20} /></div>
+                              <div className="am-rule-card__content">
+                                <strong>Block Copy-Paste</strong>
+                                <small>Prevent candidates from copy-pasting content into answer fields</small>
+                              </div>
+                              <label className="am-toggle">
+                                <input type="checkbox" checked={form.blockCopyPaste} onChange={e => setForm({ ...form, blockCopyPaste: e.target.checked })} />
+                                <span />
+                              </label>
                             </div>
-                            <label className="am-toggle">
-                              <input type="checkbox" checked={form.blockCopyPaste} onChange={e => setForm({ ...form, blockCopyPaste: e.target.checked })} />
-                              <span />
-                            </label>
+                            <div className="am-rule-summary">
+                              <ShieldCheck size={18} />
+                              <span>Security settings applied to this assessment:</span>
+                              <ul>
+                                {form.autoSend && <li>Auto-send to shortlisted candidates</li>}
+                                {form.randomize && <li>Question order randomized</li>}
+                                {form.blockCopyPaste && <li>Copy-paste blocked</li>}
+                                {!form.autoSend && !form.randomize && !form.blockCopyPaste && <li style={{ color: 'var(--text-muted)' }}>No security rules enabled</li>}
+                              </ul>
+                            </div>
                           </div>
-                          <div className="am-rule-summary">
-                            <ShieldCheck size={18} />
-                            <span>Security settings applied to this assessment:</span>
-                            <ul>
-                              {form.autoSend && <li>Auto-send to shortlisted candidates</li>}
-                              {form.randomize && <li>Question order randomized</li>}
-                              {form.blockCopyPaste && <li>Copy-paste blocked</li>}
-                              {!form.autoSend && !form.randomize && !form.blockCopyPaste && <li style={{ color: 'var(--text-muted)' }}>No security rules enabled</li>}
-                            </ul>
-                          </div>
-                        </div>
-                      )}
-                    </div>
-
-                    <footer className="am-modal__footer">
-                      <button className="am-btn am-btn--ghost" onClick={() => wizardStep === 1 ? setWizardOpen(false) : setWizardStep(wizardStep - 1)}>
-                        {wizardStep === 1 ? 'Cancel' : <><ChevronLeft size={14} /> Back</>}
-                      </button>
-                      <div style={{ display: 'flex', gap: 10 }}>
-                        {wizardStep === 3 && <button className="am-btn am-btn--ghost" onClick={publishAssessment}>Save as Draft</button>}
-                        {wizardStep < 3
-                          ? <button className="am-btn am-btn--primary" onClick={() => setWizardStep(wizardStep + 1)}>Next Step <ChevronRight size={14} /></button>
-                          : <button className="am-btn am-btn--primary" onClick={publishAssessment}><CheckCircle2 size={16} /> Publish Assessment</button>
-                            ? <button type="button" className="am-btn am-btn--primary" onClick={handleWizardNextStep}>Next Step <ChevronRight size={14} /></button>
-                            : <button type="button" className="am-btn am-btn--primary" onClick={publishAssessment}><CheckCircle2 size={16} /> Publish Assessment</button>
-                        }
+                        )}
                       </div>
-                    </footer>
+
+                      <footer className="am-modal__footer">
+                          <button type="button" className="am-btn am-btn--ghost" onClick={() => wizardStep === 1 ? setWizardOpen(false) : setWizardStep(wizardStep - 1)}>
+                            {wizardStep === 1 ? 'Cancel' : <><ChevronLeft size={14} /> Back</>}
+                          </button>
+                          <div style={{ display: 'flex', gap: 10 }}>
+                            {wizardStep === 3 && <button type="button" className="am-btn am-btn--ghost" onClick={publishAssessment}>Save as Draft</button>}
+                            {wizardStep < 3
+                                  ? <button type="button" className="am-btn am-btn--primary" onClick={handleWizardNextStep}>Next Step <ChevronRight size={14} /></button>
+                                  : <button type="button" className="am-btn am-btn--primary" onClick={publishAssessment}><CheckCircle2 size={16} /> Publish Assessment</button>
+                            }
+                          </div>
+                      </footer>
+                    </div>
                 </div>
-        </div>
-      )}
+              )}
 
             {/* ── Question Picker Modal (Grouped by Section) ── */}
             {pickerOpen && (
