@@ -99,20 +99,78 @@
   line-height: 1.55;
 }
 
-/* ── Success Banner ── */
+/* ── Success Banner (Fixed Toast so always visible regardless of scroll position) ── */
 .aq-success-banner {
+  position: fixed;
+  top: 82px;
+  right: 32px;
+  z-index: 120;
   display: flex;
-  align-items: center;
-  gap: 10px;
-  margin-bottom: 24px;
-  padding: 14px 20px;
-  background: rgba(34, 197, 94, 0.15);
-  border: 1px solid rgba(34, 197, 94, 0.3);
+  align-items: flex-start;
+  gap: 12px;
+  max-width: 440px;
+  padding: 14px 16px;
+  background: rgba(16, 40, 28, 0.96);
+  border: 1px solid rgba(34, 197, 94, 0.45);
   border-radius: var(--radius-md);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.55);
+  backdrop-filter: blur(8px);
   color: #4ADE80;
-  font-size: 0.9rem;
+  font-size: 0.88rem;
   font-weight: 500;
-  animation: bannerIn 0.3s ease;
+  animation: bannerIn 0.25s ease;
+}
+
+.aq-success-banner__icon {
+  flex-shrink: 0;
+  margin-top: 2px;
+}
+
+.aq-success-banner__content {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: 1;
+}
+
+.aq-success-banner__content strong {
+  color: #FFFFFF;
+  font-size: 0.92rem;
+  font-weight: 700;
+}
+
+.aq-success-banner__content span {
+  color: #86EFAC;
+  font-size: 0.82rem;
+  line-height: 1.4;
+}
+
+.aq-success-banner__close {
+  border: none;
+  background: transparent;
+  color: #86EFAC;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.aq-success-banner__close:hover {
+  background: rgba(34, 197, 94, 0.2);
+  color: #FFFFFF;
+}
+
+@media (max-width: 768px) {
+  .aq-success-banner {
+    left: 16px;
+    right: 16px;
+    max-width: none;
+    top: 74px;
+  }
 }
 
 @keyframes bannerIn {

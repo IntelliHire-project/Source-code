@@ -238,6 +238,7 @@ function ConfirmDeleteModal({
 
 function QuestionBankTab() {
   const navigate = useNavigate();
+  const location = useLocation();
   const [questions, setQuestions] = useState(QUESTIONS);
   const [loading, setLoading] = useState(true);
   const [query, setQuery] = useState('');
@@ -293,6 +294,19 @@ function QuestionBankTab() {
   useEffect(() => {
     loadQuestions();
   }, [loadQuestions]);
+
+  useEffect(() => {
+    if (location.state?.notice) {
+      setNotice(location.state.notice);
+      navigate(location.pathname, { replace: true, state: { tab: 'question-bank' } });
+    }
+  }, [location.state?.notice, location.pathname, navigate]);
+
+  useEffect(() => {
+    if (!notice) return;
+    const timer = setTimeout(() => setNotice(''), 5000);
+    return () => clearTimeout(timer);
+  }, [notice]);
 
   const SECTION_TABS = [
     { id: 'All', label: 'All Sections' },

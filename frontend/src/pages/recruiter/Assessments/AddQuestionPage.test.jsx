@@ -99,7 +99,8 @@ describe('AddQuestionPage — Question Category (Choose or Type)', () => {
     fireEvent.change(customInput, { target: { value: '  Cloud & DevOps  ' } });
     fireEvent.click(screen.getByRole('button', { name: /save question/i }));
 
-    expect(await screen.findByText(/question saved successfully/i)).toBeInTheDocument();
+    expect(await screen.findByText('Question Added Successfully')).toBeInTheDocument();
+    expect(screen.getByText(/question added to question bank successfully\. redirecting to question bank/i)).toBeInTheDocument();
     expect(createQuestion).toHaveBeenCalledWith(
       expect.objectContaining({
         category: 'Cloud & DevOps',
@@ -108,9 +109,14 @@ describe('AddQuestionPage — Question Category (Choose or Type)', () => {
     );
 
     act(() => {
-      jest.advanceTimersByTime(1000);
+      jest.advanceTimersByTime(1400);
     });
-    expect(mockNavigate).toHaveBeenCalledWith('/recruiter/assessments', { state: { tab: 'question-bank' } });
+    expect(mockNavigate).toHaveBeenCalledWith('/recruiter/assessments', {
+      state: {
+        tab: 'question-bank',
+        notice: 'Question added to Question Bank successfully.',
+      },
+    });
   });
 
   test('promotes newly typed custom category into dropdown choices on Save & Add Another', async () => {
@@ -127,19 +133,19 @@ describe('AddQuestionPage — Question Category (Choose or Type)', () => {
 
     fireEvent.click(screen.getByRole('button', { name: /save & add another/i }));
 
-    expect(await screen.findByText(/question saved successfully/i)).toBeInTheDocument();
+    expect(await screen.findByText('Question Added Successfully')).toBeInTheDocument();
+    expect(screen.getByText(/you can add another question below/i)).toBeInTheDocument();
     expect(createQuestion).toHaveBeenCalledWith(
       expect.objectContaining({ category: 'Data Engineering' })
     );
-
-    act(() => {
-      jest.advanceTimersByTime(1000);
-    });
 
     const categorySelect = screen.getByLabelText(/question category/i);
     expect(screen.getByRole('option', { name: 'Data Engineering' })).toBeInTheDocument();
     expect(categorySelect.value).toBe('Data Engineering');
     expect(screen.queryByLabelText('Custom Question Category')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /dismiss confirmation message/i }));
+    expect(screen.queryByText('Question Added Successfully')).not.toBeInTheDocument();
   });
 
   test('preserves and updates a custom category in Edit mode', async () => {
@@ -174,7 +180,8 @@ describe('AddQuestionPage — Question Category (Choose or Type)', () => {
 
     fireEvent.click(screen.getByRole('button', { name: /update question/i }));
 
-    expect(await screen.findByText(/question saved successfully/i)).toBeInTheDocument();
+    expect(await screen.findByText('Question Updated')).toBeInTheDocument();
+    expect(screen.getByText(/question updated successfully\. redirecting to question bank/i)).toBeInTheDocument();
     expect(updateQuestion).toHaveBeenCalledWith(
       'Q-305',
       expect.objectContaining({ category: 'Smart Contracts' })
