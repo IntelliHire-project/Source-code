@@ -8,7 +8,7 @@
    ============================================================ */
 
 .job-search {
-  background: var(--primary-dark);
+  background: transparent;
   color: var(--text-on-dark);
   min-height: calc(100vh - 64px);
   padding: 18px 28px 28px;
@@ -203,6 +203,9 @@
   display: flex;
   flex-direction: column;
   gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
 }
 
 .job-search__cv-score-btn {
@@ -364,12 +367,6 @@
   border-radius: var(--radius-md);
   border: 1px solid var(--border-dark);
   background: var(--primary-light);
-  cursor: pointer;
-  transition: border-color 0.2s ease;
-}
-
-.top-match__item:hover {
-  border-color: rgba(240, 185, 11, 0.3);
 }
 
 .top-match__item-header {
@@ -411,7 +408,7 @@
    ============================================================ */
 
 .job-detail {
-  background: var(--primary-dark);
+  background: transparent;
   color: var(--text-on-dark);
   min-height: calc(100vh - 64px);
   padding: 12px 28px 24px;
@@ -1168,7 +1165,7 @@
    ============================================================ */
 
 .app-confirm {
-  background: var(--primary-dark);
+  background: transparent;
   color: var(--text-on-dark);
   min-height: calc(100vh - 64px);
   padding: 20px 24px 32px;

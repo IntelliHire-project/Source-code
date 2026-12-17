@@ -1,5 +1,5 @@
 import React from 'react';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { fetchPublishedVacancies, getPublishedVacancyById } from '../../../api/vacancyApi';
 import { submitApplication } from '../../../api/applicationApi';
@@ -64,6 +64,17 @@ test('loads published jobs, requests filters, and opens the selected job details
   expect(getPublishedVacancyById).toHaveBeenCalledWith('VAC-123');
   expect(screen.getByText('Experience with React')).toBeInTheDocument();
   expect(screen.getByRole('button', { name: 'Apply' })).toBeInTheDocument();
+});
+
+test('shows ten clearly labeled sample recommendations separately from live jobs', async () => {
+  fetchPublishedVacancies.mockResolvedValue({ vacancies: [job], totalPages: 1 });
+  renderJobs();
+
+  expect(await screen.findByText('Platform Engineer')).toBeInTheDocument();
+  const recommendations = screen.getByRole('complementary', { name: 'Top Jobs For You' });
+  expect(within(recommendations).getByText(/sample recommendations and scores only/i)).toBeInTheDocument();
+  expect(within(recommendations).getAllByRole('listitem')).toHaveLength(10);
+  expect(within(recommendations).queryByRole('link')).not.toBeInTheDocument();
 });
 
 test('applies from the job detail page and shows the selected job in confirmation', async () => {

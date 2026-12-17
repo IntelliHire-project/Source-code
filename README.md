@@ -285,6 +285,7 @@ npm start
 - **Recruiter Approvals & Admin:** `GET /api/admin/recruiters/pending`, `POST /api/admin/recruiters/:id/approve`, `GET /api/admin/metrics`
 
 The candidate job board uses the published endpoints for both search results and job details. These endpoints omit recruiter-only workflow data; job applications are not submitted by the current candidate interface.
+The "Top Jobs For You" panel contains sample recommendations and scores; it is not connected to CV matching or live vacancies.
 
 ### NLP Microservice Endpoints (`:5001`)
 - **`POST /extract-pdf`**: End-to-end single-call PDF layout conversion and candidate extraction.

@@ -1,10 +1,23 @@
 import React, { useState, useContext, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Search, MapPin, Briefcase, GraduationCap, X, ArrowDown, Clock, ChevronRight } from 'lucide-react';
+import { Search, MapPin, Briefcase, GraduationCap, X, ArrowDown, Clock, ChevronRight, Sparkles } from 'lucide-react';
 import { CandidatePageContext } from '../CandidateDashboard/CandidateDashboard';
 import { fetchPublishedVacancies } from '../../../api/vacancyApi';
 import { formatJobDate } from './jobFormatting';
 import './jobs.css';
+
+const MOCK_TOP_MATCHES = [
+  { title: 'Senior Frontend Engineer', company: 'TechFlow Systems', matchPercent: 98 },
+  { title: 'Product Designer', company: 'Nexus Creative', matchPercent: 95 },
+  { title: 'Full Stack Developer', company: 'Financier AI', matchPercent: 88 },
+  { title: 'Cloud Architect', company: 'SkyScale Solutions', matchPercent: 85 },
+  { title: 'Backend Developer', company: 'Northstar Labs', matchPercent: 82 },
+  { title: 'Software Engineer', company: 'Vertex Technologies', matchPercent: 80 },
+  { title: 'DevOps Engineer', company: 'Summit Digital', matchPercent: 78 },
+  { title: 'Data Engineer', company: 'Horizon Analytics', matchPercent: 76 },
+  { title: 'QA Engineer', company: 'BrightPath Systems', matchPercent: 74 },
+  { title: 'Mobile Developer', company: 'Bluewave Digital', matchPercent: 72 },
+];
 
 function JobCard({ job, onViewDetails }) {
   return (
@@ -138,23 +151,52 @@ function JobSearch() {
         </div>
       </section>
 
-      <main className="job-search__main">
-        {jobs.map((job) => (
-          <JobCard
-            key={job.id}
-            job={job}
-            onViewDetails={() => navigate(`/candidate/jobs/${encodeURIComponent(job.id)}`)}
-          />
-        ))}
-        {loading && <p role="status">Loading jobs...</p>}
-        {error && <div role="alert">{error} <button onClick={() => setRetry((value) => value + 1)}>Retry</button></div>}
-        {!loading && !error && jobs.length === 0 && <p>No published jobs match your search.</p>}
-        {!loading && !error && page < totalPages && (
-          <button className="job-search__load-more" onClick={() => setPage((value) => value + 1)}>
-            Load more opportunities<ArrowDown size={16} />
-          </button>
-        )}
-      </main>
+      <div className="job-search__body">
+        <main className="job-search__main">
+          {jobs.map((job) => (
+            <JobCard
+              key={job.id}
+              job={job}
+              onViewDetails={() => navigate(`/candidate/jobs/${encodeURIComponent(job.id)}`)}
+            />
+          ))}
+          {loading && <p role="status">Loading jobs...</p>}
+          {error && <div role="alert">{error} <button onClick={() => setRetry((value) => value + 1)}>Retry</button></div>}
+          {!loading && !error && jobs.length === 0 && <p>No published jobs match your search.</p>}
+          {!loading && !error && page < totalPages && (
+            <button className="job-search__load-more" onClick={() => setPage((value) => value + 1)}>
+              Load more opportunities<ArrowDown size={16} />
+            </button>
+          )}
+        </main>
+        <aside className="job-search__sidebar" aria-labelledby="top-jobs-heading">
+          <div className="job-search__sidebar-card">
+            <div className="job-search__sidebar-header">
+              <Sparkles size={18} />
+              <h3 id="top-jobs-heading">Top Jobs For You</h3>
+            </div>
+            <p className="job-search__sidebar-caption">
+              Sample recommendations and scores only. Not based on your CV or available vacancies.
+            </p>
+            <ol className="job-search__match-list">
+              {MOCK_TOP_MATCHES.map((match) => (
+                <li className="top-match__item" key={match.title}>
+                  <div className="top-match__item-header">
+                    <div className="top-match__item-info">
+                      <h4 className="top-match__item-title">{match.title}</h4>
+                      <p className="top-match__item-company">{match.company}</p>
+                    </div>
+                    <span className="top-match__item-percent">{match.matchPercent}%</span>
+                  </div>
+                </li>
+              ))}
+            </ol>
+            <button className="job-search__cv-score-btn" onClick={() => navigate('/candidate/cv-management')}>
+              CV Management
+            </button>
+          </div>
+        </aside>
+      </div>
     </div>
   );
 }
