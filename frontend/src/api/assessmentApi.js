@@ -63,7 +63,7 @@ export const fetchAssessmentStats = async () => {
 /**
  * Submits candidate answers for an assessment and triggers auto-grading.
  * @param {string|number} id - Assessment ID or code (e.g., A-1001)
- * @param {object} submissionData - { answers, timeSpentSeconds }
+ * @param {object} submissionData - { answers, timeSpentSeconds, inviteToken }
  * @returns {Promise<object>} Response containing created/updated submission record.
  */
 export const submitAssessment = async (id, submissionData) => {
@@ -109,6 +109,72 @@ export const fetchSubmissionReport = async (submissionId) => {
  */
 export const evaluateSubmission = async (submissionId, evaluationData) => {
   const response = await apiInstance.put(`/assessments/submissions/${submissionId}/evaluate`, evaluationData);
+  return response.data;
+};
+
+/**
+ * Sends or resends assessment invitation email(s) to one or more candidates.
+ * @param {string|number} assessmentId - Assessment ID or code (e.g., A-1001)
+ * @param {object} payload - Single ({ email, name, mode }) or batch ({ recipients, mode, expiresInHours }) payload
+ * @returns {Promise<object>} Response containing sent/skipped/failed summary and invitation records.
+ */
+export const sendAssessmentInvites = async (assessmentId, payload) => {
+  const id = assessmentId != null ? String(assessmentId).trim() : '';
+  if (!id) {
+    throw new Error('Assessment ID is required.');
+  }
+  const response = await apiInstance.post(`/assessments/${encodeURIComponent(id)}/invite`, payload);
+  return response.data;
+};
+
+/**
+ * Fetches all candidate invitations and tracking statuses for a specific assessment.
+ * @param {string|number} assessmentId - Assessment ID or code
+ * @returns {Promise<object>} Response containing invitations array and total count.
+ */
+export const fetchAssessmentInvitations = async (assessmentId) => {
+  const id = assessmentId != null ? String(assessmentId).trim() : '';
+  if (!id) {
+    throw new Error('Assessment ID is required.');
+  }
+  const response = await apiInstance.get(`/assessments/${encodeURIComponent(id)}/invitations`);
+  return response.data;
+};
+
+/**
+ * Validates an assessment invitation token and marks Sent invitations as Opened.
+ * @param {string} token - Raw invitation token from email link (?invite=...)
+ * @returns {Promise<object>} Response containing invitation summary, requiresAuth, and isCompleted flags.
+ */
+export const resolveAssessmentInvite = async (token) => {
+  const rawToken = typeof token === 'string' ? token.trim() : '';
+  if (!rawToken) {
+    throw new Error('Invitation token is required.');
+  }
+  const response = await apiInstance.get(`/assessments/invite/${encodeURIComponent(rawToken)}`);
+  return response.data;
+};
+
+/**
+ * Marks a valid assessment invitation as Started when the candidate begins the assessment.
+ * @param {string} token - Raw invitation token from email link (?invite=...)
+ * @returns {Promise<object>} Response containing updated invitation record.
+ */
+export const startAssessmentInvite = async (token) => {
+  const rawToken = typeof token === 'string' ? token.trim() : '';
+  if (!rawToken) {
+    throw new Error('Invitation token is required.');
+  }
+  const response = await apiInstance.post(`/assessments/invite/${encodeURIComponent(rawToken)}/start`);
+  return response.data;
+};
+
+/**
+ * Fetches all non-skipped assessment invitations assigned to the logged-in candidate.
+ * @returns {Promise<object>} Response containing candidate invitations array and total count.
+ */
+export const fetchMyInvitations = async () => {
+  const response = await apiInstance.get('/assessments/my-invitations');
   return response.data;
 };
 

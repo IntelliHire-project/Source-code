@@ -6,7 +6,7 @@ jest.mock('nodemailer', () => ({
   })),
 }));
 
-jest.mock('../../key', () => ({
+jest.mock('../../../key', () => ({
   appUrl: '',
   smtpHost: '',
   smtpPort: '',
@@ -16,12 +16,13 @@ jest.mock('../../key', () => ({
 }));
 
 const nodemailer = require('nodemailer');
-const keys = require('../../key');
+const keys = require('../../../key');
 const {
   resolveBaseUrl,
   sendVerificationEmail,
   sendPasswordResetEmail,
   sendAssessmentInviteEmail,
+  sendInterviewReminderEmail,
 } = require('../../services/mailService');
 
 describe('mailService', () => {
@@ -136,5 +137,75 @@ describe('mailService', () => {
       delivered: false,
       resetUrl: 'http://localhost:3000/reset-password?token=r1',
     });
+  });
+
+  test('sendInterviewReminderEmail falls back to dev console mode when SMTP_HOST is unset', async () => {
+    const consoleSpy = jest.spyOn(console, 'log').mockImplementation(() => {});
+
+    const res = await sendInterviewReminderEmail({
+      candidateEmail: 'alice@example.com',
+      candidateName: 'Alice Fernando',
+      panelEmails: 'saman@company.com, nirosha@company.com, saman@company.com',
+      type: '24h',
+      jobPosition: 'Senior Software Engineer',
+    });
+
+    expect(res).toEqual({
+      delivered: false,
+      mode: 'dev-fallback',
+      recipients: ['alice@example.com', 'saman@company.com', 'nirosha@company.com'],
+      type: '24h',
+      subject: 'Interview Reminder (24h): Senior Software Engineer - Alice Fernando',
+    });
+    expect(nodemailer.createTransport).not.toHaveBeenCalled();
+    consoleSpy.mockRestore();
+  });
+
+  test('sendInterviewReminderEmail dispatches escaped HTML and text email via SMTP when configured', async () => {
+    keys.smtpHost = 'smtp.example.com';
+    keys.smtpPort = '587';
+    keys.smtpUser = 'mailer@example.com';
+    keys.smtpPass = 'secret';
+    keys.mailFrom = 'IntelliHire <noreply@intellihire.com>';
+
+    const res = await sendInterviewReminderEmail({
+      candidateEmail: 'alice@example.com',
+      candidateName: 'Alice <Lead>',
+      panelEmails: ['saman@company.com'],
+      type: '1h',
+      jobPosition: 'Senior Software Engineer',
+      round: 'Technical Interview',
+      interviewDate: '2026-12-15',
+      startTime: '09:00 AM',
+      endTime: '10:00 AM',
+      meetingLink: 'https://meet.google.com/abc-defg-hij',
+      interviewType: 'Online',
+    });
+
+    expect(res).toEqual({
+      delivered: true,
+      mode: 'smtp',
+      recipients: ['alice@example.com', 'saman@company.com'],
+      type: '1h',
+      subject: 'Interview Reminder (1h): Senior Software Engineer - Alice <Lead>',
+      messageId: 'msg-1',
+    });
+    expect(nodemailer.createTransport).toHaveBeenCalledTimes(1);
+    expect(mockSendMail).toHaveBeenCalledWith(
+      expect.objectContaining({
+        from: 'IntelliHire <noreply@intellihire.com>',
+        to: 'alice@example.com, saman@company.com',
+        subject: 'Interview Reminder (1h): Senior Software Engineer - Alice <Lead>',
+        text: expect.stringContaining('Time: 09:00 AM - 10:00 AM'),
+        html: expect.stringContaining('Alice &lt;Lead&gt;'),
+      })
+    );
+    expect(mockSendMail.mock.calls[0][0].html).toContain('https://meet.google.com/abc-defg-hij');
+  });
+
+  test('sendInterviewReminderEmail throws when no recipient email address is provided', async () => {
+    await expect(
+      sendInterviewReminderEmail({ candidateEmail: '  ', panelEmails: [] })
+    ).rejects.toThrow('At least one recipient email address is required for interview reminder.');
   });
 });

@@ -273,10 +273,9 @@ const upsertAssessmentInvitation = async (
   const normalizedMode = normalizeInviteMode(inviteMode);
 
   const assessment = await findAssessmentByIdOrCode(assessmentIdentifier, executor);
-  const existing = assessment
-    ? await findInvitationByAssessmentAndEmail(assessment.numericId, normalizedEmail, executor)
-    : null;
+  validateInvitationForSend(assessment, null);
 
+  const existing = await findInvitationByAssessmentAndEmail(assessment.numericId, normalizedEmail, executor);
   validateInvitationForSend(assessment, existing);
 
   const { rawToken, tokenHash, expiresAt: resolvedExpiry } = createInviteToken({

@@ -298,6 +298,28 @@ export const captureMockInterviewResponse = async (sessionId, captureData) => {
 };
 
 /**
+ * Saves one or more candidate interview responses (batch or single) to persistent storage.
+ * @param {string|number} sessionId
+ * @param {object} saveData - { responses, responseRecords, questionIndex, answerText, captureAction, currentQuestionIndex, durationSeconds }
+ * @returns {Promise<object>}
+ */
+export const saveMockInterviewResponses = async (sessionId, saveData) => {
+  try {
+    const response = await apiInstance.put(
+      `/mock-interviews/sessions/${encodeURIComponent(sessionId)}/responses`,
+      saveData
+    );
+    return response.data;
+  } catch (error) {
+    const fallback = await apiInstance.patch(
+      `/mock-interviews/sessions/${encodeURIComponent(sessionId)}`,
+      saveData
+    );
+    return fallback.data;
+  }
+};
+
+/**
  * Clears/resets a candidate's captured response for a specific question index.
  * @param {string|number} sessionId
  * @param {number} questionIndex

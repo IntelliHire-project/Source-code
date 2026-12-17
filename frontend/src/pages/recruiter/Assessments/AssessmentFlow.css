@@ -779,9 +779,441 @@ input[type="number"]::-webkit-inner-spin-button, input[type="number"]::-webkit-o
   transition: all 0.15s;
 }
 
+.ap-link button span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .ap-link button:hover {
   border-color: #ffd400;
   color: #fff;
+}
+
+.ap-send-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.ap-invite-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.ap-invite-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.ap-invite-field label {
+  color: #a8a9b1;
+  font-size: 0.68rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+
+.ap-invite-field input,
+.ap-invite-field textarea,
+.ap-invite-field select {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 9px 11px;
+  border: 1px solid #383a45;
+  border-radius: 6px;
+  background: #14151c;
+  color: #f4f4f6;
+  font: inherit;
+  font-size: 0.82rem;
+  outline: none;
+}
+
+.ap-invite-field textarea {
+  min-height: 64px;
+  resize: vertical;
+}
+
+.ap-invite-field input:focus,
+.ap-invite-field textarea:focus,
+.ap-invite-field select:focus {
+  border-color: #ffd400;
+}
+
+.ap-invite-field small {
+  color: #8d8e96;
+  font-size: 0.72rem;
+}
+
+.ap-invite-warn,
+.ap-invite-error {
+  padding: 10px 12px;
+  border-radius: 7px;
+  font-size: 0.78rem;
+  line-height: 1.45;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.ap-invite-warn {
+  border: 1px solid #735b18;
+  background: rgba(255, 212, 0, 0.08);
+  color: #fde68a;
+}
+
+.ap-invite-warn-row,
+.ap-invite-error-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.ap-invite-error {
+  border: 1px solid #7f2934;
+  background: rgba(227, 49, 66, 0.12);
+  color: #fda4af;
+}
+
+.ap-publish-inline {
+  align-self: flex-start;
+  min-height: 32px;
+  padding: 0 12px;
+  border-radius: 6px;
+  border: 1px solid #f2ca00;
+  background: #ffd400;
+  color: #171308;
+  font: inherit;
+  font-size: 0.76rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.ap-publish-inline:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.ap-success {
+  margin: 0 !important;
+  flex-direction: column;
+  align-items: flex-start !important;
+  font-size: 0.78rem;
+  line-height: 1.45;
+}
+
+.ap-partial-failures {
+  margin: 4px 0 0;
+  padding-left: 16px;
+  color: #fca5a5;
+  font-size: 0.74rem;
+}
+
+/* ── Assessment Candidates Invitation Tracking (.aci-*) ── */
+.acr-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+
+.acr-tab-group {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.acr-tab-btn {
+  min-height: 36px;
+  padding: 0 14px;
+  border: 1px solid #3a3b43;
+  border-radius: 999px;
+  background: #202126;
+  color: #b4b5bd;
+  font: inherit;
+  font-size: 0.78rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.15s;
+}
+
+.acr-tab-btn:hover {
+  border-color: #ffd400;
+  color: #fff;
+}
+
+.acr-tab-btn.is-active {
+  border-color: #ffd400;
+  background: rgba(255, 212, 0, 0.14);
+  color: #ffd400;
+}
+
+.aci-section {
+  margin-top: 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.aci-section-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.aci-section-header h2 {
+  margin: 0;
+  font-size: 1.15rem;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.aci-section-header p {
+  margin: 4px 0 0;
+  font-size: 0.82rem;
+  color: #a8a9b1;
+}
+
+.aci-invite-form {
+  padding: 16px 18px;
+  border: 1px solid #3b3c43;
+  border-radius: 9px;
+  background: #24252a;
+  display: grid;
+  grid-template-columns: 1.4fr 1fr 0.8fr auto;
+  gap: 12px;
+  align-items: end;
+}
+
+.aci-invite-form label {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  color: #a8a9b1;
+  font-size: 0.68rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+
+.aci-invite-form input,
+.aci-invite-form select {
+  height: 38px;
+  padding: 0 11px;
+  border: 1px solid #414249;
+  border-radius: 6px;
+  background: #17181d;
+  color: #f4f4f6;
+  font: inherit;
+  font-size: 0.82rem;
+  outline: none;
+}
+
+.aci-invite-form input:focus,
+.aci-invite-form select:focus {
+  border-color: #ffd400;
+}
+
+.aci-table {
+  overflow: hidden;
+  border: 1px solid #3b3c43;
+  border-radius: 9px;
+  background: #28292e;
+}
+
+.aci-head,
+.aci-row {
+  display: grid;
+  grid-template-columns: 1.6fr 0.7fr 0.75fr 1fr 0.9fr;
+  align-items: center;
+  gap: 12px;
+  padding: 0 18px;
+}
+
+.aci-head {
+  height: 44px;
+  background: #212227;
+  color: #999aa2;
+  font-size: 0.65rem;
+  text-transform: uppercase;
+  font-weight: 700;
+}
+
+.aci-row {
+  min-height: 68px;
+  border-top: 1px solid #3b3c43;
+  color: #b4b5bd;
+  font-size: 0.78rem;
+}
+
+.aci-candidate-meta {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.aci-candidate-meta strong {
+  color: #f4f4f6;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.aci-candidate-meta small {
+  color: #94a3b8;
+  font-size: 0.72rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.aci-mode-pill {
+  justify-self: start;
+  padding: 3px 9px;
+  border-radius: 999px;
+  border: 1px solid #41434c;
+  background: #202126;
+  color: #d4d4d8;
+  font-size: 0.7rem;
+  font-weight: 600;
+}
+
+.aci-status {
+  justify-self: start;
+  padding: 4px 10px;
+  border-radius: 12px;
+  font-size: 0.72rem;
+  font-weight: 600;
+  background: #3a3b42;
+  color: #e4e4e7;
+}
+
+.aci-status.sent {
+  background: rgba(99, 102, 241, 0.18);
+  color: #a5b4fc;
+}
+
+.aci-status.opened {
+  background: rgba(56, 189, 248, 0.16);
+  color: #7dd3fc;
+}
+
+.aci-status.started {
+  background: rgba(245, 158, 11, 0.18);
+  color: #fcd34d;
+}
+
+.aci-status.completed {
+  background: #173b32;
+  color: #4fd4aa;
+}
+
+.aci-status.expired {
+  background: rgba(239, 68, 68, 0.16);
+  color: #fca5a5;
+}
+
+.aci-status.skipped {
+  background: #32333a;
+  color: #9ca3af;
+}
+
+.aci-dates {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 0.74rem;
+}
+
+.aci-dates small {
+  color: #8e9099;
+  font-size: 0.69rem;
+}
+
+.aci-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  justify-content: flex-end;
+}
+
+.aci-action-btn {
+  min-height: 32px;
+  padding: 0 11px;
+  border: 1px solid #464750;
+  border-radius: 6px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  background: #202126;
+  color: #eee;
+  font: inherit;
+  font-size: 0.74rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.aci-action-btn:hover:not(:disabled) {
+  border-color: #ffd400;
+  color: #ffd400;
+}
+
+.aci-action-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.aci-completed-label {
+  color: #4fd4aa;
+  font-size: 0.74rem;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.aci-notice-bar {
+  padding: 10px 14px;
+  border-radius: 7px;
+  border: 1px solid #1d6b50;
+  background: #17362d;
+  color: #64dfb2;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  font-size: 0.8rem;
+}
+
+.aci-notice-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+@media (max-width: 900px) {
+  .aci-invite-form {
+    grid-template-columns: 1fr;
+  }
+  .aci-head {
+    display: none;
+  }
+  .aci-row {
+    padding: 14px 16px;
+    grid-template-columns: 1fr 1fr;
+  }
+  .aci-actions {
+    grid-column: 1 / -1;
+    justify-content: flex-start;
+  }
 }
 
 @media (max-width: 1100px) {

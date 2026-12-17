@@ -1593,6 +1593,13 @@ export const sendInterviewReminder = async ({
       candidateEmail,
       panelEmails,
       type,
+      jobPosition: allocation.jobPosition,
+      round: allocation.round,
+      interviewDate: allocation.displayDate || allocation.interviewDate,
+      startTime: allocation.startTime,
+      endTime: allocation.endTime,
+      meetingLink: allocation.meetingLink,
+      interviewType: allocation.interviewType,
     }).catch(() => {});
   } catch (_) {}
 

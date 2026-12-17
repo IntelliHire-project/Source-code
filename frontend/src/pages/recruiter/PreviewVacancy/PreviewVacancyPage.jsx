@@ -479,11 +479,15 @@ function PreviewVacancyPage() {
                 <div className="pv-rail-skills">
                   <span className="pv-rail-label">REQUIRED SKILLS</span>
                   <div className="pv-rail-chips">
-                    {v.skills.map((skill) => (
-                      <span key={skill} className="tag-input__chip">
-                        {skill}
-                      </span>
-                    ))}
+                    {v.skills.map((skill) => {
+                      const label = typeof skill === 'string' ? skill : skill?.name;
+                      const weight = typeof skill === 'object' && skill?.importance_weight ? ` · ${skill.importance_weight}/5` : '';
+                      return (
+                        <span key={label} className="tag-input__chip">
+                          {label}{weight}
+                        </span>
+                      );
+                    })}
                   </div>
                 </div>
 

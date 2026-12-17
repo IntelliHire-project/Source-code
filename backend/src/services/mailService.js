@@ -221,10 +221,146 @@ const sendAssessmentInviteEmail = async ({
   return { delivered: true, inviteUrl };
 };
 
+/**
+ * Normalizes a string, comma-separated string, or array of emails into unique trimmed addresses.
+ */
+const parseRecipientEmails = (value) => {
+  const list = Array.isArray(value) ? value : typeof value === "string" ? value.split(",") : [];
+  return Array.from(
+    new Set(
+      list
+        .map((email) => (typeof email === "string" ? email.trim() : ""))
+        .filter(Boolean)
+    )
+  );
+};
+
+/**
+ * Sends an automated interview reminder email to the candidate and panel members.
+ *
+ * When SMTP_HOST is configured this dispatches a real email via nodemailer.
+ * Otherwise it logs a development preview and returns dev-fallback metadata.
+ *
+ * @param {object} options
+ * @param {string} [options.candidateEmail] - Candidate email address
+ * @param {string} [options.candidateName='Candidate'] - Candidate display name
+ * @param {string|string[]} [options.panelEmails=[]] - Panel member email address(es)
+ * @param {string} [options.type='24h'] - Reminder trigger type ('24h' | '1h' | 'INSTANT')
+ * @param {string} [options.jobPosition='Interview Session'] - Target job role
+ * @param {string} [options.round=''] - Interview round name
+ * @param {string} [options.interviewDate=''] - Scheduled interview date
+ * @param {string} [options.startTime=''] - Scheduled start time
+ * @param {string} [options.endTime=''] - Scheduled end time
+ * @param {string} [options.meetingLink=''] - Online meeting link or venue note
+ * @param {string} [options.interviewType='Online'] - Interview mode ('Online' | 'Physical')
+ * @returns {Promise<{delivered: boolean, mode: string, recipients: string[], type: string, subject: string, messageId?: string|null}>}
+ */
+const sendInterviewReminderEmail = async ({
+  candidateEmail = "",
+  candidateName = "Candidate",
+  panelEmails = [],
+  type = "24h",
+  jobPosition = "Interview Session",
+  round = "",
+  interviewDate = "",
+  startTime = "",
+  endTime = "",
+  meetingLink = "",
+  interviewType = "Online",
+} = {}) => {
+  const recipients = Array.from(
+    new Set([...parseRecipientEmails(candidateEmail), ...parseRecipientEmails(panelEmails)])
+  );
+
+  if (recipients.length === 0) {
+    throw new Error("At least one recipient email address is required for interview reminder.");
+  }
+
+  const resolvedType = type && String(type).trim() ? String(type).trim() : "24h";
+  const resolvedName = candidateName && String(candidateName).trim() ? String(candidateName).trim() : "Candidate";
+  const resolvedPosition = jobPosition && String(jobPosition).trim() ? String(jobPosition).trim() : "Interview Session";
+  const resolvedRound = round && String(round).trim() ? String(round).trim() : "";
+  const resolvedDate = interviewDate && String(interviewDate).trim() ? String(interviewDate).trim() : "";
+  const resolvedMode = interviewType && String(interviewType).trim() ? String(interviewType).trim() : "Online";
+  const timeSlot = [startTime, endTime]
+    .map((val) => (val && String(val).trim() ? String(val).trim() : ""))
+    .filter(Boolean)
+    .join(" - ");
+  const resolvedMeeting = meetingLink && String(meetingLink).trim() ? String(meetingLink).trim() : "";
+
+  const subject = `Interview Reminder (${resolvedType}): ${resolvedPosition} - ${resolvedName}`;
+  const text = [
+    "Hello,",
+    "",
+    `This is an automated ${resolvedType} interview reminder from IntelliHire.`,
+    `Candidate: ${resolvedName}`,
+    `Position: ${resolvedPosition}`,
+    resolvedRound ? `Round: ${resolvedRound}` : null,
+    resolvedDate ? `Date: ${resolvedDate}` : null,
+    timeSlot ? `Time: ${timeSlot}` : null,
+    `Format: ${resolvedMode}`,
+    resolvedMeeting ? `Meeting Link: ${resolvedMeeting}` : null,
+    "",
+    "Please join on time and ensure your calendar is updated.",
+    "",
+    "Best regards,",
+    "IntelliHire Hiring Team",
+  ]
+    .filter((line) => line !== null)
+    .join("\n");
+
+  const html = `
+    <div style="font-family: Arial, sans-serif; color: #0f172a; line-height: 1.6; max-width: 600px; margin: 0 auto; padding: 24px; border: 1px solid #e2e8f0; border-radius: 12px; background-color: #ffffff;">
+      <p style="margin-top: 0;">Hello,</p>
+      <p>This is an automated <strong>${escapeHtml(resolvedType)}</strong> interview reminder from <strong>IntelliHire</strong>.</p>
+      <div style="background-color: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 16px; margin: 16px 0;">
+        <p style="margin: 0 0 8px;"><strong>Candidate:</strong> ${escapeHtml(resolvedName)}</p>
+        <p style="margin: 0 0 8px;"><strong>Position:</strong> ${escapeHtml(resolvedPosition)}</p>
+        ${resolvedRound ? `<p style="margin: 0 0 8px;"><strong>Round:</strong> ${escapeHtml(resolvedRound)}</p>` : ""}
+        ${resolvedDate ? `<p style="margin: 0 0 8px;"><strong>Date:</strong> ${escapeHtml(resolvedDate)}</p>` : ""}
+        ${timeSlot ? `<p style="margin: 0 0 8px;"><strong>Time:</strong> ${escapeHtml(timeSlot)}</p>` : ""}
+        <p style="margin: 0;"><strong>Format:</strong> ${escapeHtml(resolvedMode)}</p>
+      </div>
+      ${resolvedMeeting ? `<p><strong>Meeting Link:</strong> <a href="${escapeHtml(resolvedMeeting)}" style="color: #4f46e5;">${escapeHtml(resolvedMeeting)}</a></p>` : ""}
+      <p style="font-size: 13px; color: #64748b; margin-bottom: 0;">Please join promptly and confirm your calendar schedule.</p>
+    </div>
+  `;
+
+  if (!keys.smtpHost) {
+    console.log(`[dev-mail] Interview reminder (${resolvedType}) for ${recipients.join(", ")}`);
+    return {
+      delivered: false,
+      mode: "dev-fallback",
+      recipients,
+      type: resolvedType,
+      subject,
+    };
+  }
+
+  const transporter = createMailTransporter();
+  const info = await transporter.sendMail({
+    from: keys.mailFrom || keys.smtpUser || "no-reply@intellihire.local",
+    to: recipients.join(", "),
+    subject,
+    text,
+    html,
+  });
+
+  return {
+    delivered: true,
+    mode: "smtp",
+    recipients,
+    type: resolvedType,
+    subject,
+    messageId: info && info.messageId ? info.messageId : null,
+  };
+};
+
 module.exports = {
   resolveBaseUrl,
   sendVerificationEmail,
   buildVerificationUrl,
   sendPasswordResetEmail,
   sendAssessmentInviteEmail,
+  sendInterviewReminderEmail,
 };

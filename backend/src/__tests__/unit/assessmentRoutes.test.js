@@ -15,6 +15,14 @@ jest.mock('../../controllers/assessmentController', () => ({
   getAssessmentStatsHandler: jest.fn(),
 }));
 
+jest.mock('../../controllers/invitationController', () => ({
+  sendAssessmentInvitesHandler: jest.fn(),
+  getAssessmentInvitationsHandler: jest.fn(),
+  resolveInvitationTokenHandler: jest.fn(),
+  startInvitationHandler: jest.fn(),
+  getMyInvitationsHandler: jest.fn(),
+}));
+
 describe('assessmentRoutes Unit Tests', () => {
   test('registers all required routes and methods on the router', () => {
     const routes = router.stack
@@ -26,24 +34,35 @@ describe('assessmentRoutes Unit Tests', () => {
 
     expect(routes).toContainEqual({ path: '/meta/stats', methods: ['get'] });
     expect(routes).toContainEqual({ path: '/stats', methods: ['get'] });
+    expect(routes).toContainEqual({ path: '/my-invitations', methods: ['get'] });
+    expect(routes).toContainEqual({ path: '/invite/:token', methods: ['get'] });
+    expect(routes).toContainEqual({ path: '/invite/:token/start', methods: ['post'] });
     expect(routes).toContainEqual({ path: '/', methods: ['get'] });
+    expect(routes).toContainEqual({ path: '/:id/invite', methods: ['post'] });
+    expect(routes).toContainEqual({ path: '/:id/invitations', methods: ['get'] });
     expect(routes).toContainEqual({ path: '/:id', methods: ['get'] });
     expect(routes).toContainEqual({ path: '/', methods: ['post'] });
     expect(routes).toContainEqual({ path: '/:id', methods: ['put'] });
     expect(routes).toContainEqual({ path: '/:id', methods: ['delete'] });
   });
 
-  test('places /meta/stats and /stats before /:id in route stack to prevent id capture', () => {
+  test('places static stats and invitation routes before /:id in route stack to prevent id capture', () => {
     const paths = router.stack
       .filter((layer) => layer.route)
       .map((layer) => layer.route.path);
 
     const statsIndex = paths.indexOf('/stats');
     const metaStatsIndex = paths.indexOf('/meta/stats');
+    const myInvitationsIndex = paths.indexOf('/my-invitations');
+    const inviteTokenIndex = paths.indexOf('/invite/:token');
+    const inviteStartIndex = paths.indexOf('/invite/:token/start');
     const paramIdIndex = paths.indexOf('/:id');
 
     expect(metaStatsIndex).toBeLessThan(paramIdIndex);
     expect(statsIndex).toBeLessThan(paramIdIndex);
+    expect(myInvitationsIndex).toBeLessThan(paramIdIndex);
+    expect(inviteTokenIndex).toBeLessThan(paramIdIndex);
+    expect(inviteStartIndex).toBeLessThan(paramIdIndex);
   });
 
   test('optionalAuth middleware attaches decoded token to req.user when valid Bearer token provided', () => {

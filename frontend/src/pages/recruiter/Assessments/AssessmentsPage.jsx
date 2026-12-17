@@ -1,7 +1,20 @@
 import React, { useMemo, useState, useEffect, useCallback } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { fetchQuestions, deleteQuestion, createQuestion } from '../../../api/questionApi';
-import { fetchAssessments, deleteAssessment, createAssessment, fetchAssessmentSubmissions, evaluateSubmission } from '../../../api/assessmentApi';
+import {
+  fetchAssessments,
+  deleteAssessment,
+  createAssessment,
+  fetchAssessmentSubmissions,
+  evaluateSubmission,
+  sendAssessmentInvites,
+  updateAssessment,
+} from '../../../api/assessmentApi';
+import {
+  parseEmailEntries,
+  copyToClipboard,
+  buildInvitePayload,
+} from '../../../utils/assessmentInviteUtils';
 import {
   AlertCircle,
   Award,
@@ -621,6 +634,16 @@ function AssessmentsTab() {
   const [selectedQs, setSelectedQs] = useState([]);
   const [notice, setNotice] = useState('');
   const [assessmentToDelete, setAssessmentToDelete] = useState(null);
+  const [inviteTarget, setInviteTarget] = useState(null);
+  const [inviteEmails, setInviteEmails] = useState('');
+  const [inviteName, setInviteName] = useState('');
+  const [inviteMode, setInviteMode] = useState('Optional');
+  const [inviteExpiryHours, setInviteExpiryHours] = useState(72);
+  const [sendingInvite, setSendingInvite] = useState(false);
+  const [publishingTarget, setPublishingTarget] = useState(false);
+  const [inviteModalError, setInviteModalError] = useState('');
+  const [inviteModalResult, setInviteModalResult] = useState(null);
+  const [inviteLinkCopied, setInviteLinkCopied] = useState(false);
 
   const [customVacancy, setCustomVacancy] = useState('');
 
@@ -655,6 +678,103 @@ function AssessmentsTab() {
   }, [loadAssessments]);
 
   const filtered = assessments.filter(a => `${a.name || a.title || ''} ${a.vacancy || ''} ${a.status || ''}`.toLowerCase().includes(query.toLowerCase()));
+
+  const openInviteModal = (assessment) => {
+    setInviteTarget(assessment);
+    setInviteEmails('');
+    setInviteName('');
+    setInviteMode('Optional');
+    setInviteExpiryHours(72);
+    setInviteModalError('');
+    setInviteModalResult(null);
+    setInviteLinkCopied(false);
+  };
+
+  const closeInviteModal = () => {
+    if (sendingInvite || publishingTarget) return;
+    setInviteTarget(null);
+    setInviteModalError('');
+    setInviteModalResult(null);
+  };
+
+  const parsedInviteEmails = parseEmailEntries(inviteEmails);
+  const inviteTargetStatus = String(inviteTarget?.status || '').trim().toLowerCase();
+  const isInviteTargetDraft = inviteTargetStatus === 'draft';
+  const isInviteTargetArchived = inviteTargetStatus === 'archived';
+  const canSendTargetInvite = Boolean(inviteTarget) && !isInviteTargetDraft && !isInviteTargetArchived;
+
+  const handlePublishInviteTarget = async () => {
+    if (!inviteTarget || publishingTarget) return;
+    const targetId = inviteTarget.numericId || inviteTarget.id;
+    try {
+      setPublishingTarget(true);
+      setInviteModalError('');
+      await updateAssessment(targetId, { status: 'Active' });
+      setInviteTarget((prev) => (prev ? { ...prev, status: 'Active' } : prev));
+      setAssessments((prev) =>
+        prev.map((item) => (item.id === inviteTarget.id ? { ...item, status: 'Active' } : item))
+      );
+    } catch (err) {
+      setInviteModalError(err.response?.data?.message || err.message || 'Failed to publish assessment.');
+    } finally {
+      setPublishingTarget(false);
+    }
+  };
+
+  const handleSendQuickInvite = async (e) => {
+    e.preventDefault();
+    if (!inviteTarget || sendingInvite) return;
+    setInviteModalError('');
+    setInviteModalResult(null);
+
+    if (!canSendTargetInvite) {
+      setInviteModalError(
+        isInviteTargetDraft
+          ? 'Cannot send invitations while the assessment is in Draft status. Publish it first.'
+          : 'Invitations can only be sent for active assessments.'
+      );
+      return;
+    }
+
+    if (parsedInviteEmails.length === 0) {
+      setInviteModalError('Please enter at least one candidate email address.');
+      return;
+    }
+
+    const payload = buildInvitePayload({
+      emails: parsedInviteEmails,
+      candidateName: inviteName,
+      mode: inviteMode,
+      expiresInHours: inviteExpiryHours,
+    });
+
+    try {
+      setSendingInvite(true);
+      const targetId = inviteTarget.assessmentCode || inviteTarget.id;
+      const res = await sendAssessmentInvites(targetId, payload);
+      setInviteModalResult(res);
+
+      const devUrl = res?.invitation?.devInviteUrl || res?.sent?.[0]?.devInviteUrl || '';
+      if (devUrl) {
+        copyToClipboard(devUrl);
+        setInviteLinkCopied(true);
+        setTimeout(() => setInviteLinkCopied(false), 2500);
+      }
+
+      if (!res?.failedCount) {
+        setInviteEmails('');
+        setInviteName('');
+      }
+
+      setNotice(res?.message || 'Assessment invitation updated.');
+      setTimeout(() => setNotice(''), 4000);
+      await loadAssessments();
+    } catch (err) {
+      setInviteModalError(err.response?.data?.message || err.message || 'Failed to send assessment invitation.');
+    } finally {
+      setSendingInvite(false);
+    }
+  };
 
   const openWizard = () => {
     setWizardStep(1);
@@ -756,6 +876,7 @@ function AssessmentsTab() {
                 <td>
                   <div className="am-row-actions">
                     <button title="View candidates" onClick={() => navigate(`/recruiter/assessments/${a.id}/candidates`)}><Users size={15} /></button>
+                    <button title="Send invite" onClick={() => openInviteModal(a)}><Send size={15} /></button>
                     <button title="Preview assessment" onClick={() => navigate(`/recruiter/assessments/${a.id}`)}><Eye size={15} /></button>
                     <button title="Edit assessment" onClick={() => navigate(`/recruiter/assessments/${a.id}/edit`)}><Edit3 size={15} /></button>
                     <button title="Duplicate assessment" onClick={() => { setAssessments([{ ...a, id: `A-${String(Date.now()).slice(-3)}`, name: `${a.name} (Copy)`, status: 'Draft', invited: 0 }, ...assessments]); setNotice('Assessment duplicated.'); setTimeout(() => setNotice(''), 3000); }}><Copy size={15} /></button>
@@ -1173,6 +1294,184 @@ function AssessmentsTab() {
         }}
         onClose={() => setAssessmentToDelete(null)}
       />
+
+      {inviteTarget && (
+        <div
+          className="am-overlay am-overlay--center"
+          onMouseDown={(e) => e.target === e.currentTarget && closeInviteModal()}
+        >
+          <div className="am-modal" role="dialog" aria-modal="true" aria-labelledby="am-invite-modal-title">
+            <header className="am-modal__header">
+              <div>
+                <span className="am-modal__eyebrow">
+                  {inviteTarget.id} · {inviteTarget.status}
+                </span>
+                <h2 id="am-invite-modal-title">Send Assessment Invite</h2>
+                <p>{inviteTarget.name || inviteTarget.title}</p>
+              </div>
+              <button type="button" className="am-drawer__close" onClick={closeInviteModal} aria-label="Close invite modal">
+                <X size={20} />
+              </button>
+            </header>
+
+            <form onSubmit={handleSendQuickInvite}>
+              <div className="am-modal__body">
+                {!canSendTargetInvite && (
+                  <div className="am-invite-banner am-invite-banner--warn" role="alert">
+                    <div className="am-invite-banner__row">
+                      <div className="am-invite-banner__lead">
+                        <AlertCircle size={16} />
+                        <span>
+                          {isInviteTargetDraft
+                            ? 'Draft assessments cannot send invitations until published.'
+                            : 'Archived assessments cannot send invitations.'}
+                        </span>
+                      </div>
+                      {isInviteTargetDraft && (
+                        <button
+                          type="button"
+                          className="am-btn am-btn--primary"
+                          disabled={publishingTarget}
+                          onClick={handlePublishInviteTarget}
+                        >
+                          {publishingTarget ? 'Publishing...' : 'Publish Assessment'}
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                )}
+
+                {inviteModalError && (
+                  <div className="am-invite-banner am-invite-banner--error" role="alert">
+                    <div className="am-invite-banner__lead">
+                      <AlertCircle size={16} />
+                      <span>{inviteModalError}</span>
+                    </div>
+                  </div>
+                )}
+
+                {inviteModalResult && (
+                  <div className="am-invite-banner am-invite-banner--success" role="status">
+                    <span>
+                      {inviteModalResult.sentCount > 0
+                        ? `Sent ${inviteModalResult.sentCount} invitation${inviteModalResult.sentCount === 1 ? '' : 's'}.`
+                        : inviteModalResult.skippedCount > 0
+                          ? `Marked ${inviteModalResult.skippedCount} candidate${inviteModalResult.skippedCount === 1 ? '' : 's'} as skipped.`
+                          : inviteModalResult.message}
+                    </span>
+                    {(inviteModalResult.invitation?.devInviteUrl || inviteModalResult.sent?.[0]?.devInviteUrl) && (
+                      <div className="am-invite-link-box">
+                        <span>
+                          {inviteModalResult.invitation?.devInviteUrl || inviteModalResult.sent[0].devInviteUrl}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const url =
+                              inviteModalResult.invitation?.devInviteUrl ||
+                              inviteModalResult.sent[0].devInviteUrl;
+                            copyToClipboard(url);
+                            setInviteLinkCopied(true);
+                            setTimeout(() => setInviteLinkCopied(false), 2500);
+                          }}
+                        >
+                          <Copy size={12} /> {inviteLinkCopied ? 'Copied!' : 'Copy'}
+                        </button>
+                      </div>
+                    )}
+                    {Array.isArray(inviteModalResult.failed) && inviteModalResult.failed.length > 0 && (
+                      <ul style={{ margin: 0, paddingLeft: 16, color: '#fca5a5', fontSize: '0.75rem' }}>
+                        {inviteModalResult.failed.map((fail) => (
+                          <li key={fail.email}>
+                            {fail.email}: {fail.message}
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </div>
+                )}
+
+                <div className="am-form-grid am-form-grid--wide">
+                  <label className="am-form-label" style={{ gridColumn: '1 / -1' }}>
+                    Candidate Email(s) *
+                    <textarea
+                      className="am-form-input"
+                      rows={2}
+                      style={{ minHeight: 72, paddingTop: 10 }}
+                      placeholder="alex@example.com or comma/newline-separated emails"
+                      value={inviteEmails}
+                      onChange={(e) => {
+                        setInviteEmails(e.target.value);
+                        if (inviteModalError) setInviteModalError('');
+                      }}
+                    />
+                  </label>
+
+                  {parsedInviteEmails.length <= 1 && (
+                    <label className="am-form-label" style={{ gridColumn: '1 / -1' }}>
+                      Candidate Name (Optional)
+                      <input
+                        className="am-form-input"
+                        type="text"
+                        placeholder="e.g. Alex Rivera"
+                        value={inviteName}
+                        onChange={(e) => setInviteName(e.target.value)}
+                      />
+                    </label>
+                  )}
+
+                  <label className="am-form-label">
+                    Delivery Mode
+                    <select
+                      className="am-form-input"
+                      value={inviteMode}
+                      onChange={(e) => setInviteMode(e.target.value)}
+                    >
+                      <option value="Optional">Optional</option>
+                      <option value="Mandatory">Mandatory</option>
+                      <option value="Skip">Skip</option>
+                    </select>
+                  </label>
+
+                  <label className="am-form-label">
+                    Link Expiration
+                    <select
+                      className="am-form-input"
+                      value={inviteExpiryHours}
+                      onChange={(e) => setInviteExpiryHours(Number(e.target.value))}
+                    >
+                      <option value={24}>24 hours</option>
+                      <option value={48}>48 hours</option>
+                      <option value={72}>72 hours</option>
+                      <option value={168}>7 days</option>
+                    </select>
+                  </label>
+                </div>
+              </div>
+
+              <footer className="am-modal__footer">
+                <button type="button" className="am-btn am-btn--ghost" onClick={closeInviteModal}>
+                  Close
+                </button>
+                <button
+                  type="submit"
+                  className="am-btn am-btn--primary"
+                  disabled={!canSendTargetInvite || sendingInvite}
+                >
+                  {sendingInvite ? <Loader2 size={15} className="spin" /> : <Send size={15} />}
+                  {sendingInvite
+                    ? 'Sending...'
+                    : inviteMode === 'Skip'
+                      ? 'Skip Candidate(s)'
+                      : parsedInviteEmails.length > 1
+                        ? `Send ${parsedInviteEmails.length} Invites`
+                        : 'Send Invite'}
+                </button>
+              </footer>
+            </form>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

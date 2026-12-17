@@ -10,10 +10,21 @@ jest.mock('../../config/db', () => ({
   connect: jest.fn(),
   query: jest.fn(),
 }));
+jest.mock('../../services/mailService', () => ({
+  sendInterviewReminderEmail: jest.fn().mockResolvedValue({
+    delivered: false,
+    mode: 'dev-fallback',
+    recipients: ['alice@example.com', 'saman.tech@company.com'],
+  }),
+  sendVerificationEmail: jest.fn(),
+  sendPasswordResetEmail: jest.fn(),
+  sendAssessmentInviteEmail: jest.fn(),
+}));
 
 const request = require('supertest');
 const app = require('../../app');
 const db = require('../../config/db');
+const { sendInterviewReminderEmail } = require('../../services/mailService');
 const { signToken } = require('../../services/tokenService');
 
 describe('Interview Management API & Database Integration Tests', () => {
@@ -450,6 +461,12 @@ describe('Interview Management API & Database Integration Tests', () => {
     });
 
     test('POST /api/interviews/reminders/send dispatches automated reminder log', async () => {
+      sendInterviewReminderEmail.mockResolvedValueOnce({
+        delivered: true,
+        mode: 'smtp',
+        recipients: ['alice@example.com', 'saman.tech@company.com'],
+      });
+
       const res = await request(app)
         .post('/api/interviews/reminders/send')
         .set('Authorization', `Bearer ${recruiterToken}`)
@@ -461,15 +478,26 @@ describe('Interview Management API & Database Integration Tests', () => {
           panelEmails: 'saman.tech@company.com',
           type: '1h',
           reminderMethod: 'both',
+          jobPosition: 'Senior Software Engineer',
         });
 
       expect(res.status).toBe(200);
       expect(res.body.working).toBe(true);
+      expect(sendInterviewReminderEmail).toHaveBeenCalledWith(
+        expect.objectContaining({
+          candidateEmail: 'alice@example.com',
+          panelEmails: 'saman.tech@company.com',
+          type: '1h',
+          jobPosition: 'Senior Software Engineer',
+        })
+      );
       expect(res.body.reminder).toMatchObject({
         slotId: 4,
         candidateEmail: 'alice@example.com',
         type: '1h',
         reminderMethod: 'both',
+        deliveryMode: 'smtp',
+        emailDelivered: true,
         status: 'SENT',
       });
     });
