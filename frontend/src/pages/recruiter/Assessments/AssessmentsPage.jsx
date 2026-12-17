@@ -259,6 +259,7 @@ function QuestionBankTab() {
     snippet: q.prompt || q.questionText || q.title || q.snippet,
     title: q.title || q.prompt || q.snippet,
     prompt: q.prompt || q.questionText || q.snippet,
+    category: q.category || 'General',
     role: q.role || q.jobRole || 'Software Engineer',
     skills: Array.isArray(q.skills) ? q.skills : [],
     type: q.type === 'Multiple Choice' ? 'MCQ' : (q.type === 'Open Ended' ? 'Short Answer' : (q.type || 'MCQ')),
@@ -320,7 +321,7 @@ function QuestionBankTab() {
 
   const filtered = useMemo(() => questions.filter(q => {
     const skillsText = Array.isArray(q.skills) ? q.skills.join(' ') : (q.skills || '');
-    const text = `${q.snippet} ${q.title || ''} ${q.role} ${skillsText} ${q.type} ${q.difficulty} ${q.evalMode} ${q.section || ''} ${q.id || ''}`.toLowerCase();
+    const text = `${q.snippet} ${q.title || ''} ${q.category || ''} ${q.role} ${skillsText} ${q.type} ${q.difficulty} ${q.evalMode} ${q.section || ''} ${q.id || ''}`.toLowerCase();
     return text.includes(query.toLowerCase())
       && (sectionFilter === 'All' || q.section === sectionFilter)
       && (roleFilter === 'All' || q.role === roleFilter)
@@ -564,7 +565,7 @@ function QuestionBankTab() {
           <div className="am-modal">
             <header className="am-modal__header">
               <div>
-                <span className="am-modal__eyebrow">{previewQ.id} · {previewQ.role}</span>
+                <span className="am-modal__eyebrow">{previewQ.id} · {previewQ.role}{previewQ.category ? ` · ${previewQ.category}` : ''}</span>
                 <h2>Question Preview</h2>
               </div>
               <button className="am-drawer__close" onClick={() => setPreviewQ(null)}><X size={20} /></button>
