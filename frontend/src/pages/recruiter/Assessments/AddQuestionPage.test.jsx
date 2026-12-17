@@ -30,14 +30,14 @@ jest.mock('../../../api/questionApi', () => ({
 }));
 
 const fillRequiredQuestionFields = () => {
-  const roleSelect = document.querySelector('.aq-two-col select');
+  const [roleSelect] = screen.getAllByRole('combobox');
   fireEvent.change(roleSelect, { target: { value: 'Software Engineer' } });
 
   const skillInput = screen.getByPlaceholderText(/type a skill and press enter/i);
   fireEvent.change(skillInput, { target: { value: 'Kubernetes' } });
   fireEvent.keyDown(skillInput, { key: 'Enter' });
 
-  const body = document.getElementById('aq-question-body');
+  const body = screen.getByPlaceholderText(/which of the following is not a javascript primitive type/i);
   fireEvent.change(body, { target: { value: 'Explain Kubernetes pod scheduling.' } });
 
   fireEvent.change(screen.getByPlaceholderText(/enter option a/i), { target: { value: 'kube-scheduler' } });
@@ -68,10 +68,8 @@ describe('AddQuestionPage — Question Category (Choose or Type)', () => {
     render(<AddQuestionPage />);
 
     const categorySelect = screen.getByLabelText(/question category/i);
-    await waitFor(() => {
-      expect(screen.getByRole('option', { name: 'Cloud & DevOps' })).toBeInTheDocument();
-      expect(screen.getByRole('option', { name: 'Cybersecurity' })).toBeInTheDocument();
-    });
+    expect(await screen.findByRole('option', { name: 'Cloud & DevOps' })).toBeInTheDocument();
+    expect(screen.getByRole('option', { name: 'Cybersecurity' })).toBeInTheDocument();
 
     expect(screen.getByRole('option', { name: 'Frontend Core' })).toBeInTheDocument();
     expect(screen.getByRole('option', { name: 'Other (Custom category...)' })).toBeInTheDocument();
@@ -101,14 +99,13 @@ describe('AddQuestionPage — Question Category (Choose or Type)', () => {
     fireEvent.change(customInput, { target: { value: '  Cloud & DevOps  ' } });
     fireEvent.click(screen.getByRole('button', { name: /save question/i }));
 
-    await waitFor(() => {
-      expect(createQuestion).toHaveBeenCalledWith(
-        expect.objectContaining({
-          category: 'Cloud & DevOps',
-          section: 'Section 2: Technical Concepts',
-        })
-      );
-    });
+    expect(await screen.findByText(/question saved successfully/i)).toBeInTheDocument();
+    expect(createQuestion).toHaveBeenCalledWith(
+      expect.objectContaining({
+        category: 'Cloud & DevOps',
+        section: 'Section 2: Technical Concepts',
+      })
+    );
 
     act(() => {
       jest.advanceTimersByTime(1000);
@@ -130,11 +127,10 @@ describe('AddQuestionPage — Question Category (Choose or Type)', () => {
 
     fireEvent.click(screen.getByRole('button', { name: /save & add another/i }));
 
-    await waitFor(() => {
-      expect(createQuestion).toHaveBeenCalledWith(
-        expect.objectContaining({ category: 'Data Engineering' })
-      );
-    });
+    expect(await screen.findByText(/question saved successfully/i)).toBeInTheDocument();
+    expect(createQuestion).toHaveBeenCalledWith(
+      expect.objectContaining({ category: 'Data Engineering' })
+    );
 
     act(() => {
       jest.advanceTimersByTime(1000);
@@ -178,11 +174,10 @@ describe('AddQuestionPage — Question Category (Choose or Type)', () => {
 
     fireEvent.click(screen.getByRole('button', { name: /update question/i }));
 
-    await waitFor(() => {
-      expect(updateQuestion).toHaveBeenCalledWith(
-        'Q-305',
-        expect.objectContaining({ category: 'Smart Contracts' })
-      );
-    });
+    expect(await screen.findByText(/question saved successfully/i)).toBeInTheDocument();
+    expect(updateQuestion).toHaveBeenCalledWith(
+      'Q-305',
+      expect.objectContaining({ category: 'Smart Contracts' })
+    );
   });
 });

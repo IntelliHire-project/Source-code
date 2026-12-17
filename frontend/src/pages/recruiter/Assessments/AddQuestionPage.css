@@ -387,11 +387,13 @@
   flex: 1;
   min-width: 50px;
   padding: 0 4px;
+  appearance: textfield;
   -moz-appearance: textfield;
 }
 
 .aq-points-input input::-webkit-outer-spin-button,
 .aq-points-input input::-webkit-inner-spin-button {
+  appearance: none;
   -webkit-appearance: none;
   margin: 0;
 }
