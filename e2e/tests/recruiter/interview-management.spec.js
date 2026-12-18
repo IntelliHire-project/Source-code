@@ -695,36 +695,45 @@ test.describe('IntelliHire - Interview Management E2E Test Suite', () => {
   });
 
   // -------------------------------------------------------------------------
-  // TC-INT-022: Initial Scheduling Phase Rescheduling Policy Setup
+  // TC-INT-022: Multi-Platform Meeting Credentials Setup (Meet / Teams / Zoom)
   // -------------------------------------------------------------------------
-  test('TC-INT-022: Initial Scheduling Phase Rescheduling Policy Setup', async ({ page }) => {
+  test('TC-INT-022: Multi-Platform Meeting Credentials Setup (Meet / Teams / Zoom)', async ({ page }) => {
     await loginWithCleanSlate(page, '/recruiter/interviews');
 
     await page.locator('button:has-text("Create Interview")').click();
     await page.locator('button:has-text("Select & Continue")').click();
-    await expect(page.locator('#intelli-inline-interview-form')).toBeVisible({ timeout: 8000 });
+    const form = page.locator('#intelli-inline-interview-form');
+    await expect(form).toBeVisible({ timeout: 8000 });
 
-    // Verify Rescheduling Workflow & Policy panel during initial scheduling phase
-    await expect(page.locator('text=RESCHEDULING WORKFLOW & POLICY (INITIAL SCHEDULING SETUP)')).toBeVisible({ timeout: 6000 });
-    await expect(page.locator('text=✓ Direct System Rescheduling Enabled')).toBeVisible();
+    // Switch to MS Teams and verify enterprise meeting credentials populate
+    await form.locator('button:has-text("MS Teams")').click();
+    await expect(form.locator('input[name="meetingId"]')).toHaveValue(/\d+/);
+    await expect(form.locator('input[name="meetingPasscode"]')).toHaveValue(/\S+/);
 
-    // Verify Minimum Notice Window & Max Reschedules controls
-    const noticeSelect = page.locator('select:has(option[value="48"])').first();
-    await expect(noticeSelect).toBeVisible();
+    // Switch to Zoom and verify Zoom Meeting ID label and ID populate
+    await form.locator('button:has-text("Zoom")').click();
+    await expect(form.locator('text=ZOOM MEETING ID')).toBeVisible();
+    await expect(form.locator('input[name="meetingId"]')).toHaveValue(/\d+/);
+
+    // Switch back to Google Meet and generate fresh meeting URL
+    await form.locator('button:has-text("Google Meet")').click();
+    await form.locator('button:has-text("Generate Link")').click();
+    await expect(form.locator('input[name="meetingLocation"]')).toHaveValue(/https:\/\/meet\.google\.com\/[a-z]{3}-[a-z]{4}-[a-z]{3}/);
+
+    // Expand compact collapsible Rescheduling Options and verify policy controls
+    const rescheduleToggle = form.locator('button:has-text("Rescheduling Options")');
+    await expect(rescheduleToggle).toHaveAttribute('aria-expanded', 'false');
+    await rescheduleToggle.click();
+    await expect(rescheduleToggle).toHaveAttribute('aria-expanded', 'true');
+    const noticeSelect = form.locator('select:has(option[value="48"])').first();
     await noticeSelect.selectOption('48');
     await expect(noticeSelect).toHaveValue('48');
-
-    // Verify disabling & re-enabling toggle updates status badge live
-    const toggleLabel = page.locator('label:has-text("Enable direct rescheduling through the IntelliHire system") input[type="checkbox"]');
-    await toggleLabel.uncheck();
-    await expect(page.locator('text=Rescheduling Locked')).toBeVisible();
-    await toggleLabel.check();
-    await expect(page.locator('text=✓ Direct System Rescheduling Enabled')).toBeVisible();
+    await expect(rescheduleToggle).toContainText('48h notice');
 
     console.log('\n========== TC-INT-022 ACTUAL RESULT ==========');
-    console.log('Test Scenario : Initial Scheduling Phase Rescheduling Policy Setup');
+    console.log('Test Scenario : Multi-Platform Meeting Credentials Setup (Meet / Teams / Zoom)');
     console.log('Status        : Pass');
-    console.log('Actual Result : Initial scheduling phase rescheduling policy toggles, notice cutoff (48h) and max reschedules verified.');
+    console.log('Actual Result : Verified platform switching across MS Teams, Zoom, and Google Meet credential generation cleanly.');
     console.log('==============================================\n');
   });
 

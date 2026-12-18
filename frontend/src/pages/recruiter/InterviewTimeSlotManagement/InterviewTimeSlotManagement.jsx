@@ -22,6 +22,7 @@ import {
   ShieldCheck,
   Send,
   X,
+  ChevronDown,
   ChevronRight,
   Check,
 } from 'lucide-react';
@@ -376,6 +377,18 @@ export const generateValidMeetingUrl = (platform = 'Google Meet') => {
   return generateMeetingCredentials(platform).meetingLocation;
 };
 
+function parseSlotTimeMinutes(slotTimeStr) {
+  if (!slotTimeStr || typeof slotTimeStr !== 'string') return null;
+  const match = slotTimeStr.trim().match(/^(\d{1,2}):(\d{2})\s*(AM|PM)?/i);
+  if (!match) return null;
+  let h = parseInt(match[1], 10);
+  const m = parseInt(match[2], 10);
+  const ampm = match[3] ? match[3].toUpperCase() : '';
+  if (ampm === 'PM' && h < 12) h += 12;
+  if (ampm === 'AM' && h === 12) h = 0;
+  return h * 60 + m;
+}
+
 function isSlotTimeInPast(slotDate, slotTimeStr) {
   if (!slotDate || !slotTimeStr) return false;
   const today = new Date();
@@ -383,18 +396,12 @@ function isSlotTimeInPast(slotDate, slotTimeStr) {
   if (slotDate < todayStr) return true;
   if (slotDate > todayStr) return false;
   const currentMinutes = today.getHours() * 60 + today.getMinutes();
-  let slotMinutes = 0;
-  const match = slotTimeStr.match(/^(\d{1,2}):(\d{2})\s*(AM|PM)?/i);
-  if (match) {
-    let h = parseInt(match[1], 10);
-    const m = parseInt(match[2], 10);
-    const ampm = match[3] ? match[3].toUpperCase() : '';
-    if (ampm === 'PM' && h < 12) h += 12;
-    if (ampm === 'AM' && h === 12) h = 0;
-    slotMinutes = h * 60 + m;
-  }
+  const slotMinutes = parseSlotTimeMinutes(slotTimeStr) ?? 0;
   return slotMinutes <= currentMinutes;
 }
+
+const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const GOOGLE_MEET_URL_PATTERN = /^https:\/\/meet\.google\.com\/([a-z0-9]{3}-[a-z0-9]{4}-[a-z0-9]{3}|new)(\?.*)?$/i;
 
 const emptyForm = {
   jobPosition: defaultVacancy,
@@ -661,6 +668,7 @@ function RecruiterInterviewTimeSlotManagementPage() {
   const [selectedSlotKey, setSelectedSlotKey] = useState(null);
   const [viewingCandidate, setViewingCandidate] = useState(null);
   const [autoAssignSummary, setAutoAssignSummary] = useState(null);
+  const [showRescheduleOptions, setShowRescheduleOptions] = useState(false);
 
   // If we arrived from another page requesting to open the form directly, skip the choice modal
   // Wait, the flow is: Hero card -> Choice Modal -> Inline Form.
@@ -1345,6 +1353,7 @@ function RecruiterInterviewTimeSlotManagementPage() {
   };
 
   const handlePanelEmailChange = (panelId, emailVal) => {
+    if (formError) setFormError('');
     setPanels(prev =>
       prev.map(p => (p.id === panelId ? { ...p, emails: emailVal } : p))
     );
@@ -1357,6 +1366,7 @@ function RecruiterInterviewTimeSlotManagementPage() {
   };
 
   const handleSlotTimeChange = (panelId, slotId, field, val) => {
+    if (formError) setFormError('');
     setPanels(prev => {
       const next = prev.map(p => {
         if (p.id !== panelId) return p;
@@ -1579,7 +1589,7 @@ function RecruiterInterviewTimeSlotManagementPage() {
   useEffect(() => {
     if (location.state?.editSlot) {
       const slot = location.state.editSlot;
-      setActiveZohoType(location.state.activeZohoType || 'Log');
+      setActiveZohoType(location.state.activeZohoType || 'Google Meet');
       setEditingSlotId(slot.id || 'SLOT-101');
       setShowInlineForm(true);
       setFormData({
@@ -1596,6 +1606,7 @@ function RecruiterInterviewTimeSlotManagementPage() {
 
   const handleFieldChange = event => {
     const { name, value } = event.target;
+    if (formError) setFormError('');
     setFormData(current => ({ ...current, [name]: value }));
   };
 
@@ -1612,16 +1623,13 @@ function RecruiterInterviewTimeSlotManagementPage() {
     if (type === 'In-Person' || type === 'Physical') {
       selectedMedia = 'In-Person';
       isOnline = false;
-    } else if (type === 'Log') {
-      selectedMedia = 'Log';
-      isOnline = false;
     }
-    const resolvedType = isOnline ? 'Online' : (type === 'Log' ? 'Logged' : 'Physical');
+    const resolvedType = isOnline ? 'Online' : 'Physical';
     const initialDate = panels[0]?.selectedDate || new Date().toISOString().split('T')[0];
     const initialCreds = isOnline
       ? generateMeetingCredentials(selectedMedia)
       : {
-          meetingLocation: type === 'Log' ? 'Past Session Evaluation Log' : 'Executive Boardroom 3B, 2nd Floor, HQ Tower',
+          meetingLocation: 'Executive Boardroom 3B, 2nd Floor, HQ Tower',
           meetingId: '',
           meetingPasscode: '',
         };
@@ -1758,33 +1766,87 @@ function RecruiterInterviewTimeSlotManagementPage() {
     }, 100);
   };
 
+  const validateFormSubmission = ({ effectiveDate, currentSlotInterviewType }) => {
+    if (!effectiveDate) {
+      return 'Interview date is required.';
+    }
+
+    const emailSources = editingSlotId
+      ? [{ name: panels[0]?.name || 'Panel', emails: formData.panelEmails || panels[0]?.emails || '' }]
+      : panels;
+
+    for (const panel of emailSources) {
+      const parsedEmails = String(panel.emails || '')
+        .split(',')
+        .map((email) => email.trim())
+        .filter(Boolean);
+      if (parsedEmails.length === 0) {
+        return `At least one panel member email is required for ${panel.name || 'each panel'}.`;
+      }
+      const invalidEmail = parsedEmails.find((email) => !EMAIL_PATTERN.test(email));
+      if (invalidEmail) {
+        return `Invalid panel member email "${invalidEmail}" in ${panel.name || 'panel'}.`;
+      }
+    }
+
+    const trimmedLocation = String(formData.meetingLocation || '').trim();
+    const isPhysical = currentSlotInterviewType === 'Physical' || formData.interviewMedia === 'In-Person';
+    if (isPhysical) {
+      if (trimmedLocation.length < 3) {
+        return 'Physical office venue and room location is required.';
+      }
+    } else {
+      if (!/^https?:\/\/\S+$/i.test(trimmedLocation)) {
+        return 'A valid video meeting URL starting with https:// or http:// is required.';
+      }
+      if ((formData.interviewMedia || 'Google Meet') === 'Google Meet' && !GOOGLE_MEET_URL_PATTERN.test(trimmedLocation)) {
+        return 'Please enter a valid Google Meet link (e.g. https://meet.google.com/abc-defg-hij).';
+      }
+    }
+
+    if (editingSlotId) {
+      const editStart = parseSlotTimeMinutes(formData.startTime);
+      const editEnd = parseSlotTimeMinutes(formData.endTime);
+      if (editStart !== null && editEnd !== null && editEnd <= editStart) {
+        return 'End time must be later than start time.';
+      }
+      return '';
+    }
+
+    for (const p of panels) {
+      for (const s of (p.slots || [])) {
+        const startMins = parseSlotTimeMinutes(s.startTime);
+        const endMins = parseSlotTimeMinutes(s.endTime);
+        if (startMins !== null && endMins !== null && endMins <= startMins) {
+          return `End time must be later than start time in ${p.name || 'panel'}.`;
+        }
+        const avail = checkSlotAvailability(p, s);
+        if (avail.status === 'CONFLICT') {
+          return `Cannot save: ${avail.message}`;
+        }
+      }
+    }
+
+    return '';
+  };
+
   const handleSubmit = event => {
     event.preventDefault();
     setFormError('');
 
     const effectiveDate = formData.interviewDate || panels[0]?.selectedDate || new Date().toISOString().split('T')[0];
-
-    if (!effectiveDate) {
-      setToast({ type: 'error', message: 'Interview date is required.' });
-      setFormError('Interview date is required.');
-      return;
-    }
-
-    const formattedDate = formatDate(effectiveDate);
+    const formattedDate = effectiveDate ? formatDate(effectiveDate) : '';
     const roundSummary = roundTypes.join(', ');
-
     const currentSlotInterviewType = formData.interviewType || (formData.interviewMedia === 'In-Person' || activeZohoType === 'In-Person' ? 'Physical' : 'Online');
 
-    // Mandatory Panel Member Availability Check before assignment/creation
-    for (const p of panels) {
-      for (const s of (p.slots || [])) {
-        const avail = checkSlotAvailability(p, s);
-        if (avail.status === 'CONFLICT') {
-          setToast({ type: 'error', message: `Cannot save: ${avail.message}` });
-          setFormError(`Cannot save: ${avail.message}`);
-          return;
-        }
-      }
+    const validationError = validateFormSubmission({
+      effectiveDate,
+      currentSlotInterviewType,
+    });
+    if (validationError) {
+      setToast({ type: 'error', message: validationError });
+      setFormError(validationError);
+      return;
     }
 
     if (editingSlotId) {
@@ -2079,11 +2141,7 @@ function RecruiterInterviewTimeSlotManagementPage() {
       setPositionFilter(formData.jobPosition);
       setCurrentPage(1);
 
-      if (activeZohoType === 'Log') {
-        setToast({ type: 'success', message: 'Interview evaluation record logged successfully!' });
-      } else {
-        setToast({ type: 'success', message: 'Interview slot created successfully!' });
-      }
+      setToast({ type: 'success', message: 'Interview slot created successfully!' });
     }
 
     setFormData(emptyForm);
@@ -2380,16 +2438,12 @@ function RecruiterInterviewTimeSlotManagementPage() {
                       ? `Edit Interview Time Slot #${editingSlotId}`
                       : (activeZohoType === 'In-Person'
                         ? 'Schedule In-person Physical Interview'
-                        : (activeZohoType === 'Log'
-                          ? 'Log Completed / Past Interview Data'
-                          : 'Schedule Online Video Interview'))}
+                        : 'Schedule Online Video Interview')}
                   </h2>
                   <p style={{ fontSize: '0.86rem', color: '#9599A6', margin: '4px 0 0 0' }}>
                     {activeZohoType === 'In-Person'
                       ? 'Set up physical office venue, room location, building access & panel members'
-                      : (activeZohoType === 'Log'
-                        ? 'Log past candidate interview outcome, ratings, and panel evaluation notes'
-                        : 'Configure Google Meet / MS Teams link, panel member emails, and calendar sync')}
+                      : 'Configure Google Meet / MS Teams / Zoom link, panel member emails, and calendar sync'}
                   </p>
                 </div>
                 <button
@@ -2557,12 +2611,10 @@ function RecruiterInterviewTimeSlotManagementPage() {
                   <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '14px' }}>
                     <div>
                       <h4 style={{ margin: 0, fontSize: '0.95rem', fontWeight: 700, color: '#FFFFFF' }}>
-                        {activeZohoType === 'Log' ? '3. CONDUCTED SESSION PANEL & TIME SLOT' : '3. PANEL ASSIGNMENTS & DYNAMIC TIME SLOTS GENERATOR'}
+                        3. PANEL ASSIGNMENTS &amp; DYNAMIC TIME SLOTS GENERATOR
                       </h4>
                       <p style={{ margin: '4px 0 0 0', fontSize: '0.78rem', color: '#9599A6' }}>
-                        {activeZohoType === 'Log'
-                          ? 'Record panel member emails & the completed interview session time'
-                          : 'Set candidate capacity per panel to auto-generate exact time slots & sync panel emails to Google Calendar'}
+                        Set candidate capacity per panel to auto-generate exact time slots &amp; sync panel emails to Google Calendar
                       </p>
                     </div>
                     <button
@@ -3167,14 +3219,12 @@ function RecruiterInterviewTimeSlotManagementPage() {
                 {/* ── Section 4: Mode-Specific Venue / Link Details ── */}
                 <div style={{ padding: '18px', backgroundColor: '#16171F', border: '1px solid #2A2C38', borderRadius: '12px', marginBottom: '18px' }}>
                   <h4 style={{ margin: 0, fontSize: '0.95rem', fontWeight: 700, color: '#FFFFFF' }}>
-                    {activeZohoType === 'Log' ? '4. PAST EVALUATION RATING & RECOMMENDATION' : '4. ADDITIONAL DETAILS & VENUE'}
+                    4. ADDITIONAL DETAILS &amp; VENUE
                   </h4>
                   <p style={{ margin: '4px 0 14px 0', fontSize: '0.78rem', color: '#9599A6' }}>
                     {activeZohoType === 'In-Person'
                       ? 'Specify physical office premises location and candidate entry guidance.'
-                      : (activeZohoType === 'Log'
-                        ? 'Record candidate performance evaluation and hiring committee recommendation.'
-                        : 'Select meeting platform, configure video call links, and provide instructions.')}
+                      : 'Select meeting platform, configure video call links, and provide instructions.'}
                   </p>
                   <div className="form-grid-2">
                     {activeZohoType === 'In-Person' ? (
@@ -3190,32 +3240,6 @@ function RecruiterInterviewTimeSlotManagementPage() {
                           style={{ backgroundColor: '#1E222D', color: '#FFFFFF' }}
                         />
                       </div>
-                    ) : activeZohoType === 'Log' ? (
-                      <>
-                        <div className="form-group">
-                          <label className="form-label" style={{ fontSize: '0.74rem', color: '#9599A6', fontWeight: 600 }}>CANDIDATE EVALUATION RATING</label>
-                          <div className="select-input-wrap">
-                            <select className="form-control" style={{ backgroundColor: '#1E222D', color: '#FFFFFF' }}>
-                              <option value="5">⭐⭐⭐⭐⭐ (5 Stars - Exceptional)</option>
-                              <option value="4">⭐⭐⭐⭐ (4 Stars - Strong Hire)</option>
-                              <option value="3">⭐⭐⭐ (3 Stars - Average / Borderline)</option>
-                              <option value="2">⭐⭐ (2 Stars - Weak Candidate)</option>
-                              <option value="1">⭐ (1 Star - Reject)</option>
-                            </select>
-                          </div>
-                        </div>
-                        <div className="form-group">
-                          <label className="form-label" style={{ fontSize: '0.74rem', color: '#9599A6', fontWeight: 600 }}>FINAL HIRING DECISION RECOMMENDATION</label>
-                          <div className="select-input-wrap">
-                            <select className="form-control" style={{ backgroundColor: '#1E222D', color: '#FFFFFF' }}>
-                              <option value="NEXT_ROUND">✅ Recommended for Next Round</option>
-                              <option value="HIRED">🎉 Direct Hire Recommendation</option>
-                              <option value="HOLD">⏳ Hold / Under Further Review</option>
-                              <option value="REJECTED">❌ Not Recommended / Rejected</option>
-                            </select>
-                          </div>
-                        </div>
-                      </>
                     ) : (
                       <div className="form-group" style={{ gridColumn: 'span 2' }}>
                         {/* Interview Platform Selector */}
@@ -3672,9 +3696,7 @@ function RecruiterInterviewTimeSlotManagementPage() {
                       <label className="form-label" style={{ fontSize: '0.74rem', color: '#9599A6', fontWeight: 600, display: 'block', marginBottom: '6px' }}>
                         {activeZohoType === 'In-Person'
                           ? 'SECURITY & BUILDING INSTRUCTIONS'
-                          : (activeZohoType === 'Log'
-                            ? 'PANEL EVALUATION FEEDBACK NOTES & REMARKS'
-                            : 'ADDITIONAL INSTRUCTIONS')}
+                          : 'ADDITIONAL INSTRUCTIONS'}
                       </label>
                       <textarea
                         name="additionalNotes"
@@ -3682,9 +3704,7 @@ function RecruiterInterviewTimeSlotManagementPage() {
                         placeholder={
                           activeZohoType === 'In-Person'
                             ? 'e.g. Show ID at main reception, visitor pass required at security desk...'
-                            : (activeZohoType === 'Log'
-                              ? 'e.g. Excellent problem solving skills, strong technical depth, clear communication...'
-                              : 'Instructions for panel members or candidates (e.g. Please join 5 mins early, keep webcam enabled)...')
+                            : 'Instructions for panel members or candidates (e.g. Please join 5 mins early, keep webcam enabled)...'
                         }
                         value={formData.additionalNotes}
                         onChange={handleFieldChange}
@@ -3703,107 +3723,128 @@ function RecruiterInterviewTimeSlotManagementPage() {
                       />
                     </div>
 
-                    {/* Direct System Rescheduling Policy (Configured during Initial Scheduling) */}
-                    {activeZohoType !== 'Log' && (
-                      <div
+                    {/* Collapsible Rescheduling Options (Compact by default) */}
+                    <div
+                      style={{
+                        gridColumn: 'span 2',
+                        backgroundColor: '#1E222D',
+                        border: '1px solid #2A2C38',
+                        borderRadius: '8px',
+                        overflow: 'hidden',
+                      }}
+                    >
+                      <button
+                        type="button"
+                        aria-expanded={showRescheduleOptions}
+                        onClick={() => setShowRescheduleOptions((prev) => !prev)}
                         style={{
-                          gridColumn: 'span 2',
-                          backgroundColor: '#1E222D',
-                          border: '1px solid rgba(107, 140, 255, 0.25)',
-                          borderRadius: '10px',
-                          padding: '14px 16px',
-                          marginTop: '4px',
+                          width: '100%',
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'space-between',
+                          gap: '10px',
+                          padding: '10px 14px',
+                          background: 'transparent',
+                          border: 'none',
+                          color: '#E5E7EB',
+                          cursor: 'pointer',
+                          textAlign: 'left',
                         }}
                       >
-                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '8px', marginBottom: '10px' }}>
-                          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                            <RefreshCw size={15} style={{ color: '#60A5FA' }} />
-                            <span style={{ fontSize: '0.78rem', fontWeight: 700, color: '#FFFFFF', letterSpacing: '0.03em' }}>
-                              RESCHEDULING WORKFLOW &amp; POLICY (INITIAL SCHEDULING SETUP)
-                            </span>
-                          </div>
+                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: '8px', fontSize: '0.8rem', fontWeight: 600 }}>
+                          <RefreshCw size={14} style={{ color: '#60A5FA' }} />
+                          <span>Rescheduling Options</span>
+                        </span>
+                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: '8px' }}>
                           <span
                             style={{
-                              fontSize: '0.68rem',
-                              fontWeight: 700,
-                              padding: '2px 9px',
+                              fontSize: '0.7rem',
+                              fontWeight: 600,
+                              padding: '2px 8px',
                               borderRadius: '10px',
-                              backgroundColor: formData.allowDirectReschedule !== false ? 'rgba(34, 197, 94, 0.15)' : 'rgba(148, 163, 184, 0.15)',
+                              backgroundColor: formData.allowDirectReschedule !== false ? 'rgba(34, 197, 94, 0.12)' : 'rgba(148, 163, 184, 0.14)',
                               color: formData.allowDirectReschedule !== false ? '#4ADE80' : '#94A3B8',
                             }}
                           >
-                            {formData.allowDirectReschedule !== false ? '✓ Direct System Rescheduling Enabled' : 'Rescheduling Locked'}
+                            {formData.allowDirectReschedule !== false
+                              ? `Enabled · ${formData.rescheduleNoticeHours || '24'}h notice · ${formData.maxReschedulesAllowed === 'unlimited' ? 'Unlimited' : `Max ${formData.maxReschedulesAllowed || '2'}`}`
+                              : 'Rescheduling Locked'}
                           </span>
+                          {showRescheduleOptions ? <ChevronDown size={15} color="#9599A6" /> : <ChevronRight size={15} color="#9599A6" />}
+                        </span>
+                      </button>
+
+                      {showRescheduleOptions && (
+                        <div style={{ padding: '12px 14px 14px', borderTop: '1px solid rgba(255,255,255,0.06)' }}>
+                          <label style={{ display: 'flex', alignItems: 'center', gap: '8px', cursor: 'pointer', marginBottom: formData.allowDirectReschedule !== false ? '12px' : 0 }}>
+                            <input
+                              type="checkbox"
+                              checked={formData.allowDirectReschedule !== false}
+                              onChange={(e) => setFormData((prev) => ({ ...prev, allowDirectReschedule: e.target.checked }))}
+                              style={{ accentColor: '#F0B90B', width: '15px', height: '15px', cursor: 'pointer' }}
+                            />
+                            <span style={{ fontSize: '0.8rem', color: '#E5E7EB', fontWeight: 600 }}>
+                              Allow direct rescheduling through IntelliHire for this schedule
+                            </span>
+                          </label>
+
+                          {formData.allowDirectReschedule !== false && (
+                            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '12px' }}>
+                              <div>
+                                <label style={{ display: 'block', fontSize: '0.7rem', color: '#9599A6', fontWeight: 700, marginBottom: '4px' }}>
+                                  MINIMUM NOTICE WINDOW
+                                </label>
+                                <select
+                                  value={formData.rescheduleNoticeHours || '24'}
+                                  onChange={(e) => setFormData((prev) => ({ ...prev, rescheduleNoticeHours: e.target.value }))}
+                                  className="form-control"
+                                  style={{ backgroundColor: '#13141C', color: '#FFFFFF', height: '36px', fontSize: '0.8rem' }}
+                                >
+                                  <option value="12">At least 12 Hours Prior</option>
+                                  <option value="24">At least 24 Hours Prior</option>
+                                  <option value="48">At least 48 Hours Prior</option>
+                                </select>
+                              </div>
+
+                              <div>
+                                <label style={{ display: 'block', fontSize: '0.7rem', color: '#9599A6', fontWeight: 700, marginBottom: '4px' }}>
+                                  MAX RESCHEDULES ALLOWED
+                                </label>
+                                <select
+                                  value={formData.maxReschedulesAllowed || '2'}
+                                  onChange={(e) => setFormData((prev) => ({ ...prev, maxReschedulesAllowed: e.target.value }))}
+                                  className="form-control"
+                                  style={{ backgroundColor: '#13141C', color: '#FFFFFF', height: '36px', fontSize: '0.8rem' }}
+                                >
+                                  <option value="1">1 Reschedule</option>
+                                  <option value="2">Up to 2 Reschedules</option>
+                                  <option value="unlimited">Unlimited (Recruiter Approval)</option>
+                                </select>
+                              </div>
+
+                              <div style={{ display: 'flex', alignItems: 'center' }}>
+                                <label style={{ display: 'flex', alignItems: 'center', gap: '8px', cursor: 'pointer', margin: 0 }}>
+                                  <input
+                                    type="checkbox"
+                                    checked={formData.autoNotifyOnReschedule !== false}
+                                    onChange={(e) => setFormData((prev) => ({ ...prev, autoNotifyOnReschedule: e.target.checked }))}
+                                    style={{ accentColor: '#22C55E', width: '15px', height: '15px', cursor: 'pointer' }}
+                                  />
+                                  <span style={{ fontSize: '0.76rem', color: '#9CA3AF', lineHeight: 1.35 }}>
+                                    Auto-sync Calendar &amp; email alerts on reschedule
+                                  </span>
+                                </label>
+                              </div>
+                            </div>
+                          )}
                         </div>
-
-                        <label style={{ display: 'flex', alignItems: 'center', gap: '8px', cursor: 'pointer', marginBottom: formData.allowDirectReschedule !== false ? '12px' : 0 }}>
-                          <input
-                            type="checkbox"
-                            checked={formData.allowDirectReschedule !== false}
-                            onChange={(e) => setFormData((prev) => ({ ...prev, allowDirectReschedule: e.target.checked }))}
-                            style={{ accentColor: '#F0B90B', width: '15px', height: '15px', cursor: 'pointer' }}
-                          />
-                          <span style={{ fontSize: '0.8rem', color: '#E5E7EB', fontWeight: 600 }}>
-                            Enable direct rescheduling through the IntelliHire system for this schedule
-                          </span>
-                        </label>
-
-                        {formData.allowDirectReschedule !== false && (
-                          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(190px, 1fr))', gap: '12px', paddingTop: '10px', borderTop: '1px solid rgba(255,255,255,0.06)' }}>
-                            <div>
-                              <label style={{ display: 'block', fontSize: '0.7rem', color: '#9599A6', fontWeight: 700, marginBottom: '4px' }}>
-                                MINIMUM NOTICE WINDOW
-                              </label>
-                              <select
-                                value={formData.rescheduleNoticeHours || '24'}
-                                onChange={(e) => setFormData((prev) => ({ ...prev, rescheduleNoticeHours: e.target.value }))}
-                                className="form-control"
-                                style={{ backgroundColor: '#13141C', color: '#FFFFFF', height: '36px', fontSize: '0.8rem' }}
-                              >
-                                <option value="12">At least 12 Hours Prior</option>
-                                <option value="24">At least 24 Hours Prior</option>
-                                <option value="48">At least 48 Hours Prior</option>
-                              </select>
-                            </div>
-
-                            <div>
-                              <label style={{ display: 'block', fontSize: '0.7rem', color: '#9599A6', fontWeight: 700, marginBottom: '4px' }}>
-                                MAX RESCHEDULES ALLOWED
-                              </label>
-                              <select
-                                value={formData.maxReschedulesAllowed || '2'}
-                                onChange={(e) => setFormData((prev) => ({ ...prev, maxReschedulesAllowed: e.target.value }))}
-                                className="form-control"
-                                style={{ backgroundColor: '#13141C', color: '#FFFFFF', height: '36px', fontSize: '0.8rem' }}
-                              >
-                                <option value="1">1 Reschedule</option>
-                                <option value="2">Up to 2 Reschedules</option>
-                                <option value="unlimited">Unlimited (Recruiter Approval)</option>
-                              </select>
-                            </div>
-
-                            <div style={{ display: 'flex', alignItems: 'center' }}>
-                              <label style={{ display: 'flex', alignItems: 'center', gap: '8px', cursor: 'pointer', margin: 0 }}>
-                                <input
-                                  type="checkbox"
-                                  checked={formData.autoNotifyOnReschedule !== false}
-                                  onChange={(e) => setFormData((prev) => ({ ...prev, autoNotifyOnReschedule: e.target.checked }))}
-                                  style={{ accentColor: '#22C55E', width: '15px', height: '15px', cursor: 'pointer' }}
-                                />
-                                <span style={{ fontSize: '0.76rem', color: '#9CA3AF', lineHeight: 1.35 }}>
-                                  Auto-sync Google Calendar &amp; send email alerts upon reschedule
-                                </span>
-                              </label>
-                            </div>
-                          </div>
-                        )}
-                      </div>
-                    )}
+                      )}
+                    </div>
                   </div>
                 </div>
 
                 {/* ── Section 5: Auto-Assign Candidates Preview ── */}
-                {!editingSlotId && activeZohoType !== 'Log' && (
+                {!editingSlotId && (
                   <div style={{ padding: '18px', backgroundColor: '#16171F', border: '1px solid #2A2C38', borderRadius: '12px', marginBottom: '18px' }}>
                     <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '12px' }}>
                       <h4 style={{ margin: 0, fontSize: '0.95rem', fontWeight: 700, color: '#FFFFFF' }}>
@@ -4529,13 +4570,34 @@ function RecruiterInterviewTimeSlotManagementPage() {
                   </div>
                 )}
 
+                {formError && (
+                  <div
+                    role="alert"
+                    className="slot-form-error-banner"
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: '8px',
+                      padding: '10px 14px',
+                      marginTop: '16px',
+                      borderRadius: '8px',
+                      backgroundColor: 'rgba(239, 68, 68, 0.12)',
+                      border: '1px solid rgba(239, 68, 68, 0.35)',
+                      color: '#FCA5A5',
+                      fontSize: '0.84rem',
+                      fontWeight: 600,
+                    }}
+                  >
+                    <AlertCircle size={16} style={{ color: '#EF4444', flexShrink: 0 }} />
+                    <span>{formError}</span>
+                  </div>
+                )}
+
                 {/* Form Buttons */}
                 <div className="form-actions-row" style={{ marginTop: '24px', display: 'flex', gap: '12px', alignItems: 'center', flexWrap: 'wrap' }}>
                   <button type="submit" className="btn-primary-accent" style={{ padding: '12px 24px' }}>
                     <span>
-                      {editingSlotId
-                        ? 'Update Interview Slot'
-                        : (activeZohoType === 'Log' ? 'Save Logged Interview' : 'Save & Sync Google Calendar')}
+                      {editingSlotId ? 'Update Interview Slot' : 'Save & Sync Google Calendar'}
                     </span>
                   </button>
                   <button
