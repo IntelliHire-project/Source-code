@@ -241,6 +241,47 @@ describe('interviewModel Unit Tests', () => {
       );
       expect(created.id).toBe(12);
       expect(created.status).toBe('AVAILABLE');
+      expect(created.allowDirectReschedule).toBe(true);
+      expect(created.rescheduleNoticeHours).toBe('24');
+    });
+
+    test('persists custom rescheduling policy settings on slot creation', async () => {
+      db.query
+        .mockResolvedValueOnce({ rows: [{ id: 14 }] })
+        .mockResolvedValueOnce({
+          rows: [
+            {
+              id: 14,
+              interview_date: '2026-12-08',
+              status: 'AVAILABLE',
+              allow_direct_reschedule: false,
+              reschedule_notice_hours: '48',
+              max_reschedules_allowed: '1',
+              auto_notify_on_reschedule: false,
+            },
+          ],
+        });
+
+      const created = await createInterviewSlot({
+        interviewDate: '2026-12-08',
+        allowDirectReschedule: false,
+        rescheduleNoticeHours: '48',
+        maxReschedulesAllowed: '1',
+        autoNotifyOnReschedule: false,
+      });
+
+      expect(db.query).toHaveBeenNthCalledWith(
+        1,
+        expect.stringContaining('allow_direct_reschedule'),
+        expect.arrayContaining([false, '48', '1', false])
+      );
+      expect(created).toMatchObject({
+        id: 14,
+        allowDirectReschedule: false,
+        rescheduleNoticeHours: '48',
+        maxReschedulesAllowed: '1',
+        autoNotifyOnReschedule: false,
+      });
     });
 
     test('inserts candidate allocation and sets status SCHEDULED when candidate is assigned', async () => {

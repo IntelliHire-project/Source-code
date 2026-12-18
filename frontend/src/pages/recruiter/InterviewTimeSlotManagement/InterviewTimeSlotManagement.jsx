@@ -48,6 +48,7 @@ import {
 } from '../../../services/interviewService';
 import {
   fetchInterviewSlots,
+  fetchRescheduleRequests,
   createInterviewSlot,
   bulkCreateInterviewSlots,
   updateInterviewSlot,
@@ -695,6 +696,23 @@ function RecruiterInterviewTimeSlotManagementPage() {
       .catch(err => {
         console.warn('Backend fetch fallback:', err.message);
       });
+
+    fetchRescheduleRequests()
+      .then((res) => {
+        if (res && Array.isArray(res.requests) && res.requests.length > 0) {
+          setRescheduleRequests((prev) => {
+            const existingIds = new Set(prev.map((r) => String(r.id)));
+            const merged = [...prev];
+            res.requests.forEach((req) => {
+              if (!existingIds.has(String(req.id))) {
+                merged.push(req);
+              }
+            });
+            return merged;
+          });
+        }
+      })
+      .catch(() => {});
   }, []);
 
   // Keyboard navigation for Format Selector Modal (Enter to continue, Escape to close)
@@ -1859,6 +1877,10 @@ function RecruiterInterviewTimeSlotManagementPage() {
         panelEmails: panels[0]?.emails || 'techlead@company.com, hr@company.com',
         meetingLocation: formData.meetingLocation,
         additionalNotes: formData.additionalNotes,
+        allowDirectReschedule: formData.allowDirectReschedule !== false,
+        rescheduleNoticeHours: formData.rescheduleNoticeHours || '24',
+        maxReschedulesAllowed: formData.maxReschedulesAllowed || '2',
+        autoNotifyOnReschedule: formData.autoNotifyOnReschedule !== false,
       };
       updateInterviewSlot(editingSlotId, updatedPayload).catch(() => { });
 
@@ -1968,6 +1990,10 @@ function RecruiterInterviewTimeSlotManagementPage() {
             panelName: s.panelName,
             panelEmails: s.panelEmails,
             additionalNotes: s.additionalNotes,
+            allowDirectReschedule: s.allowDirectReschedule !== false,
+            rescheduleNoticeHours: s.rescheduleNoticeHours || '24',
+            maxReschedulesAllowed: s.maxReschedulesAllowed || '2',
+            autoNotifyOnReschedule: s.autoNotifyOnReschedule !== false,
             candidate: candidatePayload,
             status: candidatePayload ? 'SCHEDULED' : 'AVAILABLE',
             bookedCount: candidatePayload ? 1 : 0,
@@ -1996,6 +2022,10 @@ function RecruiterInterviewTimeSlotManagementPage() {
             panelName: s.panelName,
             panelEmails: s.panelEmails,
             additionalNotes: s.additionalNotes,
+            allowDirectReschedule: s.allowDirectReschedule !== false,
+            rescheduleNoticeHours: s.rescheduleNoticeHours || '24',
+            maxReschedulesAllowed: s.maxReschedulesAllowed || '2',
+            autoNotifyOnReschedule: s.autoNotifyOnReschedule !== false,
             candidate: candidatePayload,
             status: candidatePayload ? 'SCHEDULED' : 'AVAILABLE',
             bookedCount: candidatePayload ? 1 : 0,
