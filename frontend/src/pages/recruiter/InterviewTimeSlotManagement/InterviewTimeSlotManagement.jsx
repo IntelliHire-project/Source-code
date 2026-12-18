@@ -22,6 +22,7 @@ import {
   ShieldCheck,
   Send,
   X,
+  ChevronDown,
   ChevronRight,
   Check,
 } from 'lucide-react';
@@ -418,6 +419,10 @@ const emptyForm = {
   meetingId: '284 912 049 192',
   meetingPasscode: 'inTelli#2026',
   additionalNotes: '',
+  allowDirectReschedule: true,
+  rescheduleNoticeHours: '24',
+  maxReschedulesAllowed: '2',
+  autoNotifyOnReschedule: true,
 };
 
 export const CANDIDATES_BY_ROLE = {
@@ -663,6 +668,7 @@ function RecruiterInterviewTimeSlotManagementPage() {
   const [selectedSlotKey, setSelectedSlotKey] = useState(null);
   const [viewingCandidate, setViewingCandidate] = useState(null);
   const [autoAssignSummary, setAutoAssignSummary] = useState(null);
+  const [showRescheduleOptions, setShowRescheduleOptions] = useState(false);
 
   // If we arrived from another page requesting to open the form directly, skip the choice modal
   // Wait, the flow is: Hero card -> Choice Modal -> Inline Form.
@@ -1926,6 +1932,10 @@ function RecruiterInterviewTimeSlotManagementPage() {
             additionalNotes: formData.additionalNotes || 'N/A',
             bookedCount: sRow.assignedCandidate ? 1 : 0,
             assignedCandidate: sRow.assignedCandidate || null,
+            allowDirectReschedule: formData.allowDirectReschedule !== false,
+            rescheduleNoticeHours: formData.rescheduleNoticeHours || '24',
+            maxReschedulesAllowed: formData.maxReschedulesAllowed || '2',
+            autoNotifyOnReschedule: formData.autoNotifyOnReschedule !== false,
           });
         });
       });
@@ -2019,6 +2029,10 @@ function RecruiterInterviewTimeSlotManagementPage() {
             panelName: s.panelName,
             panelEmails: s.panelEmails,
             meetingLocation: s.meetingLocation,
+            allowDirectReschedule: s.allowDirectReschedule !== false,
+            rescheduleNoticeHours: s.rescheduleNoticeHours || '24',
+            maxReschedulesAllowed: s.maxReschedulesAllowed || '2',
+            autoNotifyOnReschedule: s.autoNotifyOnReschedule !== false,
             isCustom: true,
           };
         });
@@ -2061,6 +2075,10 @@ function RecruiterInterviewTimeSlotManagementPage() {
               jobPosition: cand.jobPosition || cand.role || s.jobPosition || formData.jobPosition || 'Senior Software Engineer',
               status: 'ALLOCATED',
               score: cand.score || 85,
+              allowDirectReschedule: s.allowDirectReschedule !== false,
+              rescheduleNoticeHours: s.rescheduleNoticeHours || '24',
+              maxReschedulesAllowed: s.maxReschedulesAllowed || '2',
+              autoNotifyOnReschedule: s.autoNotifyOnReschedule !== false,
             };
             const exIdx = currentAllocations.findIndex(a =>
               (a.candidateId && String(a.candidateId) === String(candId)) ||
@@ -3703,6 +3721,124 @@ function RecruiterInterviewTimeSlotManagementPage() {
                           border: '1px solid #2A2C38'
                         }}
                       />
+                    </div>
+
+                    {/* Collapsible Rescheduling Options (Compact by default) */}
+                    <div
+                      style={{
+                        gridColumn: 'span 2',
+                        backgroundColor: '#1E222D',
+                        border: '1px solid #2A2C38',
+                        borderRadius: '8px',
+                        overflow: 'hidden',
+                      }}
+                    >
+                      <button
+                        type="button"
+                        aria-expanded={showRescheduleOptions}
+                        onClick={() => setShowRescheduleOptions((prev) => !prev)}
+                        style={{
+                          width: '100%',
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'space-between',
+                          gap: '10px',
+                          padding: '10px 14px',
+                          background: 'transparent',
+                          border: 'none',
+                          color: '#E5E7EB',
+                          cursor: 'pointer',
+                          textAlign: 'left',
+                        }}
+                      >
+                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: '8px', fontSize: '0.8rem', fontWeight: 600 }}>
+                          <RefreshCw size={14} style={{ color: '#60A5FA' }} />
+                          <span>Rescheduling Options</span>
+                        </span>
+                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: '8px' }}>
+                          <span
+                            style={{
+                              fontSize: '0.7rem',
+                              fontWeight: 600,
+                              padding: '2px 8px',
+                              borderRadius: '10px',
+                              backgroundColor: formData.allowDirectReschedule !== false ? 'rgba(34, 197, 94, 0.12)' : 'rgba(148, 163, 184, 0.14)',
+                              color: formData.allowDirectReschedule !== false ? '#4ADE80' : '#94A3B8',
+                            }}
+                          >
+                            {formData.allowDirectReschedule !== false
+                              ? `Enabled · ${formData.rescheduleNoticeHours || '24'}h notice · ${formData.maxReschedulesAllowed === 'unlimited' ? 'Unlimited' : `Max ${formData.maxReschedulesAllowed || '2'}`}`
+                              : 'Rescheduling Locked'}
+                          </span>
+                          {showRescheduleOptions ? <ChevronDown size={15} color="#9599A6" /> : <ChevronRight size={15} color="#9599A6" />}
+                        </span>
+                      </button>
+
+                      {showRescheduleOptions && (
+                        <div style={{ padding: '12px 14px 14px', borderTop: '1px solid rgba(255,255,255,0.06)' }}>
+                          <label style={{ display: 'flex', alignItems: 'center', gap: '8px', cursor: 'pointer', marginBottom: formData.allowDirectReschedule !== false ? '12px' : 0 }}>
+                            <input
+                              type="checkbox"
+                              checked={formData.allowDirectReschedule !== false}
+                              onChange={(e) => setFormData((prev) => ({ ...prev, allowDirectReschedule: e.target.checked }))}
+                              style={{ accentColor: '#F0B90B', width: '15px', height: '15px', cursor: 'pointer' }}
+                            />
+                            <span style={{ fontSize: '0.8rem', color: '#E5E7EB', fontWeight: 600 }}>
+                              Allow direct rescheduling through IntelliHire for this schedule
+                            </span>
+                          </label>
+
+                          {formData.allowDirectReschedule !== false && (
+                            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '12px' }}>
+                              <div>
+                                <label style={{ display: 'block', fontSize: '0.7rem', color: '#9599A6', fontWeight: 700, marginBottom: '4px' }}>
+                                  MINIMUM NOTICE WINDOW
+                                </label>
+                                <select
+                                  value={formData.rescheduleNoticeHours || '24'}
+                                  onChange={(e) => setFormData((prev) => ({ ...prev, rescheduleNoticeHours: e.target.value }))}
+                                  className="form-control"
+                                  style={{ backgroundColor: '#13141C', color: '#FFFFFF', height: '36px', fontSize: '0.8rem' }}
+                                >
+                                  <option value="12">At least 12 Hours Prior</option>
+                                  <option value="24">At least 24 Hours Prior</option>
+                                  <option value="48">At least 48 Hours Prior</option>
+                                </select>
+                              </div>
+
+                              <div>
+                                <label style={{ display: 'block', fontSize: '0.7rem', color: '#9599A6', fontWeight: 700, marginBottom: '4px' }}>
+                                  MAX RESCHEDULES ALLOWED
+                                </label>
+                                <select
+                                  value={formData.maxReschedulesAllowed || '2'}
+                                  onChange={(e) => setFormData((prev) => ({ ...prev, maxReschedulesAllowed: e.target.value }))}
+                                  className="form-control"
+                                  style={{ backgroundColor: '#13141C', color: '#FFFFFF', height: '36px', fontSize: '0.8rem' }}
+                                >
+                                  <option value="1">1 Reschedule</option>
+                                  <option value="2">Up to 2 Reschedules</option>
+                                  <option value="unlimited">Unlimited (Recruiter Approval)</option>
+                                </select>
+                              </div>
+
+                              <div style={{ display: 'flex', alignItems: 'center' }}>
+                                <label style={{ display: 'flex', alignItems: 'center', gap: '8px', cursor: 'pointer', margin: 0 }}>
+                                  <input
+                                    type="checkbox"
+                                    checked={formData.autoNotifyOnReschedule !== false}
+                                    onChange={(e) => setFormData((prev) => ({ ...prev, autoNotifyOnReschedule: e.target.checked }))}
+                                    style={{ accentColor: '#22C55E', width: '15px', height: '15px', cursor: 'pointer' }}
+                                  />
+                                  <span style={{ fontSize: '0.76rem', color: '#9CA3AF', lineHeight: 1.35 }}>
+                                    Auto-sync Calendar &amp; email alerts on reschedule
+                                  </span>
+                                </label>
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                      )}
                     </div>
                   </div>
                 </div>

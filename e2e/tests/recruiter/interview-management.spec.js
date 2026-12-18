@@ -720,6 +720,16 @@ test.describe('IntelliHire - Interview Management E2E Test Suite', () => {
     await form.locator('button:has-text("Generate Link")').click();
     await expect(form.locator('input[name="meetingLocation"]')).toHaveValue(/https:\/\/meet\.google\.com\/[a-z]{3}-[a-z]{4}-[a-z]{3}/);
 
+    // Expand compact collapsible Rescheduling Options and verify policy controls
+    const rescheduleToggle = form.locator('button:has-text("Rescheduling Options")');
+    await expect(rescheduleToggle).toHaveAttribute('aria-expanded', 'false');
+    await rescheduleToggle.click();
+    await expect(rescheduleToggle).toHaveAttribute('aria-expanded', 'true');
+    const noticeSelect = form.locator('select:has(option[value="48"])').first();
+    await noticeSelect.selectOption('48');
+    await expect(noticeSelect).toHaveValue('48');
+    await expect(rescheduleToggle).toContainText('48h notice');
+
     console.log('\n========== TC-INT-022 ACTUAL RESULT ==========');
     console.log('Test Scenario : Multi-Platform Meeting Credentials Setup (Meet / Teams / Zoom)');
     console.log('Status        : Pass');
