@@ -1451,3 +1451,180 @@
 .timer-expired-icon {
   color: #f87171;
 }
+
+/* ── Microphone Permission Bar & Alerts ── */
+.mic-permission-bar {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 12px 16px;
+  border-radius: var(--radius-md);
+  background-color: var(--primary-dark);
+  border: 1px solid var(--border-dark);
+}
+
+.mic-permission-bar.tone-success {
+  border-color: color-mix(in srgb, var(--success) 40%, transparent);
+}
+
+.mic-permission-bar.tone-warning {
+  border-color: color-mix(in srgb, var(--warning) 45%, transparent);
+}
+
+.mic-permission-bar.tone-danger {
+  border-color: color-mix(in srgb, var(--crisis) 45%, transparent);
+}
+
+.mic-permission-bar-left {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.mic-permission-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 12px;
+  border-radius: var(--radius-full);
+  font-size: 0.76rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.4px;
+  background-color: var(--primary-light);
+  color: var(--text-on-dark);
+}
+
+.tone-success .mic-permission-badge {
+  background-color: color-mix(in srgb, var(--success) 16%, transparent);
+  color: var(--success);
+}
+
+.tone-warning .mic-permission-badge {
+  background-color: color-mix(in srgb, var(--warning) 16%, transparent);
+  color: var(--warning);
+}
+
+.tone-danger .mic-permission-badge {
+  background-color: color-mix(in srgb, var(--crisis) 18%, transparent);
+  color: var(--crisis);
+}
+
+.mic-device-select {
+  background-color: var(--primary);
+  border: 1px solid var(--border-dark);
+  color: var(--text-on-dark);
+  border-radius: var(--radius-sm);
+  padding: 5px 10px;
+  font-size: 0.8rem;
+  max-width: 240px;
+  outline: none;
+}
+
+.mic-device-select:focus {
+  border-color: var(--accent);
+}
+
+.mic-device-select:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.mic-permission-bar-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.mic-perm-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 14px;
+  border-radius: var(--radius-full);
+  font-size: 0.8rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.2s ease;
+}
+
+.mic-perm-btn.primary {
+  background-color: var(--accent);
+  color: var(--primary);
+  border: none;
+}
+
+.mic-perm-btn.primary:hover:not(:disabled) {
+  background-color: var(--accent-dark);
+}
+
+.mic-perm-btn.ghost {
+  background-color: transparent;
+  color: var(--text-on-dark-muted);
+  border: 1px solid var(--border-dark);
+}
+
+.mic-perm-btn.ghost:hover:not(:disabled) {
+  color: var(--text-on-dark);
+  border-color: var(--accent);
+}
+
+.mic-perm-btn:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.mic-permission-alert {
+  width: 100%;
+  padding: 14px 18px;
+  border-radius: var(--radius-md);
+  background-color: color-mix(in srgb, var(--crisis) 10%, var(--primary-dark));
+  border: 1px solid color-mix(in srgb, var(--crisis) 40%, transparent);
+  color: var(--text-on-dark);
+}
+
+.mic-permission-alert.tone-warning {
+  background-color: color-mix(in srgb, var(--warning) 10%, var(--primary-dark));
+  border-color: color-mix(in srgb, var(--warning) 40%, transparent);
+}
+
+.mic-alert-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.9rem;
+  margin-bottom: 6px;
+}
+
+.mic-permission-alert.tone-danger .mic-alert-header {
+  color: var(--crisis);
+}
+
+.mic-permission-alert.tone-warning .mic-alert-header {
+  color: var(--warning);
+}
+
+.mic-alert-message {
+  margin: 0;
+  font-size: 0.85rem;
+  line-height: 1.5;
+  color: var(--text-on-dark-muted);
+}
+
+.mic-alert-steps {
+  margin: 8px 0 0 18px;
+  padding: 0;
+  font-size: 0.82rem;
+  line-height: 1.55;
+  color: var(--text-on-dark-muted);
+}
+
+.record-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}

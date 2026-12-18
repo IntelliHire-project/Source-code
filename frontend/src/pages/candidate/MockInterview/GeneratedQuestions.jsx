@@ -1,8 +1,13 @@
 import React, { useState, useContext, useEffect, useRef } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
-import { Clock, RotateCcw, Play, HelpCircle, Sparkles, Brain, ChevronDown, ChevronUp, Target, Lightbulb, Briefcase, Award, SlidersHorizontal, RefreshCw } from 'lucide-react';
+import { Clock, RotateCcw, Play, HelpCircle, Sparkles, Brain, ChevronDown, ChevronUp, Target, Lightbulb, Briefcase, Award, SlidersHorizontal, RefreshCw, Mic, MicOff, ShieldAlert, CheckCircle2 } from 'lucide-react';
 import { CandidatePageContext } from '../CandidateDashboard/CandidateDashboard';
 import { generateMockInterviewQuestions } from '../../../api/mockInterviewApi';
+import { useMicrophonePermission } from '../../../hooks/useMicrophonePermission';
+import {
+  MICROPHONE_PERMISSION_STATES,
+  getMicrophonePermissionMeta,
+} from '../../../utils/microphonePermission';
 import './GeneratedQuestions.css';
 
 const DEFAULT_QUESTIONS = [
@@ -144,6 +149,30 @@ export default function GeneratedQuestions() {
   const [questions, setQuestions] = useState(initialQuestionsInfo.questions);
   const [generatingId, setGeneratingId] = useState(null);
   const [interviewMode, setInterviewMode] = useState('text');
+
+  const {
+    permissionState: micPermissionState,
+    isRequesting: isRequestingMic,
+    errorInfo: micErrorInfo,
+    audioDevices: micDevices,
+    selectedDeviceId: selectedMicDeviceId,
+    setSelectedDeviceId: setSelectedMicDeviceId,
+    requestPermission: requestMicPermission,
+    refreshPermission: refreshMicPermission,
+  } = useMicrophonePermission({ enabled: interviewMode === 'voice' });
+
+  const micMeta = getMicrophonePermissionMeta(micPermissionState, micErrorInfo);
+
+  const handleStartVoiceBotInterview = async () => {
+    if (micPermissionState === MICROPHONE_PERMISSION_STATES.GRANTED) {
+      handleStartInterview(null, 'voice');
+      return;
+    }
+    const result = await requestMicPermission();
+    if (result?.granted) {
+      handleStartInterview(null, 'voice');
+    }
+  };
 
   const persistGeneratedQuestions = (nextQuestions, nextAnalysis, nextSource) => {
     try {
@@ -699,12 +728,104 @@ export default function GeneratedQuestions() {
           <div className="voice-bot-card">
             <h2>Interactive Voice Bot</h2>
             <p>Practice with our AI Voice Bot using speech-to-text. It will dynamically ask questions and evaluate your spoken answers in real time.</p>
+
+            <div className={`gq-mic-preflight gq-mic-tone-${micMeta.tone}`} role="status">
+              <div className="gq-mic-preflight-header">
+                <span className="gq-mic-status-pill">
+                  {micPermissionState === MICROPHONE_PERMISSION_STATES.GRANTED ? (
+                    <CheckCircle2 size={14} />
+                  ) : micPermissionState === MICROPHONE_PERMISSION_STATES.DENIED ||
+                    micPermissionState === MICROPHONE_PERMISSION_STATES.UNAVAILABLE ? (
+                    <MicOff size={14} />
+                  ) : micPermissionState === MICROPHONE_PERMISSION_STATES.BUSY ? (
+                    <ShieldAlert size={14} />
+                  ) : (
+                    <Mic size={14} />
+                  )}
+                  <span>{micMeta.label}</span>
+                </span>
+
+                {micPermissionState === MICROPHONE_PERMISSION_STATES.GRANTED &&
+                  micDevices.length > 1 && (
+                    <select
+                      className="gq-mic-device-select"
+                      aria-label="Select microphone"
+                      value={selectedMicDeviceId}
+                      onChange={(e) => setSelectedMicDeviceId(e.target.value)}
+                    >
+                      {micDevices.map((device) => (
+                        <option key={device.deviceId} value={device.deviceId}>
+                          {device.label}
+                        </option>
+                      ))}
+                    </select>
+                  )}
+              </div>
+
+              <p className="gq-mic-preflight-summary">{micMeta.summary}</p>
+
+              {micErrorInfo?.troubleshootingSteps?.length > 0 && (
+                <ul className="gq-mic-steps">
+                  {micErrorInfo.troubleshootingSteps.map((step, idx) => (
+                    <li key={idx}>{step}</li>
+                  ))}
+                </ul>
+              )}
+
+              <div className="gq-mic-preflight-actions">
+                {micPermissionState === MICROPHONE_PERMISSION_STATES.PROMPT && (
+                  <button
+                    type="button"
+                    className="gq-mic-action-btn"
+                    onClick={() => requestMicPermission()}
+                    disabled={isRequestingMic}
+                  >
+                    <Mic size={14} />
+                    <span>{isRequestingMic ? 'Requesting Access...' : 'Allow Microphone'}</span>
+                  </button>
+                )}
+                {(micPermissionState === MICROPHONE_PERMISSION_STATES.DENIED ||
+                  micPermissionState === MICROPHONE_PERMISSION_STATES.BUSY ||
+                  micPermissionState === MICROPHONE_PERMISSION_STATES.UNAVAILABLE) && (
+                  <>
+                    {micErrorInfo?.canRetry !== false && (
+                      <button
+                        type="button"
+                        className="gq-mic-action-btn"
+                        onClick={
+                          micPermissionState === MICROPHONE_PERMISSION_STATES.DENIED
+                            ? refreshMicPermission
+                            : () => requestMicPermission()
+                        }
+                        disabled={isRequestingMic}
+                      >
+                        <RefreshCw size={14} />
+                        <span>
+                          {micPermissionState === MICROPHONE_PERMISSION_STATES.DENIED
+                            ? 'Re-check Access'
+                            : 'Retry Microphone'}
+                        </span>
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      className="gq-mic-fallback-btn"
+                      onClick={() => setInterviewMode('text')}
+                    >
+                      Switch to Text Mode
+                    </button>
+                  </>
+                )}
+              </div>
+            </div>
+
             <button 
               type="button"
               className="start-voice-btn" 
-              onClick={() => handleStartInterview(null, 'voice')}
+              onClick={handleStartVoiceBotInterview}
+              disabled={isRequestingMic}
             >
-              Start Voice Interview
+              {isRequestingMic ? 'Checking Microphone...' : 'Start Voice Interview'}
             </button>
           </div>
         </div>
