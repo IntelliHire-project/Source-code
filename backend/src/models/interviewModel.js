@@ -189,6 +189,10 @@ const formatSlotRow = (row) => {
     candidate,
     evaluation,
     additionalNotes: row.additional_notes || '',
+    allowDirectReschedule: row.allow_direct_reschedule !== false,
+    rescheduleNoticeHours: row.reschedule_notice_hours || '24',
+    maxReschedulesAllowed: row.max_reschedules_allowed || '2',
+    autoNotifyOnReschedule: row.auto_notify_on_reschedule !== false,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
@@ -456,7 +460,9 @@ const getAllInterviewSlots = async (filters = {}) => {
       s.id, s.vacancy_id, s.job_position, s.round, s.interview_date, 
       s.start_time, s.end_time, s.interview_type, s.status, 
       s.meeting_location, s.capacity, s.booked_count, s.panel_name, 
-      s.additional_notes, s.created_at, s.updated_at,
+      s.additional_notes, s.allow_direct_reschedule, s.reschedule_notice_hours,
+      s.max_reschedules_allowed, s.auto_notify_on_reschedule,
+      s.created_at, s.updated_at,
       a.id AS allocation_id, a.candidate_app_id, a.candidate_name, a.candidate_email, a.candidate_avatar, a.match_score,
       e.id AS eval_id, e.score AS eval_score, e.tech_skills, e.comm_skills, e.problem_solving, e.teamwork, 
       e.overall_rating, e.recommendation AS eval_recommendation, e.strengths AS eval_strengths, 
@@ -515,7 +521,9 @@ const getInterviewSlotById = async (id) => {
       s.id, s.vacancy_id, s.job_position, s.round, s.interview_date, 
       s.start_time, s.end_time, s.interview_type, s.status, 
       s.meeting_location, s.capacity, s.booked_count, s.panel_name, 
-      s.additional_notes, s.created_at, s.updated_at,
+      s.additional_notes, s.allow_direct_reschedule, s.reschedule_notice_hours,
+      s.max_reschedules_allowed, s.auto_notify_on_reschedule,
+      s.created_at, s.updated_at,
       a.id AS allocation_id, a.candidate_app_id, a.candidate_name, a.candidate_email, a.candidate_avatar, a.match_score,
       e.id AS eval_id, e.score AS eval_score, e.tech_skills, e.comm_skills, e.problem_solving, e.teamwork, 
       e.overall_rating, e.recommendation AS eval_recommendation, e.strengths AS eval_strengths, 
@@ -556,6 +564,10 @@ const createInterviewSlot = async (slotData) => {
     panelName = 'Panel A (Technical Leads)',
     candidate = null,
     additionalNotes = '',
+    allowDirectReschedule = true,
+    rescheduleNoticeHours = '24',
+    maxReschedulesAllowed = '2',
+    autoNotifyOnReschedule = true,
   } = slotData;
 
   const isoDate = toIsoDateString(interviewDate);
@@ -566,13 +578,16 @@ const createInterviewSlot = async (slotData) => {
     `INSERT INTO interview_slots (
       vacancy_id, job_position, round, interview_date, start_time, end_time,
       interview_type, status, meeting_location, capacity, booked_count,
-      panel_name, additional_notes
-    ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+      panel_name, additional_notes, allow_direct_reschedule, reschedule_notice_hours,
+      max_reschedules_allowed, auto_notify_on_reschedule
+    ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)
     RETURNING id`,
     [
       vacancyId, jobPosition, round, isoDate, startTime, endTime,
       interviewType, initialStatus, meetingLocation, capacity, bookedCount,
-      panelName, additionalNotes,
+      panelName, additionalNotes, allowDirectReschedule !== false,
+      String(rescheduleNoticeHours || '24'), String(maxReschedulesAllowed || '2'),
+      autoNotifyOnReschedule !== false,
     ]
   );
 
@@ -637,17 +652,32 @@ const updateInterviewSlot = async (id, slotData) => {
   const capacity = slotData.capacity !== undefined ? slotData.capacity : existing.capacity;
   const panelName = slotData.panelName !== undefined ? slotData.panelName : existing.panelName;
   const additionalNotes = slotData.additionalNotes !== undefined ? slotData.additionalNotes : existing.additionalNotes;
+  const allowDirectReschedule = slotData.allowDirectReschedule !== undefined
+    ? slotData.allowDirectReschedule !== false
+    : existing.allowDirectReschedule !== false;
+  const rescheduleNoticeHours = slotData.rescheduleNoticeHours !== undefined
+    ? String(slotData.rescheduleNoticeHours || '24')
+    : existing.rescheduleNoticeHours || '24';
+  const maxReschedulesAllowed = slotData.maxReschedulesAllowed !== undefined
+    ? String(slotData.maxReschedulesAllowed || '2')
+    : existing.maxReschedulesAllowed || '2';
+  const autoNotifyOnReschedule = slotData.autoNotifyOnReschedule !== undefined
+    ? slotData.autoNotifyOnReschedule !== false
+    : existing.autoNotifyOnReschedule !== false;
 
   await db.query(
     `UPDATE interview_slots SET
       job_position = $1, round = $2, interview_date = $3, start_time = $4, end_time = $5,
       interview_type = $6, status = $7, meeting_location = $8, capacity = $9,
-      panel_name = $10, additional_notes = $11, updated_at = NOW()
-    WHERE id = $12`,
+      panel_name = $10, additional_notes = $11, allow_direct_reschedule = $12,
+      reschedule_notice_hours = $13, max_reschedules_allowed = $14,
+      auto_notify_on_reschedule = $15, updated_at = NOW()
+    WHERE id = $16`,
     [
       jobPosition, round, interviewDate, startTime, endTime,
       interviewType, status, meetingLocation, capacity,
-      panelName, additionalNotes, id,
+      panelName, additionalNotes, allowDirectReschedule,
+      rescheduleNoticeHours, maxReschedulesAllowed, autoNotifyOnReschedule, id,
     ]
   );
 

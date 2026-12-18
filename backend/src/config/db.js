@@ -431,9 +431,21 @@ const initializeDatabase = async () => {
         booked_count INTEGER NOT NULL DEFAULT 0,
         panel_name TEXT,
         additional_notes TEXT,
+        allow_direct_reschedule BOOLEAN NOT NULL DEFAULT true,
+        reschedule_notice_hours TEXT NOT NULL DEFAULT '24',
+        max_reschedules_allowed TEXT NOT NULL DEFAULT '2',
+        auto_notify_on_reschedule BOOLEAN NOT NULL DEFAULT true,
         created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
         updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
       );
+    `);
+
+    await client.query(`
+      ALTER TABLE interview_slots
+      ADD COLUMN IF NOT EXISTS allow_direct_reschedule BOOLEAN NOT NULL DEFAULT true,
+      ADD COLUMN IF NOT EXISTS reschedule_notice_hours TEXT NOT NULL DEFAULT '24',
+      ADD COLUMN IF NOT EXISTS max_reschedules_allowed TEXT NOT NULL DEFAULT '2',
+      ADD COLUMN IF NOT EXISTS auto_notify_on_reschedule BOOLEAN NOT NULL DEFAULT true;
     `);
 
     // 2. Candidate Interview Allocations table (Clean 3NF Normalized)
