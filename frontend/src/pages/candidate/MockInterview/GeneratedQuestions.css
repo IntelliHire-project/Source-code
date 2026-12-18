@@ -763,3 +763,154 @@
 .change-params-btn.secondary:hover {
   color: #ffffff;
 }
+
+/* ── Voice Bot Microphone Pre-Flight Check ── */
+.gq-mic-preflight {
+  background-color: var(--primary-dark);
+  border: 1px solid var(--border-dark);
+  border-radius: var(--radius-md);
+  padding: 14px 18px;
+  margin-bottom: 24px;
+  text-align: left;
+}
+
+.gq-mic-preflight.gq-mic-tone-success {
+  border-color: color-mix(in srgb, var(--success) 45%, transparent);
+}
+
+.gq-mic-preflight.gq-mic-tone-warning {
+  border-color: color-mix(in srgb, var(--warning) 45%, transparent);
+}
+
+.gq-mic-preflight.gq-mic-tone-danger {
+  border-color: color-mix(in srgb, var(--crisis) 50%, transparent);
+}
+
+.gq-mic-preflight-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-bottom: 8px;
+}
+
+.gq-mic-status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: var(--radius-full);
+  font-size: 0.76rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.4px;
+  background-color: var(--primary-light);
+  color: var(--text-on-dark);
+}
+
+.gq-mic-tone-success .gq-mic-status-pill {
+  background-color: color-mix(in srgb, var(--success) 16%, transparent);
+  color: var(--success);
+}
+
+.gq-mic-tone-warning .gq-mic-status-pill {
+  background-color: color-mix(in srgb, var(--warning) 16%, transparent);
+  color: var(--warning);
+}
+
+.gq-mic-tone-danger .gq-mic-status-pill {
+  background-color: color-mix(in srgb, var(--crisis) 18%, transparent);
+  color: var(--crisis);
+}
+
+.gq-mic-device-select {
+  background-color: var(--primary);
+  border: 1px solid var(--border-dark);
+  color: var(--text-on-dark);
+  border-radius: var(--radius-sm);
+  padding: 5px 10px;
+  font-size: 0.78rem;
+  max-width: 220px;
+  outline: none;
+}
+
+.gq-mic-device-select:focus {
+  border-color: var(--accent);
+}
+
+.gq-mic-preflight-summary {
+  margin: 0 !important;
+  font-size: 0.85rem !important;
+  color: var(--text-on-dark-muted) !important;
+  line-height: 1.5 !important;
+}
+
+.gq-mic-steps {
+  margin: 10px 0 0 18px;
+  padding: 0;
+  font-size: 0.8rem;
+  color: var(--text-on-dark-muted);
+  line-height: 1.5;
+}
+
+.gq-mic-preflight-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 12px;
+}
+
+.gq-mic-preflight-actions:empty {
+  display: none;
+}
+
+.gq-mic-action-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background-color: color-mix(in srgb, var(--accent) 16%, transparent);
+  border: 1px solid color-mix(in srgb, var(--accent) 45%, transparent);
+  color: var(--accent);
+  padding: 7px 14px;
+  border-radius: var(--radius-full);
+  font-size: 0.8rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition: all 0.2s ease;
+}
+
+.gq-mic-action-btn:hover:not(:disabled) {
+  background-color: color-mix(in srgb, var(--accent) 26%, transparent);
+}
+
+.gq-mic-action-btn:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.gq-mic-fallback-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background-color: transparent;
+  border: 1px solid var(--border-dark);
+  color: var(--text-on-dark-muted);
+  padding: 7px 14px;
+  border-radius: var(--radius-full);
+  font-size: 0.8rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.2s ease;
+}
+
+.gq-mic-fallback-btn:hover {
+  color: var(--text-on-dark);
+  border-color: var(--accent);
+}
+
+.start-voice-btn:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+  transform: none;
+}
