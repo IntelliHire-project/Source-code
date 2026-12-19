@@ -11,6 +11,8 @@ import {
   ChevronRight,
   X,
   Mic,
+  MicOff,
+  ShieldAlert,
   Sparkles,
   Send,
   Volume2,
@@ -57,6 +59,11 @@ import {
   getTimerPhase,
   getQuestionPaceStatus,
 } from '../../../utils/mockInterviewTimer';
+import { useMicrophonePermission } from '../../../hooks/useMicrophonePermission';
+import {
+  MICROPHONE_PERMISSION_STATES,
+  getMicrophonePermissionMeta,
+} from '../../../utils/microphonePermission';
 import './MockInterviewSession.css';
 
 const DEFAULT_SESSION_QUESTIONS = [
@@ -253,6 +260,23 @@ export default function MockInterviewSession() {
 
   const [isRecording, setIsRecording] = useState(false);
   const [isBotSpeaking, setIsBotSpeaking] = useState(false);
+
+  const {
+    permissionState: micPermissionState,
+    isRequesting: isRequestingMic,
+    errorInfo: micErrorInfo,
+    audioDevices: micDevices,
+    selectedDeviceId: selectedMicDeviceId,
+    setSelectedDeviceId: setSelectedMicDeviceId,
+    isSpeechRecognitionSupported: speechRecognitionSupported,
+    requestPermission: requestMicPermission,
+    refreshPermission: refreshMicPermission,
+    reportSpeechError: reportMicSpeechError,
+    releaseStream: releaseMicStream,
+    clearError: clearMicError,
+  } = useMicrophonePermission({ enabled: interviewMode === 'voice' });
+
+  const micPermissionMeta = getMicrophonePermissionMeta(micPermissionState, micErrorInfo);
 
   const initialTimeLimitSeconds = computeTotalSessionTimeLimit(
     resolvedStartingQuestions,
@@ -635,6 +659,17 @@ export default function MockInterviewSession() {
     return () => clearInterval(timer);
   }, [isSubmittingFinal]);
 
+  // Stop active voice recording when switching questions or leaving voice mode
+  useEffect(() => {
+    if (recognitionRef.current) {
+      try {
+        recognitionRef.current.stop();
+      } catch {}
+      recognitionRef.current = null;
+    }
+    setIsRecording(false);
+  }, [currentIndex, interviewMode]);
+
   // Speak question in voice mode when active question changes
   useEffect(() => {
     if (interviewMode === 'voice' && currentQ?.question) {
@@ -675,8 +710,9 @@ export default function MockInterviewSession() {
           recognitionRef.current.stop();
         } catch {}
       }
+      releaseMicStream();
     };
-  }, [resumeSessionId]);
+  }, [resumeSessionId, releaseMicStream]);
 
   const formatTime = (seconds) => formatTimerClock(seconds);
 
@@ -1062,13 +1098,47 @@ export default function MockInterviewSession() {
     }
   };
 
-  const handleToggleVoiceRecording = () => {
+  const stopVoiceRecording = () => {
+    if (recognitionRef.current) {
+      try {
+        recognitionRef.current.stop();
+      } catch {}
+      recognitionRef.current = null;
+    }
+    releaseMicStream();
+    setIsRecording(false);
+  };
+
+  const handleSwitchToTextMode = async () => {
+    stopVoiceRecording();
+    if (typeof window !== 'undefined' && window.speechSynthesis) {
+      window.speechSynthesis.cancel();
+    }
+    setIsBotSpeaking(false);
+    setInterviewMode('text');
+    await persistProgress(responsesRef.current, currentIndexRef.current, {
+      interviewMode: 'text',
+    });
+  };
+
+  const handleToggleVoiceRecording = async () => {
     if (isRecording) {
-      if (recognitionRef.current) {
-        try {
-          recognitionRef.current.stop();
-        } catch {}
-      }
+      stopVoiceRecording();
+      return;
+    }
+
+    if (isRequestingMic) return;
+
+    clearMicError();
+
+    // Always verify/request microphone permission via MediaDevices API before starting capture.
+    // Release the probe stream right away so SpeechRecognition has exclusive audio access.
+    const accessResult = await requestMicPermission({
+      deviceId: selectedMicDeviceId,
+      keepStream: false,
+    });
+
+    if (!accessResult?.granted) {
       setIsRecording(false);
       return;
     }
@@ -1078,7 +1148,8 @@ export default function MockInterviewSession() {
       (window.SpeechRecognition || window.webkitSpeechRecognition);
 
     if (!SpeechRecognition) {
-      setIsRecording(true);
+      reportMicSpeechError('UnsupportedBrowser');
+      setIsRecording(false);
       return;
     }
 
@@ -1096,19 +1167,29 @@ export default function MockInterviewSession() {
           }
         }
         if (spokenChunk.trim()) {
-          const existing = responses[currentIndex] || '';
+          const activeIdx = currentIndexRef.current;
+          const existing = responsesRef.current[activeIdx] || '';
           const combined = `${existing}${existing && !existing.endsWith(' ') ? ' ' : ''}${spokenChunk.trim()}`;
           handleResponseChange(combined);
         }
       };
 
-      recognition.onerror = () => setIsRecording(false);
-      recognition.onend = () => setIsRecording(false);
+      recognition.onerror = (event) => {
+        reportMicSpeechError(event?.error || 'audio-capture');
+        recognitionRef.current = null;
+        setIsRecording(false);
+      };
+      recognition.onend = () => {
+        recognitionRef.current = null;
+        setIsRecording(false);
+      };
 
       recognitionRef.current = recognition;
       recognition.start();
       setIsRecording(true);
-    } catch {
+    } catch (err) {
+      reportMicSpeechError(err);
+      recognitionRef.current = null;
       setIsRecording(false);
     }
   };
@@ -1780,16 +1861,136 @@ export default function MockInterviewSession() {
             </div>
           ) : (
             <div className="voice-interaction-wrapper">
+              <div className={`mic-permission-bar tone-${micPermissionMeta.tone}`}>
+                <div className="mic-permission-bar-left">
+                  <span className="mic-permission-badge">
+                    {micPermissionState === MICROPHONE_PERMISSION_STATES.GRANTED ? (
+                      <CheckCircle2 size={14} />
+                    ) : micPermissionState === MICROPHONE_PERMISSION_STATES.DENIED ||
+                      micPermissionState === MICROPHONE_PERMISSION_STATES.UNAVAILABLE ? (
+                      <MicOff size={14} />
+                    ) : micPermissionState === MICROPHONE_PERMISSION_STATES.BUSY ? (
+                      <ShieldAlert size={14} />
+                    ) : (
+                      <Mic size={14} />
+                    )}
+                    <span>{micPermissionMeta.label}</span>
+                  </span>
+
+                  {micPermissionState === MICROPHONE_PERMISSION_STATES.GRANTED &&
+                    micDevices.length > 0 && (
+                      <select
+                        className="mic-device-select"
+                        aria-label="Select microphone input"
+                        value={selectedMicDeviceId}
+                        onChange={(e) => setSelectedMicDeviceId(e.target.value)}
+                        disabled={isRecording}
+                      >
+                        {micDevices.map((device) => (
+                          <option key={device.deviceId} value={device.deviceId}>
+                            {device.label}
+                          </option>
+                        ))}
+                      </select>
+                    )}
+                </div>
+
+                <div className="mic-permission-bar-actions">
+                  {micPermissionState === MICROPHONE_PERMISSION_STATES.PROMPT && (
+                    <button
+                      type="button"
+                      className="mic-perm-btn primary"
+                      onClick={() => requestMicPermission({ deviceId: selectedMicDeviceId })}
+                      disabled={isRequestingMic}
+                    >
+                      <Mic size={13} />
+                      <span>{isRequestingMic ? 'Requesting...' : 'Allow Microphone'}</span>
+                    </button>
+                  )}
+
+                  {(micPermissionState === MICROPHONE_PERMISSION_STATES.DENIED ||
+                    micPermissionState === MICROPHONE_PERMISSION_STATES.BUSY ||
+                    micPermissionState === MICROPHONE_PERMISSION_STATES.UNAVAILABLE) &&
+                    micErrorInfo?.canRetry !== false && (
+                      <button
+                        type="button"
+                        className="mic-perm-btn primary"
+                        onClick={
+                          micPermissionState === MICROPHONE_PERMISSION_STATES.DENIED
+                            ? refreshMicPermission
+                            : () => requestMicPermission({ deviceId: selectedMicDeviceId })
+                        }
+                        disabled={isRequestingMic}
+                      >
+                        <RefreshCw size={13} />
+                        <span>
+                          {micPermissionState === MICROPHONE_PERMISSION_STATES.DENIED
+                            ? 'Re-check Access'
+                            : 'Retry Microphone'}
+                        </span>
+                      </button>
+                    )}
+
+                  <button
+                    type="button"
+                    className="mic-perm-btn ghost"
+                    onClick={handleSwitchToTextMode}
+                  >
+                    Switch to Text Mode
+                  </button>
+                </div>
+              </div>
+
+              {(micErrorInfo ||
+                (!speechRecognitionSupported &&
+                  micPermissionState === MICROPHONE_PERMISSION_STATES.GRANTED)) && (
+                <div
+                  className={`mic-permission-alert tone-${
+                    micErrorInfo ? micPermissionMeta.tone : 'warning'
+                  }`}
+                  role="alert"
+                >
+                  <div className="mic-alert-header">
+                    <ShieldAlert size={16} />
+                    <strong>
+                      {micErrorInfo?.title || 'Speech Transcription Unavailable in This Browser'}
+                    </strong>
+                  </div>
+                  <p className="mic-alert-message">
+                    {micErrorInfo?.message ||
+                      'Microphone access is enabled, but your browser does not support built-in SpeechRecognition. You can type directly below or switch to Text Mode.'}
+                  </p>
+                  {micErrorInfo?.troubleshootingSteps?.length > 0 && (
+                    <ul className="mic-alert-steps">
+                      {micErrorInfo.troubleshootingSteps.map((step, idx) => (
+                        <li key={idx}>{step}</li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+              )}
+
               <div className="bot-avatar-area">
                 <div className={`bot-avatar ${isBotSpeaking ? 'speaking' : ''}`}>
-                  <Mic className="bot-mic-icon" size={36} />
+                  {micPermissionState === MICROPHONE_PERMISSION_STATES.DENIED ||
+                  micPermissionState === MICROPHONE_PERMISSION_STATES.UNAVAILABLE ? (
+                    <MicOff className="bot-mic-icon" size={36} />
+                  ) : (
+                    <Mic className="bot-mic-icon" size={36} />
+                  )}
                 </div>
                 <div className="bot-status">
                   {isBotSpeaking
                     ? 'AI Interviewer is speaking...'
-                    : isRecording
-                      ? 'Listening & transcribing...'
-                      : 'Ready for your spoken response'}
+                    : isRequestingMic
+                      ? 'Waiting for microphone permission...'
+                      : isRecording
+                        ? 'Listening & transcribing...'
+                        : micPermissionState === MICROPHONE_PERMISSION_STATES.DENIED
+                          ? 'Microphone access blocked — allow access or type below'
+                          : micPermissionState === MICROPHONE_PERMISSION_STATES.UNAVAILABLE
+                            ? 'No microphone detected — type below or switch to Text Mode'
+                            : 'Ready for your spoken response'}
                 </div>
               </div>
 
@@ -1798,10 +1999,26 @@ export default function MockInterviewSession() {
                   type="button"
                   className={`record-btn ${isRecording ? 'recording' : ''}`}
                   onClick={handleToggleVoiceRecording}
-                  disabled={isBotSpeaking}
+                  disabled={
+                    isBotSpeaking ||
+                    isRequestingMic ||
+                    micPermissionState === MICROPHONE_PERMISSION_STATES.UNAVAILABLE
+                  }
                 >
-                  <Mic size={22} />
-                  {isRecording ? 'Stop Recording' : 'Start Recording'}
+                  {micPermissionState === MICROPHONE_PERMISSION_STATES.DENIED ? (
+                    <MicOff size={22} />
+                  ) : (
+                    <Mic size={22} />
+                  )}
+                  {isRequestingMic
+                    ? 'Requesting Microphone...'
+                    : isRecording
+                      ? 'Stop Recording'
+                      : micPermissionState === MICROPHONE_PERMISSION_STATES.PROMPT
+                        ? 'Enable Mic & Record'
+                        : micPermissionState === MICROPHONE_PERMISSION_STATES.DENIED
+                          ? 'Retry Microphone & Record'
+                          : 'Start Recording'}
                 </button>
 
                 <div className="transcript-box">
