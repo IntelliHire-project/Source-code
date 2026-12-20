@@ -22,6 +22,7 @@ import {
   Trash2,
   Pause,
   Play,
+  Square,
   AlertTriangle,
 } from 'lucide-react';
 import {
@@ -64,6 +65,12 @@ import {
   MICROPHONE_PERMISSION_STATES,
   getMicrophonePermissionMeta,
 } from '../../../utils/microphonePermission';
+import { useAudioRecorder } from '../../../hooks/useAudioRecorder';
+import {
+  formatRecordingDuration,
+  formatAudioSize,
+  getAudioFormatLabel,
+} from '../../../utils/audioRecorder';
 import './MockInterviewSession.css';
 
 const DEFAULT_SESSION_QUESTIONS = [
@@ -258,8 +265,8 @@ export default function MockInterviewSession() {
   const [aiHint, setAiHint] = useState(null);
   const [isLoadingHint, setIsLoadingHint] = useState(false);
 
-  const [isRecording, setIsRecording] = useState(false);
   const [isBotSpeaking, setIsBotSpeaking] = useState(false);
+  const [speechTranscriptNote, setSpeechTranscriptNote] = useState(null);
 
   const {
     permissionState: micPermissionState,
@@ -276,7 +283,31 @@ export default function MockInterviewSession() {
     clearError: clearMicError,
   } = useMicrophonePermission({ enabled: interviewMode === 'voice' });
 
+  const {
+    isRecording,
+    isPaused: isRecordingPaused,
+    isActive: isRecordingActive,
+    isStarting: isStartingRecording,
+    recordingDurationMs,
+    audioLevels,
+    recordingsByQuestion,
+    recorderError,
+    isSupported: audioRecordingSupported,
+    startRecording: startAudioCapture,
+    pauseRecording: pauseAudioCapture,
+    resumeRecording: resumeAudioCapture,
+    stopRecording: stopAudioCapture,
+    clearRecording: clearAudioRecording,
+    clearAllRecordings: clearAllAudioRecordings,
+    clearRecorderError,
+  } = useAudioRecorder({
+    requestPermission: requestMicPermission,
+    releaseStream: releaseMicStream,
+    selectedDeviceId: selectedMicDeviceId,
+  });
+
   const micPermissionMeta = getMicrophonePermissionMeta(micPermissionState, micErrorInfo);
+  const currentAudioRecording = recordingsByQuestion[String(currentIndex)] || null;
 
   const initialTimeLimitSeconds = computeTotalSessionTimeLimit(
     resolvedStartingQuestions,
@@ -667,8 +698,9 @@ export default function MockInterviewSession() {
       } catch {}
       recognitionRef.current = null;
     }
-    setIsRecording(false);
-  }, [currentIndex, interviewMode]);
+    stopAudioCapture();
+    setSpeechTranscriptNote(null);
+  }, [currentIndex, interviewMode, stopAudioCapture]);
 
   // Speak question in voice mode when active question changes
   useEffect(() => {
@@ -1098,59 +1130,22 @@ export default function MockInterviewSession() {
     }
   };
 
-  const stopVoiceRecording = () => {
+  const stopSpeechRecognition = () => {
     if (recognitionRef.current) {
       try {
         recognitionRef.current.stop();
       } catch {}
       recognitionRef.current = null;
     }
-    releaseMicStream();
-    setIsRecording(false);
   };
 
-  const handleSwitchToTextMode = async () => {
-    stopVoiceRecording();
-    if (typeof window !== 'undefined' && window.speechSynthesis) {
-      window.speechSynthesis.cancel();
-    }
-    setIsBotSpeaking(false);
-    setInterviewMode('text');
-    await persistProgress(responsesRef.current, currentIndexRef.current, {
-      interviewMode: 'text',
-    });
-  };
-
-  const handleToggleVoiceRecording = async () => {
-    if (isRecording) {
-      stopVoiceRecording();
-      return;
-    }
-
-    if (isRequestingMic) return;
-
-    clearMicError();
-
-    // Always verify/request microphone permission via MediaDevices API before starting capture.
-    // Release the probe stream right away so SpeechRecognition has exclusive audio access.
-    const accessResult = await requestMicPermission({
-      deviceId: selectedMicDeviceId,
-      keepStream: false,
-    });
-
-    if (!accessResult?.granted) {
-      setIsRecording(false);
-      return;
-    }
-
+  const startSpeechRecognition = () => {
     const SpeechRecognition =
       typeof window !== 'undefined' &&
       (window.SpeechRecognition || window.webkitSpeechRecognition);
 
     if (!SpeechRecognition) {
-      reportMicSpeechError('UnsupportedBrowser');
-      setIsRecording(false);
-      return;
+      return false;
     }
 
     try {
@@ -1175,23 +1170,90 @@ export default function MockInterviewSession() {
       };
 
       recognition.onerror = (event) => {
-        reportMicSpeechError(event?.error || 'audio-capture');
+        const errCode = event?.error || 'audio-capture';
         recognitionRef.current = null;
-        setIsRecording(false);
+        if (errCode === 'not-allowed' || errCode === 'service-not-allowed') {
+          reportMicSpeechError(errCode);
+          stopAudioCapture();
+          return;
+        }
+        if (errCode === 'audio-capture') {
+          setSpeechTranscriptNote(
+            'Audio is recording, but live speech-to-text could not share the microphone on this driver. You can review your audio and type notes below.'
+          );
+          return;
+        }
+        if (errCode === 'network' || errCode === 'no-speech') {
+          setSpeechTranscriptNote(
+            errCode === 'network'
+              ? 'Audio is still recording, though live speech-to-text lost network connectivity.'
+              : 'Audio is still recording; no speech was transcribed yet.'
+          );
+        }
       };
+
       recognition.onend = () => {
         recognitionRef.current = null;
-        setIsRecording(false);
       };
 
       recognitionRef.current = recognition;
       recognition.start();
-      setIsRecording(true);
-    } catch (err) {
-      reportMicSpeechError(err);
+      return true;
+    } catch {
       recognitionRef.current = null;
-      setIsRecording(false);
+      return false;
     }
+  };
+
+  const stopVoiceRecording = async () => {
+    stopSpeechRecognition();
+    setSpeechTranscriptNote(null);
+    return stopAudioCapture();
+  };
+
+  const handleSwitchToTextMode = async () => {
+    await stopVoiceRecording();
+    if (typeof window !== 'undefined' && window.speechSynthesis) {
+      window.speechSynthesis.cancel();
+    }
+    setIsBotSpeaking(false);
+    setInterviewMode('text');
+    await persistProgress(responsesRef.current, currentIndexRef.current, {
+      interviewMode: 'text',
+    });
+  };
+
+  const handleTogglePauseRecording = () => {
+    if (isRecording) {
+      stopSpeechRecognition();
+      pauseAudioCapture();
+    } else if (isRecordingPaused) {
+      const resumed = resumeAudioCapture();
+      if (resumed) {
+        startSpeechRecognition();
+      }
+    }
+  };
+
+  const handleToggleVoiceRecording = async () => {
+    if (isRecordingActive) {
+      await stopVoiceRecording();
+      return;
+    }
+
+    if (isRequestingMic || isStartingRecording) return;
+
+    clearMicError();
+    clearRecorderError();
+    setSpeechTranscriptNote(null);
+
+    const captureResult = await startAudioCapture(currentIndexRef.current);
+    if (!captureResult?.started) {
+      return;
+    }
+
+    // Start live SpeechRecognition alongside MediaRecorder when supported
+    startSpeechRecognition();
   };
 
   const handleSubmitTurnToAgent = async () => {
@@ -1422,6 +1484,9 @@ export default function MockInterviewSession() {
 
   const handleSelectQuestion = async (targetIdx) => {
     if (targetIdx < 0 || targetIdx >= totalQ || targetIdx === currentIndex) return;
+    if (isRecordingActive) {
+      await stopVoiceRecording();
+    }
     await flushPendingCapture();
     setCurrentIndex(targetIdx);
     setAiHint(null);
@@ -1443,11 +1508,17 @@ export default function MockInterviewSession() {
   };
 
   const handleSubmitInterview = async () => {
+    if (isRecordingActive) {
+      await stopVoiceRecording();
+    }
     await flushPendingCapture();
     setShowSubmitConfirm(true);
   };
 
   const confirmFinalize = async () => {
+    if (isRecordingActive) {
+      await stopVoiceRecording();
+    }
     setIsSubmittingFinal(true);
     await flushPendingCapture();
     let evaluation = null;
@@ -1500,6 +1571,8 @@ export default function MockInterviewSession() {
 
   const handleEndEarly = async () => {
     if (window.confirm('Are you sure you want to end this interview session early?')) {
+      await stopVoiceRecording();
+      clearAllAudioRecordings();
       await flushPendingCapture();
       clearLocalResponseDraft(getDraftStorageKey());
       try {
@@ -1884,7 +1957,7 @@ export default function MockInterviewSession() {
                         aria-label="Select microphone input"
                         value={selectedMicDeviceId}
                         onChange={(e) => setSelectedMicDeviceId(e.target.value)}
-                        disabled={isRecording}
+                        disabled={isRecordingActive}
                       >
                         {micDevices.map((device) => (
                           <option key={device.deviceId} value={device.deviceId}>
@@ -1942,23 +2015,37 @@ export default function MockInterviewSession() {
               </div>
 
               {(micErrorInfo ||
+                recorderError ||
+                (!audioRecordingSupported &&
+                  micPermissionState !== MICROPHONE_PERMISSION_STATES.UNAVAILABLE) ||
                 (!speechRecognitionSupported &&
                   micPermissionState === MICROPHONE_PERMISSION_STATES.GRANTED)) && (
                 <div
                   className={`mic-permission-alert tone-${
-                    micErrorInfo ? micPermissionMeta.tone : 'warning'
+                    micErrorInfo
+                      ? micPermissionMeta.tone
+                      : recorderError
+                        ? 'danger'
+                        : 'warning'
                   }`}
                   role="alert"
                 >
                   <div className="mic-alert-header">
                     <ShieldAlert size={16} />
                     <strong>
-                      {micErrorInfo?.title || 'Speech Transcription Unavailable in This Browser'}
+                      {micErrorInfo?.title ||
+                        recorderError?.title ||
+                        (!audioRecordingSupported
+                          ? 'Audio Recording Unavailable in This Browser'
+                          : 'Speech Transcription Unavailable in This Browser')}
                     </strong>
                   </div>
                   <p className="mic-alert-message">
                     {micErrorInfo?.message ||
-                      'Microphone access is enabled, but your browser does not support built-in SpeechRecognition. You can type directly below or switch to Text Mode.'}
+                      recorderError?.message ||
+                      (!audioRecordingSupported
+                        ? 'Your browser does not support MediaRecorder audio capture. You can type your response below or switch to Text Mode.'
+                        : 'Audio recording is supported, but live SpeechRecognition transcription is unavailable in this browser. Your spoken audio will still be recorded for review.')}
                   </p>
                   {micErrorInfo?.troubleshootingSteps?.length > 0 && (
                     <ul className="mic-alert-steps">
@@ -1982,53 +2069,131 @@ export default function MockInterviewSession() {
                 <div className="bot-status">
                   {isBotSpeaking
                     ? 'AI Interviewer is speaking...'
-                    : isRequestingMic
-                      ? 'Waiting for microphone permission...'
+                    : isRequestingMic || isStartingRecording
+                      ? 'Initializing microphone & recorder...'
                       : isRecording
-                        ? 'Listening & transcribing...'
-                        : micPermissionState === MICROPHONE_PERMISSION_STATES.DENIED
-                          ? 'Microphone access blocked — allow access or type below'
-                          : micPermissionState === MICROPHONE_PERMISSION_STATES.UNAVAILABLE
-                            ? 'No microphone detected — type below or switch to Text Mode'
-                            : 'Ready for your spoken response'}
+                        ? 'Recording audio response...'
+                        : isRecordingPaused
+                          ? 'Audio recording paused'
+                          : micPermissionState === MICROPHONE_PERMISSION_STATES.DENIED
+                            ? 'Microphone access blocked — allow access or type below'
+                            : micPermissionState === MICROPHONE_PERMISSION_STATES.UNAVAILABLE
+                              ? 'No microphone detected — type below or switch to Text Mode'
+                              : currentAudioRecording
+                                ? 'Audio response recorded — listen below or re-record'
+                                : 'Ready for your spoken response'}
                 </div>
               </div>
 
               <div className="candidate-voice-area">
-                <button
-                  type="button"
-                  className={`record-btn ${isRecording ? 'recording' : ''}`}
-                  onClick={handleToggleVoiceRecording}
-                  disabled={
-                    isBotSpeaking ||
-                    isRequestingMic ||
-                    micPermissionState === MICROPHONE_PERMISSION_STATES.UNAVAILABLE
-                  }
-                >
-                  {micPermissionState === MICROPHONE_PERMISSION_STATES.DENIED ? (
-                    <MicOff size={22} />
-                  ) : (
-                    <Mic size={22} />
+                <div className="voice-recording-controls">
+                  <button
+                    type="button"
+                    className={`record-btn ${isRecording ? 'recording' : ''} ${
+                      isRecordingPaused ? 'paused' : ''
+                    }`}
+                    onClick={handleToggleVoiceRecording}
+                    disabled={
+                      isBotSpeaking ||
+                      isRequestingMic ||
+                      isStartingRecording ||
+                      !audioRecordingSupported ||
+                      micPermissionState === MICROPHONE_PERMISSION_STATES.UNAVAILABLE
+                    }
+                  >
+                    {isRecordingActive ? (
+                      <Square size={18} fill="currentColor" />
+                    ) : micPermissionState === MICROPHONE_PERMISSION_STATES.DENIED ? (
+                      <MicOff size={22} />
+                    ) : (
+                      <Mic size={22} />
+                    )}
+                    {isRequestingMic || isStartingRecording
+                      ? 'Initializing...'
+                      : isRecordingActive
+                        ? 'Stop Recording'
+                        : micPermissionState === MICROPHONE_PERMISSION_STATES.PROMPT
+                          ? 'Enable Mic & Record'
+                          : micPermissionState === MICROPHONE_PERMISSION_STATES.DENIED
+                            ? 'Retry Microphone & Record'
+                            : currentAudioRecording
+                              ? 'Re-record Answer'
+                              : 'Start Recording'}
+                  </button>
+
+                  {isRecordingActive && (
+                    <button
+                      type="button"
+                      className="record-pause-btn"
+                      onClick={handleTogglePauseRecording}
+                    >
+                      {isRecordingPaused ? <Play size={16} /> : <Pause size={16} />}
+                      <span>{isRecordingPaused ? 'Resume' : 'Pause'}</span>
+                    </button>
                   )}
-                  {isRequestingMic
-                    ? 'Requesting Microphone...'
-                    : isRecording
-                      ? 'Stop Recording'
-                      : micPermissionState === MICROPHONE_PERMISSION_STATES.PROMPT
-                        ? 'Enable Mic & Record'
-                        : micPermissionState === MICROPHONE_PERMISSION_STATES.DENIED
-                          ? 'Retry Microphone & Record'
-                          : 'Start Recording'}
-                </button>
+
+                  {isRecordingActive && (
+                    <div
+                      className={`recording-duration-pill ${
+                        isRecordingPaused ? 'paused' : 'live'
+                      }`}
+                      aria-live="polite"
+                    >
+                      <span className="rec-status-dot" aria-hidden="true"></span>
+                      <span>{formatRecordingDuration(recordingDurationMs)}</span>
+                    </div>
+                  )}
+                </div>
+
+                {speechTranscriptNote && (
+                  <p className="speech-transcript-note" role="status">
+                    {speechTranscriptNote}
+                  </p>
+                )}
+
+                {currentAudioRecording && !isRecordingActive && (
+                  <div className="recorded-audio-card">
+                    <div className="recorded-audio-meta">
+                      <span className="recorded-audio-badge">
+                        <Volume2 size={14} />
+                        <span>Recorded Answer</span>
+                      </span>
+                      <span className="recorded-audio-details">
+                        {getAudioFormatLabel(currentAudioRecording.mimeType)} &bull;{' '}
+                        {formatRecordingDuration(currentAudioRecording.durationMs)} &bull;{' '}
+                        {formatAudioSize(currentAudioRecording.sizeBytes)}
+                      </span>
+                    </div>
+                    <div className="recorded-audio-player-row">
+                      <audio
+                        className="recorded-audio-player"
+                        controls
+                        src={currentAudioRecording.url}
+                        preload="metadata"
+                      />
+                      <button
+                        type="button"
+                        className="delete-audio-btn"
+                        onClick={() => clearAudioRecording(currentIndex)}
+                        title="Delete recorded audio for this question"
+                      >
+                        <Trash2 size={15} />
+                        <span>Delete Audio</span>
+                      </button>
+                    </div>
+                  </div>
+                )}
 
                 <div className="transcript-box">
                   {isRecording && (
-                    <div className="recording-wave">
-                      <span className="wave-bar"></span>
-                      <span className="wave-bar"></span>
-                      <span className="wave-bar"></span>
-                      <span className="wave-bar"></span>
-                      <span className="wave-bar"></span>
+                    <div className="recording-wave" aria-label="Live microphone input level">
+                      {audioLevels.map((level, idx) => (
+                        <span
+                          key={idx}
+                          className="wave-bar live-level"
+                          style={{ transform: `scaleY(${level})` }}
+                        ></span>
+                      ))}
                     </div>
                   )}
                   <textarea

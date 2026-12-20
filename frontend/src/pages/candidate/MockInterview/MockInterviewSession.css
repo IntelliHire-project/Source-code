@@ -679,6 +679,14 @@
 .wave-bar:nth-child(4) { height: 100%; animation-delay: 0.4s; }
 .wave-bar:nth-child(5) { height: 50%; animation-delay: 0.5s; }
 
+.wave-bar.live-level {
+  height: 100%;
+  animation: none;
+  background-color: var(--accent);
+  transition: transform 0.08s ease-out;
+  transform-origin: center;
+}
+
 @keyframes soundWave {
   0% { transform: scaleY(0.4); }
   100% { transform: scaleY(1); }
@@ -1627,4 +1635,151 @@
 .record-btn:disabled {
   opacity: 0.55;
   cursor: not-allowed;
+}
+
+/* ── Audio Recording Controls & Playback ── */
+.voice-recording-controls {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.record-btn.paused {
+  background-color: var(--warning);
+  color: var(--primary);
+}
+
+.record-btn.paused:hover:not(:disabled) {
+  background-color: var(--accent-dark);
+}
+
+.record-pause-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 12px 20px;
+  border-radius: var(--radius-full);
+  background-color: var(--primary-light);
+  border: 1px solid var(--border-dark);
+  color: var(--text-on-dark);
+  font-size: 0.9rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.2s ease;
+}
+
+.record-pause-btn:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.recording-duration-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 14px;
+  border-radius: var(--radius-full);
+  background-color: var(--primary-dark);
+  border: 1px solid var(--border-dark);
+  color: var(--text-on-dark);
+  font-size: 0.85rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.recording-duration-pill.live {
+  border-color: color-mix(in srgb, var(--crisis) 50%, transparent);
+}
+
+.recording-duration-pill.paused {
+  border-color: color-mix(in srgb, var(--warning) 50%, transparent);
+  color: var(--warning);
+}
+
+.rec-status-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background-color: var(--crisis);
+}
+
+.recording-duration-pill.paused .rec-status-dot {
+  background-color: var(--warning);
+}
+
+.speech-transcript-note {
+  margin: 0;
+  font-size: 0.82rem;
+  color: var(--warning);
+  text-align: center;
+}
+
+.recorded-audio-card {
+  width: 100%;
+  background-color: var(--primary-dark);
+  border: 1px solid var(--border-dark);
+  border-radius: var(--radius-md);
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.recorded-audio-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.recorded-audio-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--accent);
+  font-size: 0.78rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.4px;
+}
+
+.recorded-audio-details {
+  font-size: 0.78rem;
+  color: var(--text-on-dark-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.recorded-audio-player-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.recorded-audio-player {
+  flex: 1 1 240px;
+  height: 36px;
+  min-width: 0;
+}
+
+.delete-audio-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 14px;
+  border-radius: var(--radius-full);
+  background-color: transparent;
+  border: 1px solid color-mix(in srgb, var(--crisis) 45%, transparent);
+  color: var(--crisis);
+  font-size: 0.78rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.2s ease;
+}
+
+.delete-audio-btn:hover {
+  background-color: color-mix(in srgb, var(--crisis) 14%, transparent);
 }
