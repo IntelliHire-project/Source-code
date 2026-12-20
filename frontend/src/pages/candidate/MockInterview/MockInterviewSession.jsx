@@ -2094,11 +2094,12 @@ export default function MockInterviewSession() {
                     }`}
                     onClick={handleToggleVoiceRecording}
                     disabled={
-                      isBotSpeaking ||
-                      isRequestingMic ||
-                      isStartingRecording ||
-                      !audioRecordingSupported ||
-                      micPermissionState === MICROPHONE_PERMISSION_STATES.UNAVAILABLE
+                      !isRecordingActive &&
+                      (isBotSpeaking ||
+                        isRequestingMic ||
+                        isStartingRecording ||
+                        !audioRecordingSupported ||
+                        micPermissionState === MICROPHONE_PERMISSION_STATES.UNAVAILABLE)
                     }
                   >
                     {isRecordingActive ? (
