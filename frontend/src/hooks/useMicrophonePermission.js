@@ -40,12 +40,13 @@ export const useMicrophonePermission = ({ enabled = true } = {}) => {
   }, []);
 
   const syncDeviceSelection = useCallback((devices) => {
-    setAudioDevices(devices);
+    const selectableDevices = devices.filter((d) => Boolean(d.deviceId));
+    setAudioDevices(selectableDevices);
     setSelectedDeviceId((prev) => {
-      if (prev && devices.some((d) => d.deviceId === prev)) {
+      if (prev && selectableDevices.some((d) => d.deviceId === prev)) {
         return prev;
       }
-      return devices[0]?.deviceId || '';
+      return selectableDevices[0]?.deviceId || '';
     });
   }, []);
 

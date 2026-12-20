@@ -333,6 +333,90 @@ export const clearMockInterviewResponse = async (sessionId, questionIndex) => {
 };
 
 /**
+ * Uploads a recorded audio answer for a specific question in a mock interview session.
+ * @param {string|number} sessionId
+ * @param {object} payload
+ * @param {Blob|File} payload.audioBlob
+ * @param {number} payload.questionIndex
+ * @param {number} [payload.durationMs]
+ * @param {string} [payload.mimeType]
+ * @param {string} [payload.transcriptText]
+ * @param {string} [payload.captureAction]
+ * @param {number} [payload.timeSpentSeconds]
+ * @param {number} [payload.durationSeconds]
+ * @param {Function} [payload.onUploadProgress]
+ * @returns {Promise<object>}
+ */
+export const uploadMockInterviewAudio = async (
+  sessionId,
+  {
+    audioBlob,
+    questionIndex,
+    durationMs,
+    mimeType,
+    transcriptText,
+    captureAction,
+    timeSpentSeconds,
+    durationSeconds,
+    onUploadProgress,
+  } = {}
+) => {
+  const formData = new FormData();
+  const resolvedMime = mimeType || audioBlob?.type || 'audio/webm';
+  const ext = resolvedMime.includes('ogg')
+    ? 'ogg'
+    : resolvedMime.includes('mp4') || resolvedMime.includes('m4a')
+      ? 'mp4'
+      : resolvedMime.includes('wav')
+        ? 'wav'
+        : resolvedMime.includes('mpeg') || resolvedMime.includes('mp3')
+          ? 'mp3'
+          : 'webm';
+
+  const fileName =
+    audioBlob?.name || `mock-interview-q${Number(questionIndex) || 0}.${ext}`;
+
+  formData.append('audio', audioBlob, fileName);
+  formData.append('questionIndex', String(questionIndex));
+
+  if (durationMs !== undefined && durationMs !== null) {
+    formData.append('durationMs', String(durationMs));
+  }
+  if (transcriptText !== undefined && transcriptText !== null) {
+    formData.append('transcriptText', String(transcriptText));
+  }
+  if (captureAction) {
+    formData.append('captureAction', String(captureAction));
+  }
+  if (timeSpentSeconds !== undefined && timeSpentSeconds !== null) {
+    formData.append('timeSpentSeconds', String(timeSpentSeconds));
+  }
+  if (durationSeconds !== undefined && durationSeconds !== null) {
+    formData.append('durationSeconds', String(durationSeconds));
+  }
+
+  const response = await apiInstance.post(
+    `/mock-interviews/sessions/${encodeURIComponent(sessionId)}/responses/${encodeURIComponent(questionIndex)}/audio`,
+    formData,
+    onUploadProgress ? { onUploadProgress } : undefined
+  );
+  return response.data;
+};
+
+/**
+ * Deletes an uploaded audio recording for a specific session question.
+ * @param {string|number} sessionId
+ * @param {number} questionIndex
+ * @returns {Promise<object>}
+ */
+export const deleteMockInterviewAudio = async (sessionId, questionIndex) => {
+  const response = await apiInstance.delete(
+    `/mock-interviews/sessions/${encodeURIComponent(sessionId)}/responses/${encodeURIComponent(questionIndex)}/audio`
+  );
+  return response.data;
+};
+
+/**
  * Retrieves the interview timer state and summary for a mock interview session.
  * @param {string|number} sessionId
  * @returns {Promise<object>}

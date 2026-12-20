@@ -97,6 +97,7 @@ const buildQuestionResponseRecord = ({
   inputMode = 'text',
   timeSpentSeconds = undefined,
   isSkipped = false,
+  audio = undefined,
   now = new Date().toISOString(),
 }) => {
   const idx = Math.max(0, Number(questionIndex) || 0);
@@ -139,6 +140,8 @@ const buildQuestionResponseRecord = ({
         ? prev.submittedAt || null
         : null;
 
+  const resolvedAudio = audio !== undefined ? audio : prev.audio || null;
+
   return {
     questionIndex: idx,
     questionId: question?.id ?? prev.questionId ?? idx + 1,
@@ -153,6 +156,7 @@ const buildQuestionResponseRecord = ({
     timeSpentSeconds: nextTimeSpent,
     revisionCount: nextRevisions,
     isSkipped: nextStatus === 'skipped',
+    ...(resolvedAudio ? { audio: resolvedAudio } : {}),
     startedAt,
     lastUpdatedAt: now,
     submittedAt,
@@ -331,6 +335,7 @@ const mergeSessionResponseCapture = ({
         inputMode: rawRec.inputMode || defaultInputMode,
         timeSpentSeconds: rawRec.timeSpentSeconds,
         isSkipped: Boolean(rawRec.isSkipped),
+        audio: rawRec.audio !== undefined ? rawRec.audio : undefined,
         now,
       });
 
@@ -360,6 +365,7 @@ const mergeSessionResponseCapture = ({
       inputMode: singleCapture.inputMode || defaultInputMode,
       timeSpentSeconds: singleCapture.timeSpentSeconds,
       isSkipped: Boolean(singleCapture.isSkipped),
+      audio: singleCapture.audio !== undefined ? singleCapture.audio : undefined,
       now,
     });
 

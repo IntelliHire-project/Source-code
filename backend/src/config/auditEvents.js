@@ -238,6 +238,22 @@ const AUDIT_EVENT_CATALOG = Object.freeze({
     defaultStatus: 'success',
     targetType: 'mock_interview_response',
   },
+  MOCK_INTERVIEW_AUDIO_UPLOADED: {
+    eventType: 'MOCK_INTERVIEW_AUDIO_UPLOADED',
+    actionType: 'Mock Interview Audio Uploaded',
+    module: AUDIT_MODULES.MOCK_INTERVIEW_SERVICE,
+    defaultSeverity: 'info',
+    defaultStatus: 'success',
+    targetType: 'mock_interview_response',
+  },
+  MOCK_INTERVIEW_AUDIO_DELETED: {
+    eventType: 'MOCK_INTERVIEW_AUDIO_DELETED',
+    actionType: 'Mock Interview Audio Deleted',
+    module: AUDIT_MODULES.MOCK_INTERVIEW_SERVICE,
+    defaultSeverity: 'info',
+    defaultStatus: 'success',
+    targetType: 'mock_interview_response',
+  },
   MOCK_INTERVIEW_SESSION_COMPLETED: {
     eventType: 'MOCK_INTERVIEW_SESSION_COMPLETED',
     actionType: 'Mock Interview Completed',

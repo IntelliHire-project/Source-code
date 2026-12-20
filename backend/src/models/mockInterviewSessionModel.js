@@ -1199,6 +1199,126 @@ const completeInterviewSession = async (idOrCode, completionData = {}, user = nu
 };
 
 /**
+ * Attaches uploaded audio metadata to a specific question response in an active session.
+ */
+const attachSessionQuestionAudio = async (
+  idOrCode,
+  questionIndex,
+  audioMeta = {},
+  options = {},
+  user = null,
+  executor = db
+) => {
+  const existing = await findInterviewSessionById(idOrCode, executor);
+  assertSessionAccess(existing, user, 'update');
+
+  if (existing.status !== 'in_progress') {
+    const error = new Error(
+      `Cannot upload audio for a session with status '${existing.status}'.`
+    );
+    error.statusCode = 400;
+    throw error;
+  }
+
+  const totalQuestions = Array.isArray(existing.questions) ? existing.questions.length : 0;
+  const idx = Number(questionIndex);
+  if (!Number.isInteger(idx) || idx < 0 || (totalQuestions > 0 && idx >= totalQuestions)) {
+    const error = new Error(
+      `Invalid questionIndex ${questionIndex}. Session has ${totalQuestions} questions.`
+    );
+    error.statusCode = 400;
+    throw error;
+  }
+
+  const key = String(idx);
+  const existingRecord = existing.responseRecords?.[key] || {};
+  const previousAudio = existingRecord.audio || null;
+  const incomingTranscript =
+    options.transcriptText !== undefined
+      ? options.transcriptText
+      : existingRecord.answerText ?? existing.responses?.[key] ?? '';
+
+  const updatedSession = await updateInterviewSession(
+    existing.id,
+    {
+      singleCapture: {
+        questionIndex: idx,
+        answerText: incomingTranscript,
+        captureAction:
+          options.captureAction ||
+          (existingRecord.captureStatus === 'submitted'
+            ? 'submit'
+            : String(incomingTranscript || '').trim()
+              ? 'capture'
+              : 'draft'),
+        captureStatus: existingRecord.captureStatus || null,
+        inputMode: 'voice',
+        timeSpentSeconds: options.timeSpentSeconds,
+        audio: audioMeta,
+      },
+      interviewMode: 'voice',
+      durationSeconds: options.durationSeconds,
+    },
+    user,
+    executor
+  );
+
+  return {
+    session: updatedSession,
+    capturedRecord: updatedSession.responseRecords?.[key] || null,
+    previousAudio,
+  };
+};
+
+/**
+ * Removes uploaded audio metadata from a specific question response in a session.
+ */
+const removeSessionQuestionAudio = async (
+  idOrCode,
+  questionIndex,
+  user = null,
+  executor = db
+) => {
+  const existing = await findInterviewSessionById(idOrCode, executor);
+  assertSessionAccess(existing, user, 'update');
+
+  const totalQuestions = Array.isArray(existing.questions) ? existing.questions.length : 0;
+  const idx = Number(questionIndex);
+  if (!Number.isInteger(idx) || idx < 0 || (totalQuestions > 0 && idx >= totalQuestions)) {
+    const error = new Error('Valid questionIndex is required to delete response audio.');
+    error.statusCode = 400;
+    throw error;
+  }
+
+  const key = String(idx);
+  const existingRecord = existing.responseRecords?.[key] || {};
+  const removedAudio = existingRecord.audio || null;
+
+  const updatedSession = await updateInterviewSession(
+    existing.id,
+    {
+      singleCapture: {
+        questionIndex: idx,
+        answerText: existingRecord.answerText ?? existing.responses?.[key] ?? '',
+        captureStatus: existingRecord.captureStatus || null,
+        inputMode: existingRecord.inputMode || existing.interviewMode || 'voice',
+        timeSpentSeconds: existingRecord.timeSpentSeconds,
+        isSkipped: Boolean(existingRecord.isSkipped),
+        audio: null,
+      },
+    },
+    user,
+    executor
+  );
+
+  return {
+    session: updatedSession,
+    removedAudio,
+    updatedRecord: updatedSession.responseRecords?.[key] || null,
+  };
+};
+
+/**
  * Marks a mock interview session as abandoned when ended early.
  */
 const abandonInterviewSession = async (idOrCode, data = {}, user = null, executor = db) => {
@@ -1253,6 +1373,8 @@ module.exports = {
   captureSessionResponse,
   saveInterviewResponses,
   clearSessionQuestionResponse,
+  attachSessionQuestionAudio,
+  removeSessionQuestionAudio,
   syncSessionTimer,
   completeInterviewSession,
   abandonInterviewSession,
