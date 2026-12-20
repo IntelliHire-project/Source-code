@@ -5,6 +5,8 @@ const inMemorySessionResponses = new Map();
 const formatResponseRow = (row) => {
   if (!row) return null;
 
+  const hasAudio = Boolean(row.audio_url);
+
   return {
     id: row.id !== undefined && row.id !== null ? Number(row.id) : null,
     sessionId: Number(row.session_id),
@@ -22,6 +24,38 @@ const formatResponseRow = (row) => {
     timeSpentSeconds: Number(row.time_spent_seconds) || 0,
     revisionCount: Number(row.revision_count) || 0,
     isSkipped: Boolean(row.is_skipped),
+    audioUrl: row.audio_url || null,
+    audioPublicId: row.audio_public_id || null,
+    audioMimeType: row.audio_mime_type || null,
+    audioSizeBytes:
+      row.audio_size_bytes !== null && row.audio_size_bytes !== undefined
+        ? Number(row.audio_size_bytes)
+        : null,
+    audioDurationMs:
+      row.audio_duration_ms !== null && row.audio_duration_ms !== undefined
+        ? Number(row.audio_duration_ms)
+        : null,
+    audioStorageProvider: row.audio_storage_provider || null,
+    audioUploadedAt: row.audio_uploaded_at || null,
+    ...(hasAudio
+      ? {
+          audio: {
+            url: row.audio_url,
+            publicId: row.audio_public_id || null,
+            mimeType: row.audio_mime_type || null,
+            sizeBytes:
+              row.audio_size_bytes !== null && row.audio_size_bytes !== undefined
+                ? Number(row.audio_size_bytes)
+                : null,
+            durationMs:
+              row.audio_duration_ms !== null && row.audio_duration_ms !== undefined
+                ? Number(row.audio_duration_ms)
+                : null,
+            storageProvider: row.audio_storage_provider || null,
+            uploadedAt: row.audio_uploaded_at || null,
+          },
+        }
+      : {}),
     startedAt: row.started_at || null,
     submittedAt: row.submitted_at || null,
     lastUpdatedAt: row.last_updated_at || row.updated_at || new Date().toISOString(),
@@ -30,29 +64,44 @@ const formatResponseRow = (row) => {
   };
 };
 
-const toInMemoryRecord = (session, rec) => ({
-  id: null,
-  sessionId: Number(session.id),
-  userId: session.userId !== null && session.userId !== undefined ? Number(session.userId) : null,
-  questionIndex: Number(rec.questionIndex) || 0,
-  questionId: rec.questionId !== undefined && rec.questionId !== null ? String(rec.questionId) : null,
-  questionTitle: rec.questionTitle || `Question ${(Number(rec.questionIndex) || 0) + 1}`,
-  topic: rec.topic || 'Core Competency',
-  answerText: rec.answerText || '',
-  captureStatus: rec.captureStatus || 'unanswered',
-  inputMode: rec.inputMode || session.interviewMode || 'text',
-  wordCount: Number(rec.wordCount) || 0,
-  characterCount: Number(rec.characterCount) || 0,
-  lineCount: Number(rec.lineCount) || 0,
-  timeSpentSeconds: Number(rec.timeSpentSeconds) || 0,
-  revisionCount: Number(rec.revisionCount) || 0,
-  isSkipped: Boolean(rec.isSkipped),
-  startedAt: rec.startedAt || null,
-  submittedAt: rec.submittedAt || null,
-  lastUpdatedAt: rec.lastUpdatedAt || new Date().toISOString(),
-  createdAt: rec.startedAt || rec.lastUpdatedAt || new Date().toISOString(),
-  updatedAt: rec.lastUpdatedAt || new Date().toISOString(),
-});
+const toInMemoryRecord = (session, rec) => {
+  const audio = rec.audio && typeof rec.audio === 'object' ? rec.audio : null;
+  return {
+    id: null,
+    sessionId: Number(session.id),
+    userId: session.userId !== null && session.userId !== undefined ? Number(session.userId) : null,
+    questionIndex: Number(rec.questionIndex) || 0,
+    questionId: rec.questionId !== undefined && rec.questionId !== null ? String(rec.questionId) : null,
+    questionTitle: rec.questionTitle || `Question ${(Number(rec.questionIndex) || 0) + 1}`,
+    topic: rec.topic || 'Core Competency',
+    answerText: rec.answerText || '',
+    captureStatus: rec.captureStatus || 'unanswered',
+    inputMode: rec.inputMode || session.interviewMode || 'text',
+    wordCount: Number(rec.wordCount) || 0,
+    characterCount: Number(rec.characterCount) || 0,
+    lineCount: Number(rec.lineCount) || 0,
+    timeSpentSeconds: Number(rec.timeSpentSeconds) || 0,
+    revisionCount: Number(rec.revisionCount) || 0,
+    isSkipped: Boolean(rec.isSkipped),
+    audioUrl: audio?.url || null,
+    audioPublicId: audio?.publicId || null,
+    audioMimeType: audio?.mimeType || null,
+    audioSizeBytes:
+      audio?.sizeBytes !== null && audio?.sizeBytes !== undefined ? Number(audio.sizeBytes) : null,
+    audioDurationMs:
+      audio?.durationMs !== null && audio?.durationMs !== undefined
+        ? Number(audio.durationMs)
+        : null,
+    audioStorageProvider: audio?.storageProvider || null,
+    audioUploadedAt: audio?.uploadedAt || null,
+    ...(audio ? { audio } : {}),
+    startedAt: rec.startedAt || null,
+    submittedAt: rec.submittedAt || null,
+    lastUpdatedAt: rec.lastUpdatedAt || new Date().toISOString(),
+    createdAt: rec.startedAt || rec.lastUpdatedAt || new Date().toISOString(),
+    updatedAt: rec.lastUpdatedAt || new Date().toISOString(),
+  };
+};
 
 const saveInMemorySessionResponses = (sessionId, records = []) => {
   const key = String(sessionId);
@@ -95,7 +144,7 @@ const upsertInterviewResponses = async (session, executor = db) => {
 
     for (const item of inMemoryFormatted) {
       valuePlaceholders.push(
-        `($${paramIndex}, $${paramIndex + 1}, $${paramIndex + 2}, $${paramIndex + 3}, $${paramIndex + 4}, $${paramIndex + 5}, $${paramIndex + 6}, $${paramIndex + 7}, $${paramIndex + 8}, $${paramIndex + 9}, $${paramIndex + 10}, $${paramIndex + 11}, $${paramIndex + 12}, $${paramIndex + 13}, $${paramIndex + 14}, $${paramIndex + 15}, $${paramIndex + 16}, $${paramIndex + 17}, NOW(), NOW())`
+        `($${paramIndex}, $${paramIndex + 1}, $${paramIndex + 2}, $${paramIndex + 3}, $${paramIndex + 4}, $${paramIndex + 5}, $${paramIndex + 6}, $${paramIndex + 7}, $${paramIndex + 8}, $${paramIndex + 9}, $${paramIndex + 10}, $${paramIndex + 11}, $${paramIndex + 12}, $${paramIndex + 13}, $${paramIndex + 14}, $${paramIndex + 15}, $${paramIndex + 16}, $${paramIndex + 17}, $${paramIndex + 18}, $${paramIndex + 19}, $${paramIndex + 20}, $${paramIndex + 21}, $${paramIndex + 22}, $${paramIndex + 23}, $${paramIndex + 24}, NOW(), NOW())`
       );
       params.push(
         item.sessionId,
@@ -113,19 +162,28 @@ const upsertInterviewResponses = async (session, executor = db) => {
         item.timeSpentSeconds,
         item.revisionCount,
         item.isSkipped,
+        item.audioUrl,
+        item.audioPublicId,
+        item.audioMimeType,
+        item.audioSizeBytes,
+        item.audioDurationMs,
+        item.audioStorageProvider,
+        item.audioUploadedAt,
         item.startedAt,
         item.submittedAt,
         item.lastUpdatedAt
       );
-      paramIndex += 18;
+      paramIndex += 25;
     }
 
     const query = `
       INSERT INTO mock_interview_responses (
         session_id, user_id, question_index, question_id, question_title, topic,
         answer_text, capture_status, input_mode, word_count, character_count, line_count,
-        time_spent_seconds, revision_count, is_skipped, started_at, submitted_at,
-        last_updated_at, created_at, updated_at
+        time_spent_seconds, revision_count, is_skipped,
+        audio_url, audio_public_id, audio_mime_type, audio_size_bytes,
+        audio_duration_ms, audio_storage_provider, audio_uploaded_at,
+        started_at, submitted_at, last_updated_at, created_at, updated_at
       )
       VALUES ${valuePlaceholders.join(', ')}
       ON CONFLICT (session_id, question_index)
@@ -143,6 +201,13 @@ const upsertInterviewResponses = async (session, executor = db) => {
         time_spent_seconds = GREATEST(mock_interview_responses.time_spent_seconds, EXCLUDED.time_spent_seconds),
         revision_count = GREATEST(mock_interview_responses.revision_count, EXCLUDED.revision_count),
         is_skipped = EXCLUDED.is_skipped,
+        audio_url = EXCLUDED.audio_url,
+        audio_public_id = EXCLUDED.audio_public_id,
+        audio_mime_type = EXCLUDED.audio_mime_type,
+        audio_size_bytes = EXCLUDED.audio_size_bytes,
+        audio_duration_ms = EXCLUDED.audio_duration_ms,
+        audio_storage_provider = EXCLUDED.audio_storage_provider,
+        audio_uploaded_at = EXCLUDED.audio_uploaded_at,
         started_at = COALESCE(mock_interview_responses.started_at, EXCLUDED.started_at),
         submitted_at = EXCLUDED.submitted_at,
         last_updated_at = EXCLUDED.last_updated_at,

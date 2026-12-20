@@ -605,6 +605,13 @@ const initializeDatabase = async () => {
         time_spent_seconds INTEGER NOT NULL DEFAULT 0,
         revision_count INTEGER NOT NULL DEFAULT 0,
         is_skipped BOOLEAN NOT NULL DEFAULT false,
+        audio_url TEXT,
+        audio_public_id TEXT,
+        audio_mime_type TEXT,
+        audio_size_bytes INTEGER,
+        audio_duration_ms INTEGER,
+        audio_storage_provider TEXT,
+        audio_uploaded_at TIMESTAMPTZ,
         started_at TIMESTAMPTZ,
         submitted_at TIMESTAMPTZ,
         last_updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
@@ -612,6 +619,17 @@ const initializeDatabase = async () => {
         updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
         UNIQUE (session_id, question_index)
       );
+    `);
+
+    await client.query(`
+      ALTER TABLE mock_interview_responses
+        ADD COLUMN IF NOT EXISTS audio_url TEXT,
+        ADD COLUMN IF NOT EXISTS audio_public_id TEXT,
+        ADD COLUMN IF NOT EXISTS audio_mime_type TEXT,
+        ADD COLUMN IF NOT EXISTS audio_size_bytes INTEGER,
+        ADD COLUMN IF NOT EXISTS audio_duration_ms INTEGER,
+        ADD COLUMN IF NOT EXISTS audio_storage_provider TEXT,
+        ADD COLUMN IF NOT EXISTS audio_uploaded_at TIMESTAMPTZ;
     `);
 
     // ----------------------------------------------------

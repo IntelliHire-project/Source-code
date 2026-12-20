@@ -79,9 +79,68 @@ const getAuthenticatedDownloadUrl = (publicId, options = {}) => {
   });
 };
 
+/**
+ * Checks whether Cloudinary credentials are configured in the environment.
+ * @returns {boolean}
+ */
+const isCloudinaryConfigured = () => {
+  if (process.env.CLOUDINARY_URL && process.env.CLOUDINARY_URL.trim()) {
+    return true;
+  }
+  const cfg = cloudinary.config();
+  return Boolean(cfg?.cloud_name && cfg?.api_key && cfg?.api_secret);
+};
+
+/**
+ * Uploads an in-memory interview audio buffer to Cloudinary (resource_type: "video").
+ * @param {Buffer} buffer
+ * @param {string} [originalFilename="recording.webm"]
+ * @param {object} [options={}]
+ * @returns {Promise<object>}
+ */
+const uploadAudioBuffer = (buffer, originalFilename = "recording.webm", options = {}) => {
+  return new Promise((resolve, reject) => {
+    const dotIdx = originalFilename.lastIndexOf(".");
+    const ext = dotIdx > -1 ? originalFilename.substring(dotIdx).toLowerCase() : ".webm";
+    const baseName = originalFilename
+      .substring(0, dotIdx > -1 ? dotIdx : originalFilename.length)
+      .replace(/[^a-zA-Z0-9_-]/g, "_") || "recording";
+
+    const stream = cloudinary.uploader.upload_stream(
+      {
+        folder: "intellihire/mock-interview-audio",
+        resource_type: "video",
+        public_id: `${baseName}_${Date.now()}${ext}`,
+        ...options,
+      },
+      (error, result) => {
+        if (error) return reject(error);
+        resolve(result);
+      }
+    );
+    stream.end(buffer);
+  });
+};
+
+/**
+ * Deletes an audio asset from Cloudinary using its public ID.
+ * @param {string} publicId
+ * @param {object} [options={}]
+ * @returns {Promise<object>}
+ */
+const deleteAudioFile = async (publicId, options = {}) => {
+  return cloudinary.uploader.destroy(publicId, {
+    resource_type: "video",
+    ...options,
+  });
+};
+
 module.exports = {
+  isCloudinaryConfigured,
   uploadFile,
   uploadBuffer,
+  uploadAudioBuffer,
   deleteFile,
+  deleteAudioFile,
   getAuthenticatedDownloadUrl,
 };
