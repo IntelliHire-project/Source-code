@@ -55,6 +55,103 @@ const uploadCv = (req, res, next) => {
   });
 };
 
+// Allowed audio MIME types and extensions for Mock Interview voice recordings
+const ALLOWED_AUDIO_MIME_TYPES = new Set([
+  "audio/webm",
+  "video/webm",
+  "audio/ogg",
+  "application/ogg",
+  "audio/opus",
+  "audio/mp4",
+  "audio/m4a",
+  "audio/x-m4a",
+  "audio/mpeg",
+  "audio/mp3",
+  "audio/wav",
+  "audio/x-wav",
+  "audio/wave",
+  "audio/aac",
+]);
+
+const ALLOWED_AUDIO_EXTENSIONS = new Set([
+  ".webm",
+  ".ogg",
+  ".opus",
+  ".mp4",
+  ".m4a",
+  ".mp3",
+  ".wav",
+  ".aac",
+]);
+
+const MAX_INTERVIEW_AUDIO_BYTES = 25 * 1024 * 1024; // 25 MB
+
+const normalizeMimeType = (mime = "") =>
+  String(mime || "")
+    .split(";")[0]
+    .trim()
+    .toLowerCase();
+
+const audioFileFilter = (req, file, cb) => {
+  const originalName = String(file?.originalname || "");
+  const dotIdx = originalName.lastIndexOf(".");
+  const ext = dotIdx > -1 ? originalName.substring(dotIdx).toLowerCase() : "";
+  const baseMime = normalizeMimeType(file?.mimetype);
+
+  const mimeValid = ALLOWED_AUDIO_MIME_TYPES.has(baseMime);
+  const extValid = !ext || ALLOWED_AUDIO_EXTENSIONS.has(ext);
+
+  if ((mimeValid || (baseMime === "application/octet-stream" && ext && ALLOWED_AUDIO_EXTENSIONS.has(ext))) && extValid) {
+    cb(null, true);
+  } else {
+    cb(
+      new Error(
+        "Unsupported audio file format. Allowed formats: WEBM, OGG, MP4/M4A, MP3, WAV, AAC."
+      ),
+      false
+    );
+  }
+};
+
+const audioUpload = multer({
+  storage,
+  limits: {
+    fileSize: MAX_INTERVIEW_AUDIO_BYTES,
+  },
+  fileFilter: audioFileFilter,
+});
+
+// Single Mock Interview audio recording upload handler
+const uploadInterviewAudio = (req, res, next) => {
+  const handler = audioUpload.single("audio");
+
+  handler(req, res, (err) => {
+    if (err instanceof multer.MulterError) {
+      if (err.code === "LIMIT_FILE_SIZE") {
+        return res.status(400).json({
+          status: "error",
+          message: "Uploaded audio file exceeds the 25MB size limit.",
+        });
+      }
+      return res.status(400).json({
+        status: "error",
+        message: err.message,
+      });
+    }
+    if (err) {
+      return res.status(400).json({
+        status: "error",
+        message: err.message || "Audio upload error.",
+      });
+    }
+    return next();
+  });
+};
+
 module.exports = {
   uploadCv,
+  uploadInterviewAudio,
+  MAX_INTERVIEW_AUDIO_BYTES,
+  ALLOWED_AUDIO_MIME_TYPES,
+  ALLOWED_AUDIO_EXTENSIONS,
 };

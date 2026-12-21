@@ -1120,6 +1120,63 @@ const validateLoadSessionJdQuestions = (req, res, next) => {
   return next();
 };
 
+/**
+ * Validates multipart metadata for uploading a mock interview audio recording.
+ * Must run after Multer (`uploadInterviewAudio`) so `req.file` and `req.body` are parsed.
+ */
+const validateUploadAudio = (req, res, next) => {
+  if (!req.file || !req.file.buffer || req.file.buffer.length === 0) {
+    return errorResponse(res, 'An audio file (field "audio") is required.', 400);
+  }
+
+  const rawIndex =
+    req.params?.questionIndex !== undefined
+      ? req.params.questionIndex
+      : req.body?.questionIndex;
+
+  if (rawIndex === undefined || rawIndex === null || String(rawIndex).trim() === '') {
+    return errorResponse(res, 'questionIndex is required when uploading audio.', 400);
+  }
+
+  const idx = Number(rawIndex);
+  if (!Number.isInteger(idx) || idx < 0) {
+    return errorResponse(res, 'questionIndex must be a non-negative integer.', 400);
+  }
+
+  const rawDurationMs =
+    req.body?.durationMs !== undefined ? req.body.durationMs : req.body?.audioDurationMs;
+  if (rawDurationMs !== undefined && rawDurationMs !== null && String(rawDurationMs).trim() !== '') {
+    const ms = Number(rawDurationMs);
+    if (!Number.isFinite(ms) || ms < 0) {
+      return errorResponse(res, 'durationMs must be a non-negative number.', 400);
+    }
+  }
+
+  if (
+    req.body?.timeSpentSeconds !== undefined &&
+    req.body.timeSpentSeconds !== null &&
+    String(req.body.timeSpentSeconds).trim() !== ''
+  ) {
+    const secs = Number(req.body.timeSpentSeconds);
+    if (!Number.isFinite(secs) || secs < 0) {
+      return errorResponse(res, 'timeSpentSeconds must be a non-negative number.', 400);
+    }
+  }
+
+  if (
+    req.body?.durationSeconds !== undefined &&
+    req.body.durationSeconds !== null &&
+    String(req.body.durationSeconds).trim() !== ''
+  ) {
+    const secs = Number(req.body.durationSeconds);
+    if (!Number.isFinite(secs) || secs < 0) {
+      return errorResponse(res, 'durationSeconds must be a non-negative number.', 400);
+    }
+  }
+
+  return next();
+};
+
 module.exports = {
   ALLOWED_CATEGORIES,
   validateCreateRole,
@@ -1139,5 +1196,6 @@ module.exports = {
   validateQuestionIndexParam,
   validateSessionTimer,
   validateLoadSessionJdQuestions,
+  validateUploadAudio,
 };
 

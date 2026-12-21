@@ -73,7 +73,7 @@ export const listAudioInputDevices = async () => {
     return devices
       .filter((device) => device && device.kind === 'audioinput')
       .map((device, idx) => ({
-        deviceId: device.deviceId || `mic-${idx}`,
+        deviceId: device.deviceId || '',
         label: device.label || `Microphone ${idx + 1}`,
         groupId: device.groupId || '',
       }));
@@ -349,16 +349,38 @@ export const requestMicrophoneAccess = async ({ deviceId = '', keepStream = fals
     };
   }
 
-  const audioConstraints = {
+  const normalizedDeviceId =
+    typeof deviceId === 'string' && deviceId.trim() && deviceId !== 'default'
+      ? deviceId.trim()
+      : '';
+
+  const baseAudioConstraints = {
     echoCancellation: true,
     noiseSuppression: true,
     autoGainControl: true,
-    ...(deviceId ? { deviceId: { exact: deviceId } } : {}),
   };
+
+  const audioConstraints = normalizedDeviceId
+    ? { ...baseAudioConstraints, deviceId: { exact: normalizedDeviceId } }
+    : baseAudioConstraints;
 
   let stream = null;
   try {
-    stream = await navigator.mediaDevices.getUserMedia({ audio: audioConstraints });
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({ audio: audioConstraints });
+    } catch (firstErr) {
+      const errName = firstErr?.name || '';
+      if (
+        normalizedDeviceId &&
+        (errName === 'OverconstrainedError' || errName === 'ConstraintNotSatisfiedError')
+      ) {
+        // Fall back to the browser's default microphone if the previously selected device is gone
+        stream = await navigator.mediaDevices.getUserMedia({ audio: baseAudioConstraints });
+      } else {
+        throw firstErr;
+      }
+    }
+
     const devices = await listAudioInputDevices();
 
     if (!keepStream) {

@@ -1,5 +1,6 @@
 const express = require('express');
 const { verifyToken } = require('../services/tokenService');
+const { uploadInterviewAudio } = require('../middlewares/uploadMiddleware');
 const {
   validateCreateRole,
   validateUpdateRole,
@@ -18,6 +19,7 @@ const {
   validateQuestionIndexParam,
   validateSessionTimer,
   validateLoadSessionJdQuestions,
+  validateUploadAudio,
 } = require('../middlewares/mockInterviewValidation');
 const {
   createJobRoleHandler,
@@ -54,6 +56,9 @@ const {
   captureSessionResponseHandler,
   saveInterviewResponsesHandler,
   clearSessionResponseHandler,
+  uploadSessionAudioHandler,
+  getSessionAudioHandler,
+  deleteSessionAudioHandler,
   getSessionTimerHandler,
   updateSessionTimerHandler,
   submitSessionTurnHandler,
@@ -157,6 +162,10 @@ router.post('/sessions/:id/responses/save', optionalAuth, validateUserRoleAccess
 router.put('/sessions/:id/responses/:questionIndex', optionalAuth, validateUserRoleAccess, validateCaptureResponse, captureSessionResponseHandler);
 router.patch('/sessions/:id/responses/:questionIndex', optionalAuth, validateUserRoleAccess, validateCaptureResponse, captureSessionResponseHandler);
 router.delete('/sessions/:id/responses/:questionIndex', optionalAuth, validateUserRoleAccess, validateQuestionIndexParam, clearSessionResponseHandler);
+router.post('/sessions/:id/audio', optionalAuth, validateUserRoleAccess, uploadInterviewAudio, validateUploadAudio, uploadSessionAudioHandler);
+router.post('/sessions/:id/responses/:questionIndex/audio', optionalAuth, validateUserRoleAccess, validateQuestionIndexParam, uploadInterviewAudio, validateUploadAudio, uploadSessionAudioHandler);
+router.get('/sessions/:id/responses/:questionIndex/audio', optionalAuth, validateUserRoleAccess, validateQuestionIndexParam, getSessionAudioHandler);
+router.delete('/sessions/:id/responses/:questionIndex/audio', optionalAuth, validateUserRoleAccess, validateQuestionIndexParam, deleteSessionAudioHandler);
 router.get('/sessions/:id/timer', optionalAuth, validateUserRoleAccess, getSessionTimerHandler);
 router.post('/sessions/:id/timer', optionalAuth, validateUserRoleAccess, validateSessionTimer, updateSessionTimerHandler);
 router.patch('/sessions/:id/timer', optionalAuth, validateUserRoleAccess, validateSessionTimer, updateSessionTimerHandler);

@@ -160,7 +160,7 @@ describe('microphonePermission utilities', () => {
       const devices = await listAudioInputDevices();
       expect(devices).toEqual([
         { deviceId: 'mic-1', label: 'USB Condenser Mic', groupId: 'g2' },
-        { deviceId: 'mic-1', label: 'Microphone 2', groupId: '' },
+        { deviceId: '', label: 'Microphone 2', groupId: '' },
       ]);
     });
 
@@ -328,6 +328,59 @@ describe('microphonePermission utilities', () => {
       expect(notFoundResult.errorInfo.code).toBe('NotFoundError');
     });
 
+    test('falls back to default microphone constraints when selected deviceId throws OverconstrainedError', async () => {
+      const mockStream = createMockStream();
+      const overErr = new Error('Device disconnected');
+      overErr.name = 'OverconstrainedError';
+
+      navigator.mediaDevices.getUserMedia
+        .mockRejectedValueOnce(overErr)
+        .mockResolvedValueOnce(mockStream);
+
+      const result = await requestMicrophoneAccess({ deviceId: 'missing-mic', keepStream: false });
+
+      expect(navigator.mediaDevices.getUserMedia).toHaveBeenNthCalledWith(1, {
+        audio: {
+          echoCancellation: true,
+          noiseSuppression: true,
+          autoGainControl: true,
+          deviceId: { exact: 'missing-mic' },
+        },
+      });
+      expect(navigator.mediaDevices.getUserMedia).toHaveBeenNthCalledWith(2, {
+        audio: {
+          echoCancellation: true,
+          noiseSuppression: true,
+          autoGainControl: true,
+        },
+      });
+      expect(result.granted).toBe(true);
+      expect(result.state).toBe(MICROPHONE_PERMISSION_STATES.GRANTED);
+    });
+
+    test('omits deviceId constraint when deviceId is empty or "default"', async () => {
+      const mockStream = createMockStream();
+      navigator.mediaDevices.getUserMedia.mockResolvedValue(mockStream);
+
+      await requestMicrophoneAccess({ deviceId: '' });
+      expect(navigator.mediaDevices.getUserMedia).toHaveBeenLastCalledWith({
+        audio: {
+          echoCancellation: true,
+          noiseSuppression: true,
+          autoGainControl: true,
+        },
+      });
+
+      await requestMicrophoneAccess({ deviceId: 'default' });
+      expect(navigator.mediaDevices.getUserMedia).toHaveBeenLastCalledWith({
+        audio: {
+          echoCancellation: true,
+          noiseSuppression: true,
+          autoGainControl: true,
+        },
+      });
+    });
+
     test('returns UNAVAILABLE without calling getUserMedia if API is missing', async () => {
       setMediaDevices(undefined);
       const result = await requestMicrophoneAccess();
@@ -407,6 +460,23 @@ describe('useMicrophonePermission hook', () => {
 
     expect(result.current.permissionState).toBe(MICROPHONE_PERMISSION_STATES.PROMPT);
     expect(navigator.permissions.query).not.toHaveBeenCalled();
+  });
+
+  test('keeps selectedDeviceId empty when browser hides deviceIds before permission is granted', async () => {
+    const permStatus = createMockPermissionStatus('prompt');
+    navigator.permissions.query.mockResolvedValue(permStatus);
+    navigator.mediaDevices.enumerateDevices.mockResolvedValue([
+      { kind: 'audioinput', deviceId: '', label: '', groupId: '' },
+    ]);
+
+    const { result } = renderHook(() => useMicrophonePermission({ enabled: true }));
+
+    await waitFor(() => {
+      expect(result.current.permissionState).toBe(MICROPHONE_PERMISSION_STATES.PROMPT);
+    });
+
+    expect(result.current.selectedDeviceId).toBe('');
+    expect(result.current.audioDevices).toEqual([]);
   });
 
   test('initializes permission state, subscribes to live changes, and cleans up on unmount', async () => {

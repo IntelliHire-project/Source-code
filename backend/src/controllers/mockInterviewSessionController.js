@@ -8,13 +8,22 @@ const {
   captureSessionResponse,
   saveInterviewResponses,
   clearSessionQuestionResponse,
+  attachSessionQuestionAudio,
+  removeSessionQuestionAudio,
   syncSessionTimer,
   completeInterviewSession,
   abandonInterviewSession,
   deleteInterviewSession,
   assertSessionAccess,
 } = require('../models/mockInterviewSessionModel');
+const fs = require('fs');
 const { findResponsesBySessionId } = require('../models/mockInterviewResponseModel');
+const {
+  hasValidAudioBuffer,
+  resolveLocalAudioFilePath,
+  storeInterviewAudio,
+  deleteInterviewAudio,
+} = require('../services/mockInterviewAudioService');
 const {
   findJobDescriptionById,
   findLatestJobDescription,
@@ -1131,6 +1140,207 @@ const updateSessionTimerHandler = async (req, res) => {
 };
 
 /**
+ * Uploads and attaches an audio recording to a specific question response in a mock interview session.
+ * POST /api/mock-interviews/sessions/:id/audio
+ * POST /api/mock-interviews/sessions/:id/responses/:questionIndex/audio
+ */
+const uploadSessionAudioHandler = async (req, res) => {
+  try {
+    const { id } = req.params;
+    const targetQuestionIndex =
+      req.params?.questionIndex !== undefined
+        ? Number(req.params.questionIndex)
+        : Number(req.body?.questionIndex);
+
+    const existing = await findInterviewSessionById(id);
+    assertSessionAccess(existing, req.user, 'update');
+
+    if (existing.status !== 'in_progress') {
+      return errorResponse(
+        res,
+        `Cannot upload audio for a session with status '${existing.status}'.`,
+        400
+      );
+    }
+
+    const totalQuestions = Array.isArray(existing.questions) ? existing.questions.length : 0;
+    if (
+      !Number.isInteger(targetQuestionIndex) ||
+      targetQuestionIndex < 0 ||
+      (totalQuestions > 0 && targetQuestionIndex >= totalQuestions)
+    ) {
+      return errorResponse(
+        res,
+        `Invalid questionIndex ${targetQuestionIndex}. Session has ${totalQuestions} questions.`,
+        400
+      );
+    }
+
+    if (!hasValidAudioBuffer(req.file.buffer, req.file.mimetype)) {
+      return errorResponse(res, 'Uploaded file is empty or not a valid audio recording.', 400);
+    }
+
+    const rawDurationMs =
+      req.body?.durationMs !== undefined ? req.body.durationMs : req.body?.audioDurationMs;
+
+    const audioMeta = await storeInterviewAudio({
+      file: req.file,
+      sessionId: existing.id,
+      questionIndex: targetQuestionIndex,
+      durationMs: rawDurationMs,
+    });
+
+    let result;
+    try {
+      result = await attachSessionQuestionAudio(
+        existing.id,
+        targetQuestionIndex,
+        audioMeta,
+        {
+          transcriptText:
+            req.body?.transcriptText !== undefined
+              ? req.body.transcriptText
+              : req.body?.answerText,
+          captureAction: req.body?.captureAction,
+          timeSpentSeconds: req.body?.timeSpentSeconds,
+          durationSeconds: req.body?.durationSeconds,
+        },
+        req.user
+      );
+    } catch (attachErr) {
+      await deleteInterviewAudio(audioMeta);
+      throw attachErr;
+    }
+
+    if (result.previousAudio && result.previousAudio.publicId !== audioMeta.publicId) {
+      await deleteInterviewAudio(result.previousAudio);
+    }
+
+    const auditEvent = await recordInterviewResponseSavedAuditEvent({
+      req,
+      session: result.session,
+      eventType: 'MOCK_INTERVIEW_AUDIO_UPLOADED',
+      questionIndex: targetQuestionIndex,
+      captureAction: 'audio_upload',
+      timeSpentSeconds: req.body?.timeSpentSeconds ?? null,
+    });
+
+    return successResponse(
+      res,
+      'Interview audio uploaded successfully.',
+      {
+        audio: audioMeta,
+        session: result.session,
+        capturedRecord: result.capturedRecord,
+        responseSummary: result.responseSummary || result.session?.responseSummary || null,
+        ...(auditEvent?.eventId ? { auditEventId: auditEvent.eventId } : {}),
+      },
+      201
+    );
+  } catch (error) {
+    await recordInterviewResponseSavedAuditEvent({
+      req,
+      session: null,
+      eventType: 'MOCK_INTERVIEW_AUDIO_UPLOADED',
+      questionIndex: req.params?.questionIndex ?? req.body?.questionIndex ?? null,
+      captureAction: 'audio_upload',
+      status: 'failure',
+      errorMessage: error.message,
+    });
+    return handleSessionError(res, error, 'Failed to upload interview audio');
+  }
+};
+
+/**
+ * Streams or redirects to the recorded audio for a specific session question.
+ * GET /api/mock-interviews/sessions/:id/responses/:questionIndex/audio
+ */
+const getSessionAudioHandler = async (req, res) => {
+  try {
+    const { id, questionIndex } = req.params;
+    const session = await findInterviewSessionById(id);
+    assertSessionAccess(session, req.user, 'view');
+
+    const record = session.responseRecords?.[String(Number(questionIndex))];
+    const audioMeta = record?.audio || null;
+
+    if (!audioMeta || !audioMeta.url) {
+      return errorResponse(res, 'No audio recording found for this question.', 404);
+    }
+
+    if (audioMeta.storageProvider === 'cloudinary') {
+      return res.redirect(audioMeta.url);
+    }
+
+    const filePath = resolveLocalAudioFilePath(audioMeta.publicId);
+    if (!filePath || !fs.existsSync(filePath)) {
+      return errorResponse(res, 'Audio recording file could not be found on disk.', 404);
+    }
+
+    const stat = await fs.promises.stat(filePath);
+    const mimeType = audioMeta.mimeType || 'audio/webm';
+    const range = req.headers.range;
+
+    if (range) {
+      const match = /^bytes=(\d*)-(\d*)$/.exec(range);
+      if (match) {
+        const start = match[1] ? parseInt(match[1], 10) : 0;
+        const end = match[2] ? Math.min(parseInt(match[2], 10), stat.size - 1) : stat.size - 1;
+        if (start <= end && start < stat.size) {
+          res.writeHead(206, {
+            'Content-Range': `bytes ${start}-${end}/${stat.size}`,
+            'Accept-Ranges': 'bytes',
+            'Content-Length': end - start + 1,
+            'Content-Type': mimeType,
+          });
+          return fs.createReadStream(filePath, { start, end }).pipe(res);
+        }
+      }
+    }
+
+    res.writeHead(200, {
+      'Content-Type': mimeType,
+      'Content-Length': stat.size,
+      'Accept-Ranges': 'bytes',
+    });
+    return fs.createReadStream(filePath).pipe(res);
+  } catch (error) {
+    return handleSessionError(res, error, 'Failed to retrieve interview audio');
+  }
+};
+
+/**
+ * Deletes the uploaded audio recording for a specific session question.
+ * DELETE /api/mock-interviews/sessions/:id/responses/:questionIndex/audio
+ */
+const deleteSessionAudioHandler = async (req, res) => {
+  try {
+    const { id, questionIndex } = req.params;
+    const result = await removeSessionQuestionAudio(id, Number(questionIndex), req.user);
+
+    if (result.removedAudio) {
+      await deleteInterviewAudio(result.removedAudio);
+    }
+
+    await recordInterviewResponseSavedAuditEvent({
+      req,
+      session: result.session,
+      eventType: 'MOCK_INTERVIEW_AUDIO_DELETED',
+      questionIndex: Number(questionIndex),
+      captureAction: 'audio_delete',
+    });
+
+    return successResponse(res, 'Interview audio deleted successfully.', {
+      session: result.session,
+      updatedRecord: result.updatedRecord,
+      responseSummary: result.session?.responseSummary || null,
+    });
+  } catch (error) {
+    return handleSessionError(res, error, 'Failed to delete interview audio');
+  }
+};
+
+/**
  * Deletes a mock interview session.
  * DELETE /api/mock-interviews/sessions/:id
  */
@@ -1153,6 +1363,9 @@ module.exports = {
   captureSessionResponseHandler,
   saveInterviewResponsesHandler,
   clearSessionResponseHandler,
+  uploadSessionAudioHandler,
+  getSessionAudioHandler,
+  deleteSessionAudioHandler,
   getSessionTimerHandler,
   updateSessionTimerHandler,
   submitSessionTurnHandler,
