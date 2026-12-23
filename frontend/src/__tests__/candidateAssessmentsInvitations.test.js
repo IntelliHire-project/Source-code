@@ -61,7 +61,7 @@ describe('Step 4.4 — Candidate Assessments & Application Invitations Integrati
           duration: 45,
           questionCount: 4,
           passingScore: 75,
-          expiresAt: '2026-12-30T10:00:00.000Z',
+          expiresAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString(),
         },
         {
           id: 'INV-1002',
@@ -110,7 +110,7 @@ describe('Step 4.4 — Candidate Assessments & Application Invitations Integrati
           inviteMode: 'Mandatory',
           status: 'Opened',
           duration: 50,
-          expiresAt: '2026-12-30T10:00:00.000Z',
+          expiresAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString(),
         },
       ],
     });

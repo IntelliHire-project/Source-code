@@ -194,7 +194,7 @@ describe('Step 4.2 — TakeAssessmentPage Invite Resolution & Login Gate', () =>
         assessmentCode: 'A-1001',
         candidateEmail: 'alice@example.com',
         status: 'Opened',
-        expiresAt: '2026-12-30T10:00:00.000Z',
+        expiresAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString(),
       },
     });
     getAssessmentById.mockResolvedValueOnce({
