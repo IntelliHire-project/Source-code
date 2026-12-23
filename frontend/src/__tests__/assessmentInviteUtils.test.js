@@ -9,6 +9,8 @@ import {
   clearAssessmentDraft,
   mergeCandidateAssessments,
   matchInvitationForApplication,
+  isRoleRedundantInTitle,
+  getStatusFilterCounts,
 } from '../utils/assessmentInviteUtils';
 
 describe('assessmentInviteUtils', () => {
@@ -175,5 +177,58 @@ describe('assessmentInviteUtils', () => {
     expect(
       matchInvitationForApplication(invites, { company: 'Other Co', title: 'Unknown Role' })
     ).toBeNull();
+  });
+
+  test('mergeCandidateAssessments omits partial scoreAchieved while final grading is pending and keeps finalScore when graded', () => {
+    const merged = mergeCandidateAssessments({
+      invitations: [
+        {
+          id: 'INV-PENDING',
+          assessmentId: 11,
+          assessmentCode: 'A-11',
+          assessmentTitle: 'Pending Review Test',
+          status: 'Completed',
+          submissionAutoScore: 100,
+          submissionFinalScore: null,
+        },
+        {
+          id: 'INV-GRADED',
+          assessmentId: 12,
+          assessmentCode: 'A-12',
+          assessmentTitle: 'Final Graded Test',
+          status: 'Completed',
+          submissionAutoScore: 80,
+          submissionFinalScore: 88,
+        },
+      ],
+    });
+
+    expect(merged[0]).toMatchObject({ id: 'A-11', status: 'Completed', scoreAchieved: null });
+    expect(merged[1]).toMatchObject({ id: 'A-12', status: 'Completed', scoreAchieved: '88%' });
+  });
+
+  test('isRoleRedundantInTitle detects overlapping title and role labels cleanly', () => {
+    expect(
+      isRoleRedundantInTitle('Senior Software Engineer — React Assessment', 'Senior Software Engineer — React')
+    ).toBe(true);
+    expect(isRoleRedundantInTitle('System Design & Architecture Quiz', 'Backend Tech Lead')).toBe(false);
+    expect(isRoleRedundantInTitle('', 'Backend Tech Lead')).toBe(false);
+  });
+
+  test('getStatusFilterCounts counts Pending, In Progress, Completed, and Expired items', () => {
+    const counts = getStatusFilterCounts([
+      { status: 'Pending' },
+      { status: 'In Progress' },
+      { status: 'Completed' },
+      { status: 'Expired' },
+      { status: 'Completed' },
+    ]);
+    expect(counts).toEqual({
+      All: 5,
+      Pending: 1,
+      'In Progress': 1,
+      Completed: 2,
+      Expired: 1,
+    });
   });
 });
