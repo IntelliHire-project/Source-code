@@ -176,4 +176,32 @@ describe('assessmentInviteUtils', () => {
       matchInvitationForApplication(invites, { company: 'Other Co', title: 'Unknown Role' })
     ).toBeNull();
   });
+
+  test('mergeCandidateAssessments omits partial scoreAchieved while final grading is pending and keeps finalScore when graded', () => {
+    const merged = mergeCandidateAssessments({
+      invitations: [
+        {
+          id: 'INV-PENDING',
+          assessmentId: 11,
+          assessmentCode: 'A-11',
+          assessmentTitle: 'Pending Review Test',
+          status: 'Completed',
+          submissionAutoScore: 100,
+          submissionFinalScore: null,
+        },
+        {
+          id: 'INV-GRADED',
+          assessmentId: 12,
+          assessmentCode: 'A-12',
+          assessmentTitle: 'Final Graded Test',
+          status: 'Completed',
+          submissionAutoScore: 80,
+          submissionFinalScore: 88,
+        },
+      ],
+    });
+
+    expect(merged[0]).toMatchObject({ id: 'A-11', status: 'Completed', scoreAchieved: null });
+    expect(merged[1]).toMatchObject({ id: 'A-12', status: 'Completed', scoreAchieved: '88%' });
+  });
 });

@@ -162,9 +162,7 @@ const formatShortDate = (value) => {
 const resolveScoreText = (sub, inv) => {
   const finalScore = sub?.finalScore ?? inv?.submissionFinalScore;
   if (finalScore != null) return `${finalScore}%`;
-  const autoScore = sub?.autoScore ?? inv?.submissionAutoScore;
-  if (autoScore != null) return `${autoScore}% (Pending Review)`;
-  return inv?.submissionStatus || 'Submitted';
+  return null;
 };
 
 /**

@@ -131,4 +131,48 @@ describe('Step 4.4 — Candidate Assessments & Application Invitations Integrati
       expect(mockNavigate).toHaveBeenNthCalledWith(2, '/a/A-4040');
     });
   });
+
+  test('CandidateAssessmentsListPage completed footer shows only Completed (Pending Review) until final score is graded', async () => {
+    fetchAssessments.mockResolvedValueOnce({ assessments: [] });
+    fetchMySubmissions.mockResolvedValueOnce({
+      submissions: [
+        {
+          id: 'SUB-1',
+          assessmentId: 5,
+          assessmentCode: 'A-1001',
+          autoScore: 100,
+          finalScore: null,
+          status: 'Needs Grading',
+        },
+      ],
+    });
+    fetchMyInvitations.mockResolvedValueOnce({
+      invitations: [
+        {
+          id: 'INV-1001',
+          assessmentId: 5,
+          assessmentCode: 'A-1001',
+          assessmentTitle: 'React Screen',
+          jobRole: 'Senior Software Engineer — React',
+          company: 'IntelliHire',
+          inviteMode: 'Mandatory',
+          status: 'Completed',
+          duration: 90,
+          submissionAutoScore: 100,
+          submissionFinalScore: null,
+        },
+      ],
+    });
+
+    render(
+      <MemoryRouter>
+        <Routes>
+          <Route path="*" element={<CandidateAssessmentsListPage />} />
+        </Routes>
+      </MemoryRouter>
+    );
+
+    expect(await screen.findByText('Completed (Pending Review)')).toBeInTheDocument();
+    expect(screen.queryByText(/Score:/i)).not.toBeInTheDocument();
+  });
 });
