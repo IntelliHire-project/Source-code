@@ -8,6 +8,7 @@ import {
   generateGoogleCalendarLink,
   generateIcsCalendarFile,
   checkPanelMemberAvailability,
+  checkRescheduleNoticeWindow,
   getPanelAvailabilitySummary,
   submitRescheduleRequest,
   approveRescheduleRequest,
@@ -299,6 +300,41 @@ describe('interviewService Unit Tests', () => {
       );
       expect(custom.success).toBe(true);
       expect(getInterviewSlots().find((s) => s.id === 3).startTime).toBe('03:00 PM');
+    });
+
+    test('checkRescheduleNoticeWindow enforces 12h/24h/48h minimum notice while allowing past baseline slots', () => {
+      const now = new Date(2026, 11, 23, 10, 0, 0);
+
+      // 10 hours away under 24h notice -> blocked
+      const tooLate = checkRescheduleNoticeWindow({
+        scheduledDate: '2026-12-23',
+        scheduledTime: '08:00 PM – 09:00 PM',
+        noticeHours: '24',
+        referenceDate: now,
+      });
+      expect(tooLate.allowed).toBe(false);
+      expect(tooLate.reason).toBe('NOTICE_WINDOW_VIOLATION');
+      expect(tooLate.message).toContain('Minimum 24h notice window required');
+
+      // 72 hours away under 48h notice -> allowed
+      const withinPolicy = checkRescheduleNoticeWindow({
+        scheduledDate: '26 Dec 2026',
+        scheduledTime: '10:00 AM',
+        noticeHours: '48',
+        referenceDate: now,
+      });
+      expect(withinPolicy.allowed).toBe(true);
+      expect(withinPolicy.reason).toBe('WITHIN_POLICY');
+
+      // Past baseline mock date -> allowed forward
+      const pastBaseline = checkRescheduleNoticeWindow({
+        scheduledDate: '20 Nov 2026',
+        scheduledTime: '09:30 AM',
+        noticeHours: '48',
+        referenceDate: now,
+      });
+      expect(pastBaseline.allowed).toBe(true);
+      expect(pastBaseline.reason).toBe('PAST_OR_BASELINE');
     });
   });
 });

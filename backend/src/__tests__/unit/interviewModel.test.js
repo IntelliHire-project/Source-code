@@ -689,6 +689,32 @@ describe('interviewModel Unit Tests', () => {
         ['2026-12-02', '02:00 PM', '03:00 PM', '\n[Rescheduled]: Direct custom reschedule', 4]
       );
     });
+
+    test('directRescheduleInterview blocks locked sessions and notice-window violations', async () => {
+      await expect(
+        directRescheduleInterview({
+          slotId: 'SLOT-4',
+          allowDirectReschedule: false,
+        })
+      ).rejects.toMatchObject({
+        statusCode: 400,
+        message: 'Direct rescheduling is locked by the initial scheduling policy for this session.',
+      });
+
+      const refDate = new Date(2026, 11, 23, 10, 0, 0);
+      await expect(
+        directRescheduleInterview({
+          slotId: 'SLOT-4',
+          rescheduleNoticeHours: '48',
+          currentDate: '2026-12-24',
+          currentTime: '10:00 AM',
+          referenceDate: refDate,
+        })
+      ).rejects.toMatchObject({
+        statusCode: 400,
+        message: expect.stringContaining('Minimum 48h notice window required'),
+      });
+    });
   });
 
   // =========================================================================

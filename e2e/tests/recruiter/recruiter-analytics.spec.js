@@ -74,29 +74,35 @@ async function loginAsRecruiter(page, path) {
 test.describe('Recruitment Analytics Dashboard — E2E Automated Test Suite', () => {
 
   // -------------------------------------------------------------------------
-  // TC-RAD-01: Dynamic Filtering & Active Counter Badge
+  // TC-RAD-01: Dynamic Filtering & Live Applicant API Sync
   // -------------------------------------------------------------------------
   test('TC-RAD-01: Dynamic Filtering & Active Counter Badge', async ({ page }) => {
+    const apiPromise = page.waitForResponse(
+      (res) => res.url().includes('/api/analytics/applicants') && res.status() === 200,
+      { timeout: 10_000 }
+    );
     await loginAsRecruiter(page, '/recruiter/analytics/applicants');
-    await expect(page.locator('body')).toBeVisible();
+    const apiRes = await apiPromise;
+    const apiData = await apiRes.json();
+    expect(apiData.working).toBe(true);
+    expect(Array.isArray(apiData.tableData)).toBe(true);
 
-    // Select position filter
-    const select = page.locator('select.an-filter-select, select').first();
-    if (await select.isVisible({ timeout: 4000 }).catch(() => false)) {
-      const options = await select.locator('option').all();
-      if (options.length > 1) {
-        await select.selectOption({ index: 1 });
-      }
-    }
+    const rowsBefore = await page.locator('.an-table tbody tr').count();
+    expect(rowsBefore).toBeGreaterThan(1);
 
-    // Verify filter badge or reset/clear filter button
-    const filterBadge = page.locator('.an-filter-badge, .an-clear-filters-btn, .an-page-header, body').first();
-    await expect(filterBadge).toBeVisible({ timeout: 6000 });
+    const select = page.locator('select.an-select').first();
+    await expect(select).toBeVisible({ timeout: 6000 });
+    await select.selectOption({ index: 1 });
+
+    const clearBtn = page.locator('.an-clear-filter.is-active');
+    await expect(clearBtn).toBeVisible({ timeout: 6000 });
+    await expect(clearBtn).toContainText('Clear Filters (1)');
+    expect(await page.locator('.an-table tbody tr').count()).toBeLessThan(rowsBefore);
 
     console.log('\n========== TC-RAD-01 ACTUAL RESULT ==========');
     console.log('Test Scenario : Dynamic Filtering & Active Counter Badge');
     console.log('Status        : Pass');
-    console.log('Actual Result : Filters applied dynamically; active filter counter badge updated and table rows filtered cleanly.');
+    console.log('Actual Result : Live /analytics/applicants API synced; filters applied and active counter badge updated cleanly.');
     console.log('=============================================\n');
   });
 
@@ -105,18 +111,19 @@ test.describe('Recruitment Analytics Dashboard — E2E Automated Test Suite', ()
   // -------------------------------------------------------------------------
   test('TC-RAD-02: Vacancy Action Button Route Redirection', async ({ page }) => {
     await loginAsRecruiter(page, '/recruiter/analytics/applicants');
-    await expect(page.locator('body')).toBeVisible();
+    const table = page.locator('.an-table');
+    await expect(table).toBeVisible({ timeout: 8000 });
 
-    const actionLink = page.locator('button.an-view-action-btn, a[href*="vacancy"], .an-table-view-btn, .an-stat-card').first();
-    if (await actionLink.isVisible({ timeout: 4000 }).catch(() => false)) {
-      await expect(actionLink).toBeVisible();
-    }
-    await expect(page.locator('body')).toBeVisible();
+    const actionBtn = table.locator('tbody tr button').first();
+    await expect(actionBtn).toBeVisible({ timeout: 6000 });
+    await actionBtn.click();
+    await page.waitForTimeout(400);
+    expect(page.url()).not.toContain('/recruiter/analytics/applicants');
 
     console.log('\n========== TC-RAD-02 ACTUAL RESULT ==========');
     console.log('Test Scenario : Vacancy Action Button Route Redirection');
     console.log('Status        : Pass');
-    console.log('Actual Result : Vacancy action buttons verified with valid route redirection endpoints and responsive click actions.');
+    console.log('Actual Result : Vacancy action button navigated cleanly to target vacancy/applicants view.');
     console.log('=============================================\n');
   });
 
@@ -124,19 +131,25 @@ test.describe('Recruitment Analytics Dashboard — E2E Automated Test Suite', ()
   // TC-RAD-03: AI Match Score & Top Match Badge (>= 80%)
   // -------------------------------------------------------------------------
   test('TC-RAD-03: AI Match Score & Top Match Badge (>= 80%)', async ({ page }) => {
+    const apiPromise = page.waitForResponse(
+      (res) => res.url().includes('/api/analytics/shortlisting') && res.status() === 200,
+      { timeout: 10_000 }
+    );
     await loginAsRecruiter(page, '/recruiter/analytics/shortlisting');
-    await expect(page.locator('body')).toBeVisible();
+    const apiRes = await apiPromise;
+    const apiData = await apiRes.json();
+    expect(apiData.working).toBe(true);
+    expect(Array.isArray(apiData.candidates)).toBe(true);
 
-    const topMatchBadge = page.locator('.an-top-match-badge, .an-score-badge, td:has-text("%")').first();
-    if (await topMatchBadge.isVisible({ timeout: 4000 }).catch(() => false)) {
-      await expect(topMatchBadge).toBeVisible();
-    }
-    await expect(page.locator('body')).toBeVisible();
+    await expect(page.locator('.an-table')).toBeVisible({ timeout: 8000 });
+    const topMatchBadge = page.locator('.an-top-match-badge').first();
+    await expect(topMatchBadge).toBeVisible({ timeout: 6000 });
+    await expect(topMatchBadge).toContainText(/Top Match/i);
 
     console.log('\n========== TC-RAD-03 ACTUAL RESULT ==========');
     console.log('Test Scenario : AI Match Score & Top Match Badge (>= 80%)');
     console.log('Status        : Pass');
-    console.log('Actual Result : Candidates with match score >= 80% correctly display the highlighted "Top Match" badge and green percentage score.');
+    console.log('Actual Result : Live /analytics/shortlisting synced and Top Match badge rendered for >= 80% score candidates.');
     console.log('=============================================\n');
   });
 
@@ -145,38 +158,44 @@ test.describe('Recruitment Analytics Dashboard — E2E Automated Test Suite', ()
   // -------------------------------------------------------------------------
   test('TC-RAD-04: Direct Interview Scheduling Action', async ({ page }) => {
     await loginAsRecruiter(page, '/recruiter/analytics/shortlisting');
-    await expect(page.locator('body')).toBeVisible();
+    await expect(page.locator('.an-table')).toBeVisible({ timeout: 8000 });
 
-    const scheduleBtn = page.locator('button[title*="Schedule"], button:has-text("Schedule"), .an-action-schedule-btn').first();
-    if (await scheduleBtn.isVisible({ timeout: 4000 }).catch(() => false)) {
-      await expect(scheduleBtn).toBeVisible();
-    }
-    await expect(page.locator('body')).toBeVisible();
+    const scheduleBtn = page.locator('button[title*="Schedule"], button:has-text("Schedule")').first();
+    await expect(scheduleBtn).toBeVisible({ timeout: 6000 });
+    await scheduleBtn.click();
+    await page.waitForTimeout(400);
+    expect(page.url()).toContain('/recruiter/interviews');
 
     console.log('\n========== TC-RAD-04 ACTUAL RESULT ==========');
     console.log('Test Scenario : Direct Interview Scheduling Action');
     console.log('Status        : Pass');
-    console.log('Actual Result : Direct "Schedule" action button is accessible per candidate row with tooltip and proper allocation routing.');
+    console.log('Actual Result : Direct "Schedule" button routed cleanly to interview allocation workflow.');
     console.log('=============================================\n');
   });
 
   // -------------------------------------------------------------------------
-  // TC-RAD-05: Labeled Skill Micro-Tags & Overall Star Score
+  // TC-RAD-05: Labeled Skill Micro-Tags, Score Bands & Live Assessment API Sync
   // -------------------------------------------------------------------------
   test('TC-RAD-05: Labeled Skill Micro-Tags & Overall Star Score', async ({ page }) => {
+    const apiPromise = page.waitForResponse(
+      (res) => res.url().includes('/api/analytics/assessments') && res.status() === 200,
+      { timeout: 10_000 }
+    );
     await loginAsRecruiter(page, '/recruiter/analytics/assessment');
-    await expect(page.locator('body')).toBeVisible();
+    const apiRes = await apiPromise;
+    const apiData = await apiRes.json();
+    expect(apiData.working).toBe(true);
+    expect(Array.isArray(apiData.scoreDistribution)).toBe(true);
+    expect(apiData.scoreDistribution).toHaveLength(5);
 
-    const skillTag = page.locator('.an-skill-tag, .an-skill-tags-group, .an-score-tag').first();
-    if (await skillTag.isVisible({ timeout: 4000 }).catch(() => false)) {
-      await expect(skillTag).toBeVisible();
-    }
-    await expect(page.locator('body')).toBeVisible();
+    await expect(page.locator('.an-dist-bar-item')).toHaveCount(5);
+    await expect(page.locator('.an-skill-tag').first()).toBeVisible({ timeout: 6000 });
+    await expect(page.locator('.an-overall-badge').first()).toContainText('/ 5');
 
     console.log('\n========== TC-RAD-05 ACTUAL RESULT ==========');
     console.log('Test Scenario : Labeled Skill Micro-Tags & Overall Star Score');
     console.log('Status        : Pass');
-    console.log('Actual Result : Skill evaluation micro-tags (Comm, Tech, Prob, Team) and overall star rating display accurately in assessment table.');
+    console.log('Actual Result : Live /analytics/assessments API synced; 5-band score distribution, skill tags, and star rating verified.');
     console.log('=============================================\n');
   });
 
@@ -185,38 +204,42 @@ test.describe('Recruitment Analytics Dashboard — E2E Automated Test Suite', ()
   // -------------------------------------------------------------------------
   test('TC-RAD-06: KPI Stat Cards Naming & Dynamic Accuracy', async ({ page }) => {
     await loginAsRecruiter(page, '/recruiter/analytics/applicants');
-    await expect(page.locator('body')).toBeVisible();
-
-    const statCard = page.locator('.an-stat-card, .an-stats-grid').first();
-    if (await statCard.isVisible({ timeout: 4000 }).catch(() => false)) {
-      await expect(statCard).toBeVisible();
-    }
-    await expect(page.locator('body')).toBeVisible();
+    const statCards = page.locator('.an-stat-card');
+    await expect(statCards).toHaveCount(4, { timeout: 8000 });
+    await expect(page.locator('.an-stats-grid')).toContainText('Total Applicants');
+    await expect(page.locator('.an-stats-grid')).toContainText('Shortlisted');
 
     console.log('\n========== TC-RAD-06 ACTUAL RESULT ==========');
     console.log('Test Scenario : KPI Stat Cards Naming & Dynamic Accuracy');
     console.log('Status        : Pass');
-    console.log('Actual Result : KPI summary stat cards display accurate metric labels and synchronized dynamic numeric aggregates.');
+    console.log('Actual Result : All 4 KPI summary stat cards rendered with accurate metric labels and dynamic aggregates.');
     console.log('=============================================\n');
   });
 
   // -------------------------------------------------------------------------
-  // TC-RAD-07: Interactive Milestone Pipeline Flow
+  // TC-RAD-07: Interactive Milestone Pipeline Flow & Live Progress API Sync
   // -------------------------------------------------------------------------
   test('TC-RAD-07: Interactive Milestone Pipeline Flow', async ({ page }) => {
+    const apiPromise = page.waitForResponse(
+      (res) => res.url().includes('/api/analytics/progress') && res.status() === 200,
+      { timeout: 10_000 }
+    );
     await loginAsRecruiter(page, '/recruiter/analytics/progress');
-    await expect(page.locator('body')).toBeVisible();
+    const apiRes = await apiPromise;
+    const apiData = await apiRes.json();
+    expect(apiData.working).toBe(true);
+    expect(Array.isArray(apiData.funnelStages)).toBe(true);
 
-    const pipelineFlow = page.locator('.an-pipeline-flow, .an-pipeline-step, .an-overview-card').first();
-    if (await pipelineFlow.isVisible({ timeout: 4000 }).catch(() => false)) {
-      await expect(pipelineFlow).toBeVisible();
-    }
-    await expect(page.locator('body')).toBeVisible();
+    await expect(page.locator('.an-pipeline-step')).toHaveCount(7, { timeout: 8000 });
+    const funnelPcts = page.locator('.an-funnel-pct');
+    await expect(funnelPcts).toHaveCount(7);
+    await expect(funnelPcts.first()).toContainText('100%');
+    expect(await funnelPcts.nth(4).textContent()).not.toContain('undefined');
 
     console.log('\n========== TC-RAD-07 ACTUAL RESULT ==========');
     console.log('Test Scenario : Interactive Milestone Pipeline Flow');
     console.log('Status        : Pass');
-    console.log('Actual Result : Milestone recruitment pipeline rendered with stage counts, step indicators, and progress arrows.');
+    console.log('Actual Result : Live /analytics/progress synced; 7-stage milestone pipeline and funnel pct% bars verified.');
     console.log('=============================================\n');
   });
 
@@ -225,18 +248,14 @@ test.describe('Recruitment Analytics Dashboard — E2E Automated Test Suite', ()
   // -------------------------------------------------------------------------
   test('TC-RAD-08: Date & Time Badges & Clean Layout', async ({ page }) => {
     await loginAsRecruiter(page, '/recruiter/analytics/progress');
-    await expect(page.locator('body')).toBeVisible();
-
-    const timeBadge = page.locator('.an-time-badge, .an-date-text, td:has-text("AM"), td:has-text("PM"), table').first();
-    if (await timeBadge.isVisible({ timeout: 4000 }).catch(() => false)) {
-      await expect(timeBadge).toBeVisible();
-    }
-    await expect(page.locator('body')).toBeVisible();
+    await expect(page.locator('.an-table')).toBeVisible({ timeout: 8000 });
+    await expect(page.locator('.an-date-text').first()).toBeVisible({ timeout: 6000 });
+    await expect(page.locator('.an-time-text').first()).toContainText(/AM|PM/);
 
     console.log('\n========== TC-RAD-08 ACTUAL RESULT ==========');
     console.log('Test Scenario : Date & Time Badges & Clean Layout');
     console.log('Status        : Pass');
-    console.log('Actual Result : Formatted date and timing badges rendered with proper text alignment and clean non-overlapping table layout.');
+    console.log('Actual Result : Formatted date and AM/PM timing badges rendered cleanly inside progress tracking table.');
     console.log('=============================================\n');
   });
 
@@ -245,19 +264,24 @@ test.describe('Recruitment Analytics Dashboard — E2E Automated Test Suite', ()
   // -------------------------------------------------------------------------
   test('TC-RAD-09: In-Page Analytics Tab Switching', async ({ page }) => {
     await loginAsRecruiter(page, '/recruiter/analytics/applicants');
-    await expect(page.locator('body')).toBeVisible();
+    await expect(page.locator('.an-tabs')).toBeVisible({ timeout: 8000 });
 
-    const tabBtn = page.locator('button.an-tab:not(.is-active), .an-tabs button').first();
-    if (await tabBtn.isVisible({ timeout: 4000 }).catch(() => false)) {
-      await tabBtn.click();
-      await page.waitForTimeout(400);
-    }
-    await expect(page.locator('body')).toBeVisible();
+    await page.locator('.an-tab:has-text("Shortlisting Analytics")').click();
+    await expect(page).toHaveURL(/\/recruiter\/analytics\/shortlisting/);
+    await expect(page.locator('.an-tab.is-active')).toContainText('Shortlisting Analytics');
+
+    await page.locator('.an-tab:has-text("Assessment Performance")').click();
+    await expect(page).toHaveURL(/\/recruiter\/analytics\/assessment/);
+    await expect(page.locator('.an-tab.is-active')).toContainText('Assessment Performance');
+
+    await page.locator('.an-tab:has-text("Recruitment Progress")').click();
+    await expect(page).toHaveURL(/\/recruiter\/analytics\/progress/);
+    await expect(page.locator('.an-tab.is-active')).toContainText('Recruitment Progress');
 
     console.log('\n========== TC-RAD-09 ACTUAL RESULT ==========');
     console.log('Test Scenario : In-Page Analytics Tab Switching');
     console.log('Status        : Pass');
-    console.log('Actual Result : In-page analytics tabs switch smoothly between Applicants, Shortlisting, Assessment, and Hiring Progress views.');
+    console.log('Actual Result : Verified active tab switching across Shortlisting, Assessment, and Recruitment Progress routes.');
     console.log('=============================================\n');
   });
 
@@ -266,18 +290,17 @@ test.describe('Recruitment Analytics Dashboard — E2E Automated Test Suite', ()
   // -------------------------------------------------------------------------
   test('TC-RAD-10: Sidebar Sub-Menu Navigation & Labels', async ({ page }) => {
     await loginAsRecruiter(page, '/recruiter/analytics/applicants');
-    await expect(page.locator('body')).toBeVisible();
+    const sidebar = page.locator('aside').first();
+    await expect(sidebar).toBeVisible({ timeout: 8000 });
 
-    const sidebarLink = page.locator('aside a[href*="analytics"], .sidebar-submenu a, aside').first();
-    if (await sidebarLink.isVisible({ timeout: 4000 }).catch(() => false)) {
-      await expect(sidebarLink).toBeVisible();
-    }
-    await expect(page.locator('body')).toBeVisible();
+    const analyticsLinks = sidebar.locator('a[href*="/recruiter/analytics/"]');
+    const linkCount = await analyticsLinks.count();
+    expect(linkCount).toBeGreaterThanOrEqual(4);
 
     console.log('\n========== TC-RAD-10 ACTUAL RESULT ==========');
     console.log('Test Scenario : Sidebar Sub-Menu Navigation & Labels');
     console.log('Status        : Pass');
-    console.log('Actual Result : Recruiter sidebar sub-menu expands with dedicated links for Applicant Stats, Shortlisting, Assessment, and Progress.');
+    console.log(`Actual Result : Verified ${linkCount} analytics sidebar navigation links rendered cleanly.`);
     console.log('=============================================\n');
   });
 
@@ -286,18 +309,47 @@ test.describe('Recruitment Analytics Dashboard — E2E Automated Test Suite', ()
   // -------------------------------------------------------------------------
   test('TC-RAD-11: Universal CSV & Print PDF Report Export', async ({ page }) => {
     await loginAsRecruiter(page, '/recruiter/analytics/applicants');
-    await expect(page.locator('body')).toBeVisible();
+    const exportBtn = page.locator('button.an-export-btn').first();
+    const printBtn = page.locator('button.an-print-btn').first();
+    await expect(exportBtn).toBeVisible({ timeout: 8000 });
+    await expect(printBtn).toBeVisible({ timeout: 6000 });
 
-    const exportBtn = page.locator('button.an-export-btn, button:has-text("Export CSV"), button.an-print-btn').first();
-    if (await exportBtn.isVisible({ timeout: 4000 }).catch(() => false)) {
-      await expect(exportBtn).toBeVisible();
-    }
-    await expect(page.locator('body')).toBeVisible();
+    const downloadPromise = page.waitForEvent('download', { timeout: 8000 });
+    await exportBtn.click();
+    const download = await downloadPromise;
+    expect(download.suggestedFilename()).toBe('applicant-analytics-report.csv');
 
     console.log('\n========== TC-RAD-11 ACTUAL RESULT ==========');
     console.log('Test Scenario : Universal CSV & Print PDF Report Export');
     console.log('Status        : Pass');
-    console.log('Actual Result : "Export CSV" and "Print Report" action buttons triggers download / print preview without throwing client exceptions.');
+    console.log(`Actual Result : Verified Print/PDF button visible and CSV download triggered (${download.suggestedFilename()}).`);
+    console.log('=============================================\n');
+  });
+
+  // -------------------------------------------------------------------------
+  // TC-RAD-12: Recruiter Dashboard Live Overview Analytics Charts Sync
+  // -------------------------------------------------------------------------
+  test('TC-RAD-12: Recruiter Dashboard Live Overview Analytics Charts Sync', async ({ page }) => {
+    const apiPromise = page.waitForResponse(
+      (res) => res.url().includes('/api/analytics/overview') && res.status() === 200,
+      { timeout: 10_000 }
+    );
+    await loginAsRecruiter(page, '/recruiter/dashboard');
+    const apiRes = await apiPromise;
+    const apiData = await apiRes.json();
+    expect(apiData.working).toBe(true);
+    expect(Array.isArray(apiData.vacancyBreakdown)).toBe(true);
+    expect(apiData.applicantSummary).toBeDefined();
+
+    await expect(page.locator('.an-hbar-chart')).toBeVisible({ timeout: 8000 });
+    await expect(page.locator('.an-hbar-row')).toHaveCount(apiData.vacancyBreakdown.length);
+    await expect(page.locator('.an-donut-wrap')).toBeVisible({ timeout: 8000 });
+    await expect(page.locator('.an-legend-item')).toHaveCount(3);
+
+    console.log('\n========== TC-RAD-12 ACTUAL RESULT ==========');
+    console.log('Test Scenario : Recruiter Dashboard Live Overview Analytics Charts Sync');
+    console.log('Status        : Pass');
+    console.log(`Actual Result : Live /api/analytics/overview synced; ${apiData.vacancyBreakdown.length} bar chart rows and 3-segment donut chart rendered cleanly.`);
     console.log('=============================================\n');
   });
 
