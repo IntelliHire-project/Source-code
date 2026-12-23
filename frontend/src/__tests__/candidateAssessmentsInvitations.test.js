@@ -91,7 +91,17 @@ describe('Step 4.4 — Candidate Assessments & Application Invitations Integrati
     expect(await screen.findByText('Frontend Take-Home Screen')).toBeInTheDocument();
     expect(screen.getByText(/Invited • Mandatory/i)).toBeInTheDocument();
     expect(screen.getByText('Invitation Expired')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'All (2)' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'In Progress (1)' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Expired (1)' })).toBeInTheDocument();
 
+    // Filter to Expired tab and verify only the expired assessment stays visible
+    fireEvent.click(screen.getByRole('button', { name: 'Expired (1)' }));
+    expect(screen.queryByText('Frontend Take-Home Screen')).not.toBeInTheDocument();
+    expect(screen.getByText('Cloud Architecture Screen')).toBeInTheDocument();
+
+    // Switch back to All and click Continue Assessment
+    fireEvent.click(screen.getByRole('button', { name: 'All (2)' }));
     const continueBtn = screen.getByRole('button', { name: /Continue Assessment/i });
     fireEvent.click(continueBtn);
     expect(mockNavigate).toHaveBeenCalledWith('/a/A-1001');
@@ -152,12 +162,16 @@ describe('Step 4.4 — Candidate Assessments & Application Invitations Integrati
           id: 'INV-1001',
           assessmentId: 5,
           assessmentCode: 'A-1001',
-          assessmentTitle: 'React Screen',
+          assessmentTitle: 'Senior Software Engineer — React Assessment',
           jobRole: 'Senior Software Engineer — React',
           company: 'IntelliHire',
           inviteMode: 'Mandatory',
           status: 'Completed',
           duration: 90,
+          questionCount: 4,
+          passingScore: 75,
+          sentAt: '2026-12-20T10:00:00.000Z',
+          completedAt: '2026-12-22T12:00:00.000Z',
           submissionAutoScore: 100,
           submissionFinalScore: null,
         },
@@ -174,5 +188,11 @@ describe('Step 4.4 — Candidate Assessments & Application Invitations Integrati
 
     expect(await screen.findByText('Completed (Pending Review)')).toBeInTheDocument();
     expect(screen.queryByText(/Score:/i)).not.toBeInTheDocument();
+    // Redundant role subtitle is omitted while code + invite date and card metrics render cleanly
+    expect(screen.queryByText('Senior Software Engineer — React')).not.toBeInTheDocument();
+    expect(screen.getByText(/A-1001/)).toBeInTheDocument();
+    expect(screen.getByText('4 Questions')).toBeInTheDocument();
+    expect(screen.getByText('Pass: 75%')).toBeInTheDocument();
+    expect(screen.getByText(/Ref: SUB-1/i)).toBeInTheDocument();
   });
 });

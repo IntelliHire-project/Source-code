@@ -9,6 +9,8 @@ import {
   clearAssessmentDraft,
   mergeCandidateAssessments,
   matchInvitationForApplication,
+  isRoleRedundantInTitle,
+  getStatusFilterCounts,
 } from '../utils/assessmentInviteUtils';
 
 describe('assessmentInviteUtils', () => {
@@ -203,5 +205,30 @@ describe('assessmentInviteUtils', () => {
 
     expect(merged[0]).toMatchObject({ id: 'A-11', status: 'Completed', scoreAchieved: null });
     expect(merged[1]).toMatchObject({ id: 'A-12', status: 'Completed', scoreAchieved: '88%' });
+  });
+
+  test('isRoleRedundantInTitle detects overlapping title and role labels cleanly', () => {
+    expect(
+      isRoleRedundantInTitle('Senior Software Engineer — React Assessment', 'Senior Software Engineer — React')
+    ).toBe(true);
+    expect(isRoleRedundantInTitle('System Design & Architecture Quiz', 'Backend Tech Lead')).toBe(false);
+    expect(isRoleRedundantInTitle('', 'Backend Tech Lead')).toBe(false);
+  });
+
+  test('getStatusFilterCounts counts Pending, In Progress, Completed, and Expired items', () => {
+    const counts = getStatusFilterCounts([
+      { status: 'Pending' },
+      { status: 'In Progress' },
+      { status: 'Completed' },
+      { status: 'Expired' },
+      { status: 'Completed' },
+    ]);
+    expect(counts).toEqual({
+      All: 5,
+      Pending: 1,
+      'In Progress': 1,
+      Completed: 2,
+      Expired: 1,
+    });
   });
 });

@@ -286,6 +286,8 @@ export const mergeCandidateAssessments = ({
       isInvited: Boolean(inv),
       invitationStatus: inviteStatus,
       invitationId: inv?.id || null,
+      invitedDate: inv?.sentAt ? formatShortDate(inv.sentAt) : null,
+      completedDate: isCompleted ? formatShortDate(matchedSub?.submittedAt || inv?.completedAt) : null,
       scoreAchieved,
       submissionId: matchedSub?.id || inv?.submissionCode || null,
       mode: inv?.inviteMode || 'Required',
@@ -295,6 +297,43 @@ export const mergeCandidateAssessments = ({
         'Complete this technical assessment to demonstrate your domain skills for this job application.',
     };
   });
+};
+
+/**
+ * Checks whether a card subtitle (jobRole) already duplicates text inside the assessment title.
+ * @param {string} title
+ * @param {string} jobRole
+ * @returns {boolean}
+ */
+export const isRoleRedundantInTitle = (title, jobRole) => {
+  const cleanTitle = String(title || '').trim().toLowerCase();
+  const cleanRole = String(jobRole || '').trim().toLowerCase();
+  if (!cleanTitle || !cleanRole) return false;
+  return cleanTitle.includes(cleanRole) || cleanRole.includes(cleanTitle);
+};
+
+/**
+ * Computes item counts per status filter tab including Expired invitations.
+ * @param {Array} [items=[]]
+ * @returns {{ All: number, Pending: number, 'In Progress': number, Completed: number, Expired: number }}
+ */
+export const getStatusFilterCounts = (items = []) => {
+  const counts = {
+    All: items.length,
+    Pending: 0,
+    'In Progress': 0,
+    Completed: 0,
+    Expired: 0,
+  };
+
+  items.forEach((item) => {
+    const st = item?.status;
+    if (st && Object.prototype.hasOwnProperty.call(counts, st)) {
+      counts[st] += 1;
+    }
+  });
+
+  return counts;
 };
 
 /**
