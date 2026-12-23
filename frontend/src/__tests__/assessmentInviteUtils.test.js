@@ -2,6 +2,11 @@ import {
   parseEmailEntries,
   copyToClipboard,
   buildInvitePayload,
+  isQuestionAnswered,
+  buildAssessmentDraftKey,
+  loadAssessmentDraft,
+  saveAssessmentDraft,
+  clearAssessmentDraft,
 } from '../utils/assessmentInviteUtils';
 
 describe('assessmentInviteUtils', () => {
@@ -55,5 +60,27 @@ describe('assessmentInviteUtils', () => {
       value: undefined,
     });
     expect(() => copyToClipboard('https://example.com/a/A-1001')).not.toThrow();
+  });
+
+  test('isQuestionAnswered distinguishes empty vs answered MCQ, multi-select, and text values', () => {
+    expect(isQuestionAnswered(0)).toBe(true);
+    expect(isQuestionAnswered('answer')).toBe(true);
+    expect(isQuestionAnswered([1])).toBe(true);
+    expect(isQuestionAnswered([])).toBe(false);
+    expect(isQuestionAnswered('')).toBe(false);
+    expect(isQuestionAnswered(undefined)).toBe(false);
+  });
+
+  test('buildAssessmentDraftKey, saveAssessmentDraft, loadAssessmentDraft, and clearAssessmentDraft persist and clean up drafts', () => {
+    const key = buildAssessmentDraftKey({ userId: 42, assessmentId: 'A-1001' });
+    expect(key).toBe('intellihire_assessment_draft:42:a-1001');
+
+    expect(saveAssessmentDraft(key, { answers: { Q1: 2 }, timeLeftSeconds: 1800 })).toBe(true);
+    const loaded = loadAssessmentDraft(key);
+    expect(loaded).toMatchObject({ answers: { Q1: 2 }, timeLeftSeconds: 1800 });
+    expect(typeof loaded.updatedAt).toBe('string');
+
+    clearAssessmentDraft(key);
+    expect(loadAssessmentDraft(key)).toBeNull();
   });
 });

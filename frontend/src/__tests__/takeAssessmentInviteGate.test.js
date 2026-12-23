@@ -19,6 +19,7 @@ jest.mock('../hooks/useAuth', () => ({
 jest.mock('../api/assessmentApi', () => ({
   getAssessmentById: jest.fn(),
   resolveAssessmentInvite: jest.fn(),
+  startAssessmentInvite: jest.fn(),
   submitAssessment: jest.fn(),
 }));
 

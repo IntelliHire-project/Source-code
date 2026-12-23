@@ -61,3 +61,78 @@ export const buildInvitePayload = ({
     expiresInHours: hours,
   };
 };
+
+const ASSESSMENT_DRAFT_PREFIX = 'intellihire_assessment_draft';
+
+/**
+ * Checks whether an answer value represents a completed response.
+ * @param {*} value
+ * @returns {boolean}
+ */
+export const isQuestionAnswered = (value) => {
+  if (Array.isArray(value)) return value.length > 0;
+  return value !== undefined && value !== '';
+};
+
+/**
+ * Builds a deterministic localStorage key scoped by user and assessment identifier.
+ * @param {object} [options]
+ * @param {string|number|null} [options.userId=null]
+ * @param {string|number|null} [options.assessmentId='']
+ * @returns {string}
+ */
+export const buildAssessmentDraftKey = ({ userId = null, assessmentId = '' } = {}) => {
+  const userPart = userId != null && String(userId).trim() ? String(userId).trim() : 'anon';
+  const idPart = String(assessmentId || 'default').trim().toLowerCase();
+  return `${ASSESSMENT_DRAFT_PREFIX}:${userPart}:${idPart}`;
+};
+
+/**
+ * Safely reads a saved assessment draft from localStorage.
+ * @param {string} key
+ * @returns {object|null}
+ */
+export const loadAssessmentDraft = (key) => {
+  if (!key || typeof window === 'undefined' || !window.localStorage) return null;
+  try {
+    const raw = window.localStorage.getItem(key);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object') return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+};
+
+/**
+ * Safely saves an assessment draft snapshot to localStorage.
+ * @param {string} key
+ * @param {object} draft
+ * @returns {boolean}
+ */
+export const saveAssessmentDraft = (key, draft) => {
+  if (!key || typeof window === 'undefined' || !window.localStorage || !draft) return false;
+  try {
+    window.localStorage.setItem(
+      key,
+      JSON.stringify({ ...draft, updatedAt: new Date().toISOString() })
+    );
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+/**
+ * Safely removes a saved assessment draft from localStorage.
+ * @param {string} key
+ */
+export const clearAssessmentDraft = (key) => {
+  if (!key || typeof window === 'undefined' || !window.localStorage) return;
+  try {
+    window.localStorage.removeItem(key);
+  } catch {
+    // Ignore storage quota or security errors
+  }
+};
