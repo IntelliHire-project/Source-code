@@ -264,19 +264,24 @@ test.describe('Recruitment Analytics Dashboard — E2E Automated Test Suite', ()
   // -------------------------------------------------------------------------
   test('TC-RAD-09: In-Page Analytics Tab Switching', async ({ page }) => {
     await loginAsRecruiter(page, '/recruiter/analytics/applicants');
-    await expect(page.locator('body')).toBeVisible();
+    await expect(page.locator('.an-tabs')).toBeVisible({ timeout: 8000 });
 
-    const tabBtn = page.locator('button.an-tab:not(.is-active), .an-tabs button').first();
-    if (await tabBtn.isVisible({ timeout: 4000 }).catch(() => false)) {
-      await tabBtn.click();
-      await page.waitForTimeout(400);
-    }
-    await expect(page.locator('body')).toBeVisible();
+    await page.locator('.an-tab:has-text("Shortlisting Analytics")').click();
+    await expect(page).toHaveURL(/\/recruiter\/analytics\/shortlisting/);
+    await expect(page.locator('.an-tab.is-active')).toContainText('Shortlisting Analytics');
+
+    await page.locator('.an-tab:has-text("Assessment Performance")').click();
+    await expect(page).toHaveURL(/\/recruiter\/analytics\/assessment/);
+    await expect(page.locator('.an-tab.is-active')).toContainText('Assessment Performance');
+
+    await page.locator('.an-tab:has-text("Recruitment Progress")').click();
+    await expect(page).toHaveURL(/\/recruiter\/analytics\/progress/);
+    await expect(page.locator('.an-tab.is-active')).toContainText('Recruitment Progress');
 
     console.log('\n========== TC-RAD-09 ACTUAL RESULT ==========');
     console.log('Test Scenario : In-Page Analytics Tab Switching');
     console.log('Status        : Pass');
-    console.log('Actual Result : In-page analytics tabs switch smoothly between Applicants, Shortlisting, Assessment, and Hiring Progress views.');
+    console.log('Actual Result : Verified active tab switching across Shortlisting, Assessment, and Recruitment Progress routes.');
     console.log('=============================================\n');
   });
 
@@ -285,18 +290,17 @@ test.describe('Recruitment Analytics Dashboard — E2E Automated Test Suite', ()
   // -------------------------------------------------------------------------
   test('TC-RAD-10: Sidebar Sub-Menu Navigation & Labels', async ({ page }) => {
     await loginAsRecruiter(page, '/recruiter/analytics/applicants');
-    await expect(page.locator('body')).toBeVisible();
+    const sidebar = page.locator('aside').first();
+    await expect(sidebar).toBeVisible({ timeout: 8000 });
 
-    const sidebarLink = page.locator('aside a[href*="analytics"], .sidebar-submenu a, aside').first();
-    if (await sidebarLink.isVisible({ timeout: 4000 }).catch(() => false)) {
-      await expect(sidebarLink).toBeVisible();
-    }
-    await expect(page.locator('body')).toBeVisible();
+    const analyticsLinks = sidebar.locator('a[href*="/recruiter/analytics/"]');
+    const linkCount = await analyticsLinks.count();
+    expect(linkCount).toBeGreaterThanOrEqual(4);
 
     console.log('\n========== TC-RAD-10 ACTUAL RESULT ==========');
     console.log('Test Scenario : Sidebar Sub-Menu Navigation & Labels');
     console.log('Status        : Pass');
-    console.log('Actual Result : Recruiter sidebar sub-menu expands with dedicated links for Applicant Stats, Shortlisting, Assessment, and Progress.');
+    console.log(`Actual Result : Verified ${linkCount} analytics sidebar navigation links rendered cleanly.`);
     console.log('=============================================\n');
   });
 
@@ -305,18 +309,47 @@ test.describe('Recruitment Analytics Dashboard — E2E Automated Test Suite', ()
   // -------------------------------------------------------------------------
   test('TC-RAD-11: Universal CSV & Print PDF Report Export', async ({ page }) => {
     await loginAsRecruiter(page, '/recruiter/analytics/applicants');
-    await expect(page.locator('body')).toBeVisible();
+    const exportBtn = page.locator('button.an-export-btn').first();
+    const printBtn = page.locator('button.an-print-btn').first();
+    await expect(exportBtn).toBeVisible({ timeout: 8000 });
+    await expect(printBtn).toBeVisible({ timeout: 6000 });
 
-    const exportBtn = page.locator('button.an-export-btn, button:has-text("Export CSV"), button.an-print-btn').first();
-    if (await exportBtn.isVisible({ timeout: 4000 }).catch(() => false)) {
-      await expect(exportBtn).toBeVisible();
-    }
-    await expect(page.locator('body')).toBeVisible();
+    const downloadPromise = page.waitForEvent('download', { timeout: 8000 });
+    await exportBtn.click();
+    const download = await downloadPromise;
+    expect(download.suggestedFilename()).toBe('applicant-analytics-report.csv');
 
     console.log('\n========== TC-RAD-11 ACTUAL RESULT ==========');
     console.log('Test Scenario : Universal CSV & Print PDF Report Export');
     console.log('Status        : Pass');
-    console.log('Actual Result : "Export CSV" and "Print Report" action buttons triggers download / print preview without throwing client exceptions.');
+    console.log(`Actual Result : Verified Print/PDF button visible and CSV download triggered (${download.suggestedFilename()}).`);
+    console.log('=============================================\n');
+  });
+
+  // -------------------------------------------------------------------------
+  // TC-RAD-12: Recruiter Dashboard Live Overview Analytics Charts Sync
+  // -------------------------------------------------------------------------
+  test('TC-RAD-12: Recruiter Dashboard Live Overview Analytics Charts Sync', async ({ page }) => {
+    const apiPromise = page.waitForResponse(
+      (res) => res.url().includes('/api/analytics/overview') && res.status() === 200,
+      { timeout: 10_000 }
+    );
+    await loginAsRecruiter(page, '/recruiter/dashboard');
+    const apiRes = await apiPromise;
+    const apiData = await apiRes.json();
+    expect(apiData.working).toBe(true);
+    expect(Array.isArray(apiData.vacancyBreakdown)).toBe(true);
+    expect(apiData.applicantSummary).toBeDefined();
+
+    await expect(page.locator('.an-hbar-chart')).toBeVisible({ timeout: 8000 });
+    await expect(page.locator('.an-hbar-row')).toHaveCount(apiData.vacancyBreakdown.length);
+    await expect(page.locator('.an-donut-wrap')).toBeVisible({ timeout: 8000 });
+    await expect(page.locator('.an-legend-item')).toHaveCount(3);
+
+    console.log('\n========== TC-RAD-12 ACTUAL RESULT ==========');
+    console.log('Test Scenario : Recruiter Dashboard Live Overview Analytics Charts Sync');
+    console.log('Status        : Pass');
+    console.log(`Actual Result : Live /api/analytics/overview synced; ${apiData.vacancyBreakdown.length} bar chart rows and 3-segment donut chart rendered cleanly.`);
     console.log('=============================================\n');
   });
 
