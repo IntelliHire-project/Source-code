@@ -339,7 +339,7 @@ describe('invitationController Unit Tests (Step 2.2)', () => {
       candidateUserId: null,
       candidateEmail: 'alex@example.com',
       status: 'Sent',
-      expiresAt: '2026-12-20T00:00:00.000Z',
+      expiresAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString(),
     };
 
     test('returns 404 for unknown token and 410 for expired token', async () => {
@@ -354,7 +354,7 @@ describe('invitationController Unit Tests (Step 2.2)', () => {
       findInvitationByToken.mockResolvedValueOnce({
         ...validInvite,
         status: 'Expired',
-        expiresAt: '2026-12-01T00:00:00.000Z',
+        expiresAt: new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString(),
       });
 
       await resolveInvitationTokenHandler(req, res);
@@ -429,7 +429,7 @@ describe('invitationController Unit Tests (Step 2.2)', () => {
       candidateUserId: 42,
       candidateEmail: 'alex@example.com',
       status: 'Opened',
-      expiresAt: '2026-12-20T00:00:00.000Z',
+      expiresAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString(),
     };
 
     test('requires authentication, blocks already Completed invites with 409, and marks Started', async () => {

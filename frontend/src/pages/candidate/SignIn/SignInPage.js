@@ -1,9 +1,13 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { Link, useNavigate, useLocation } from 'react-router-dom';
 import { Eye, EyeOff } from 'lucide-react';
 import useAuth from '../../../hooks/useAuth';
 import Layout from '../../../components/common/Layout';
-import { roleHomePath } from '../../../utils/roleRoutes';
+import {
+  resolveSafeRedirectPath,
+  resolvePostLoginDestination,
+  buildSignUpUrl,
+} from '../../../utils/roleRoutes';
 import { resendVerification, requestPasswordReset } from '../../../api/authApi';
 import { clearRecruiterInterviewSession } from '../../../services/storage';
 import { CLOUDINARY_ASSETS } from '../../../constants/assets';
@@ -36,9 +40,15 @@ function SignInPage() {
   const navigate = useNavigate();
   const location = useLocation();
 
+  const searchParams = useMemo(() => new URLSearchParams(location.search), [location.search]);
+  const safeRedirect = useMemo(
+    () => resolveSafeRedirectPath(searchParams.get('redirect') || location.state?.redirect || ''),
+    [searchParams, location.state?.redirect]
+  );
+  const queryEmail = searchParams.get('email') || location.state?.email || '';
+
   useEffect(() => {
     clearRecruiterInterviewSession();
-    const searchParams = new URLSearchParams(location.search);
     if (searchParams.get('session_expired') === 'true') {
       setStatusType('error');
       setStatusMessage('Your session has expired. Please sign in again to continue.');
@@ -46,10 +56,10 @@ function SignInPage() {
       setStatusType('success');
       setStatusMessage(location.state.message);
     }
-    if (location.state?.email) {
-      setFormData(prev => ({ ...prev, email: location.state.email }));
+    if (queryEmail) {
+      setFormData(prev => (prev.email ? prev : { ...prev, email: queryEmail }));
     }
-  }, [location.state, location.search]);
+  }, [location.state?.message, queryEmail, searchParams]);
 
   const handleChange = event => {
     const { name, value, type, checked } = event.target;
@@ -71,8 +81,9 @@ function SignInPage() {
       setStatusType('success');
       setStatusMessage('Signed in successfully!');
 
+      const destination = resolvePostLoginDestination(data.user?.role, safeRedirect);
       setTimeout(() => {
-        navigate(roleHomePath(data.user?.role));
+        navigate(destination);
       }, 1200);
     } catch (error) {
       const status = error.response?.status;
@@ -209,6 +220,11 @@ function SignInPage() {
                       </svg>
                     </div>
                     <h2 id="signin-card-title" className="auth-title">Sign In to Your Account</h2>
+                    {safeRedirect && safeRedirect.startsWith('/a/') && (
+                      <p style={{ textAlign: 'center', fontSize: '13px', color: '#cbd5e1', marginTop: '6px' }}>
+                        Sign in with your invited candidate account to continue to your assessment.
+                      </p>
+                    )}
                   </div>
 
                   <form className="auth-form" onSubmit={handleSubmit}>
@@ -369,7 +385,12 @@ function SignInPage() {
                     <div className="auth-signup-options" style={{ marginTop: '20px', textAlign: 'center' }}>
                       <p className="auth-switch" style={{ marginBottom: '8px' }}>Don't have an account?</p>
                       <div className="auth-signup-links">
-                        <Link to="/signup" className="auth-signup-btn">Candidate Account</Link>
+                        <Link
+                          to={buildSignUpUrl({ redirect: safeRedirect, email: formData.email || queryEmail })}
+                          className="auth-signup-btn"
+                        >
+                          Candidate Account
+                        </Link>
                         <Link to="/recruiter/signup" className="auth-signup-btn">Recruiter Account</Link>
                       </div>
                     </div>

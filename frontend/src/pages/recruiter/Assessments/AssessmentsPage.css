@@ -914,6 +914,35 @@
 }
 .am-form-input:focus { border-color: #F0B90B; box-shadow: 0 0 0 3px rgba(240, 185, 11, 0.15); }
 .am-form-input::placeholder { color: #6E7079; }
+.am-form-input.is-error { border-color: #E63946; box-shadow: 0 0 0 3px rgba(230, 57, 70, 0.15); }
+
+.am-required {
+  color: #E63946;
+  margin-left: 2px;
+}
+
+.am-field-error {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 0.74rem;
+  font-weight: 500;
+  color: #F87171;
+  margin-top: 2px;
+}
+
+.am-wizard-error-banner {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 14px;
+  border-radius: var(--radius-sm);
+  background: rgba(230, 57, 70, 0.12);
+  border: 1px solid rgba(230, 57, 70, 0.35);
+  color: #FCA5A5;
+  font-size: 0.8rem;
+  font-weight: 500;
+}
 
 /* ── Custom Stepper Controls (matching IntelliHire Gold & Dark theme) ── */
 .am-stepper-wrap {

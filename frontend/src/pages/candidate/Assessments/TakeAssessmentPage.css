@@ -702,3 +702,36 @@
   line-height: 1.6;
   margin-bottom: 32px;
 }
+
+.cap-success-icon.error {
+  background: rgba(239, 68, 68, 0.16);
+  color: #f87171;
+  box-shadow: 0 0 30px rgba(239, 68, 68, 0.2);
+}
+
+.cap-success-icon.warning {
+  background: rgba(245, 158, 11, 0.18);
+  color: #fbbf24;
+  box-shadow: 0 0 30px rgba(245, 158, 11, 0.2);
+}
+
+.cap-invite-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 14px;
+  border-radius: 10px;
+  background: rgba(99, 102, 241, 0.12);
+  border: 1px solid rgba(99, 102, 241, 0.28);
+  color: #c7d2fe;
+  font-size: 13px;
+  margin-bottom: 10px;
+}
+
+.cap-gate-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  justify-content: center;
+}
+

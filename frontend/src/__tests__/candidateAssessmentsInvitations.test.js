@@ -1,0 +1,134 @@
+import React from 'react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import CandidateAssessmentsListPage from '../pages/candidate/Assessments/CandidateAssessmentsListPage';
+import ApplicationDetails from '../pages/candidate/ApplicationDetails/ApplicationDetails';
+import { CandidatePageContext } from '../pages/candidate/CandidateDashboard/CandidateDashboard';
+import {
+  fetchAssessments,
+  fetchMySubmissions,
+  fetchMyInvitations,
+} from '../api/assessmentApi';
+import { getToken, getUser } from '../services/storage';
+
+const mockNavigate = jest.fn();
+
+jest.mock('react-router-dom', () => ({
+  ...jest.requireActual('react-router-dom'),
+  useNavigate: () => mockNavigate,
+  useParams: () => ({ applicationId: '1' }),
+}));
+
+jest.mock('../api/assessmentApi', () => ({
+  fetchAssessments: jest.fn(),
+  fetchMySubmissions: jest.fn(),
+  fetchMyInvitations: jest.fn(),
+}));
+
+jest.mock('../services/storage', () => ({
+  getToken: jest.fn(),
+  getUser: jest.fn(),
+}));
+
+jest.mock('../pages/candidate/CandidateDashboard/CandidateDashboard', () => ({
+  CandidatePageContext: require('react').createContext({
+    setPageLabel: jest.fn(),
+  }),
+}));
+
+describe('Step 4.4 — Candidate Assessments & Application Invitations Integration', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    window.localStorage.clear();
+    getToken.mockReturnValue('valid-jwt-token');
+    getUser.mockReturnValue({ id: 42, role: 'candidate' });
+  });
+
+  test('CandidateAssessmentsListPage merges fetchMyInvitations, disables expired cards, and navigates to active assessment', async () => {
+    fetchAssessments.mockResolvedValueOnce({ assessments: [] });
+    fetchMySubmissions.mockResolvedValueOnce({ submissions: [] });
+    fetchMyInvitations.mockResolvedValueOnce({
+      invitations: [
+        {
+          id: 'INV-1001',
+          assessmentId: 5,
+          assessmentCode: 'A-1001',
+          assessmentTitle: 'Frontend Take-Home Screen',
+          jobRole: 'Senior React Engineer',
+          company: 'Acme Labs',
+          inviteMode: 'Mandatory',
+          status: 'Started',
+          duration: 45,
+          questionCount: 4,
+          passingScore: 75,
+          expiresAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString(),
+        },
+        {
+          id: 'INV-1002',
+          assessmentId: 8,
+          assessmentCode: 'A-2002',
+          assessmentTitle: 'Cloud Architecture Screen',
+          jobRole: 'Platform Engineer',
+          company: 'Orbit Cloud',
+          inviteMode: 'Optional',
+          status: 'Expired',
+          duration: 60,
+          questionCount: 3,
+          passingScore: 70,
+          expiresAt: '2026-10-01T10:00:00.000Z',
+        },
+      ],
+    });
+
+    render(
+      <MemoryRouter>
+        <Routes>
+          <Route path="*" element={<CandidateAssessmentsListPage />} />
+        </Routes>
+      </MemoryRouter>
+    );
+
+    expect(await screen.findByText('Frontend Take-Home Screen')).toBeInTheDocument();
+    expect(screen.getByText(/Invited • Mandatory/i)).toBeInTheDocument();
+    expect(screen.getByText('Invitation Expired')).toBeInTheDocument();
+
+    const continueBtn = screen.getByRole('button', { name: /Continue Assessment/i });
+    fireEvent.click(continueBtn);
+    expect(mockNavigate).toHaveBeenCalledWith('/a/A-1001');
+  });
+
+  test('ApplicationDetails loads live matched invitation and replaces hardcoded /a/A-001 navigation', async () => {
+    fetchMyInvitations.mockResolvedValueOnce({
+      invitations: [
+        {
+          id: 'INV-55',
+          assessmentId: 12,
+          assessmentCode: 'A-4040',
+          assessmentTitle: 'TechFlow Senior React Challenge',
+          jobRole: 'Senior Frontend Engineer',
+          company: 'TechFlow Systems',
+          inviteMode: 'Mandatory',
+          status: 'Opened',
+          duration: 50,
+          expiresAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString(),
+        },
+      ],
+    });
+
+    render(
+      <CandidatePageContext.Provider value={{ setPageLabel: jest.fn() }}>
+        <ApplicationDetails />
+      </CandidatePageContext.Provider>
+    );
+
+    expect(await screen.findByText('TechFlow Senior React Challenge')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /Start assessment/i }));
+    expect(mockNavigate).toHaveBeenCalledWith('/a/A-4040');
+
+    fireEvent.click(screen.getByRole('button', { name: /Review instructions/i }));
+    await waitFor(() => {
+      expect(mockNavigate).toHaveBeenNthCalledWith(2, '/a/A-4040');
+    });
+  });
+});

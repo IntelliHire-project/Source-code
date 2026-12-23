@@ -1,6 +1,6 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { useNavigate, useLocation, useParams } from 'react-router-dom';
-import { createQuestion, updateQuestion, getQuestionById } from '../../../api/questionApi';
+import { createQuestion, updateQuestion, getQuestionById, fetchQuestions } from '../../../api/questionApi';
 import {
   AlertCircle,
   Award,
@@ -38,7 +38,7 @@ import './AddQuestionPage.css';
 /* ─────────────────────────────────────────────────────────────────
    CONSTANTS
 ───────────────────────────────────────────────────────────────── */
-const CATEGORY_OPTIONS = [
+const DEFAULT_CATEGORY_OPTIONS = [
   'Frontend Core',
   'Backend Engineering',
   'Algorithms & Data Structures',
@@ -46,6 +46,8 @@ const CATEGORY_OPTIONS = [
   'Aptitude & Reasoning',
   'Soft Skills',
 ];
+
+const OTHER_CATEGORY_VALUE = 'Other';
 
 const JOB_ROLES = [
   'Software Engineer',
@@ -120,10 +122,10 @@ function SectionCard({ icon: Icon, title, subtitle, accent, children }) {
   );
 }
 
-function FormField({ label, required, hint, error, children }) {
+function FormField({ label, required, hint, error, htmlFor, children }) {
   return (
     <div className="aq-field">
-      <label className="aq-field__label">
+      <label className="aq-field__label" htmlFor={htmlFor}>
         {label}{required && <span className="aq-required">*</span>}
       </label>
       {children}
@@ -216,11 +218,11 @@ function RichTextArea({ value, onChange, placeholder }) {
   };
 
   const TOOLBAR = [
-    { label: 'Bold', action: () => insertFormat('**', '**'), icon: <strong style={{fontSize:'0.75rem'}}>B</strong> },
-    { label: 'Italic', action: () => insertFormat('_', '_'), icon: <em style={{fontSize:'0.75rem'}}>I</em> },
+    { label: 'Bold', action: () => insertFormat('**', '**'), icon: <strong style={{ fontSize: '0.75rem' }}>B</strong> },
+    { label: 'Italic', action: () => insertFormat('_', '_'), icon: <em style={{ fontSize: '0.75rem' }}>I</em> },
     { label: 'Code', action: () => insertFormat('`', '`'), icon: <Code2 size={13} /> },
     { label: 'Code Block', action: () => insertFormat('\n```\n', '\n```\n'), icon: <Braces size={13} /> },
-    { label: 'Bullet List', action: () => insertFormat('\n• '), icon: <span style={{fontSize:'0.8rem'}}>•≡</span> },
+    { label: 'Bullet List', action: () => insertFormat('\n• '), icon: <span style={{ fontSize: '0.8rem' }}>•≡</span> },
     { label: 'Numbered List', action: () => insertFormat('\n1. '), icon: <Hash size={13} /> },
   ];
 
@@ -602,10 +604,17 @@ export default function AddQuestionPage() {
 
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [showPreview, setShowPreview] = useState(true);
-  const [saved, setSaved] = useState(false);
+  const [saveConfirmation, setSaveConfirmation] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [apiError, setApiError] = useState('');
   const [errors, setErrors] = useState({});
+  const saveTimerRef = useRef(null);
+
+  useEffect(() => {
+    return () => {
+      if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
+    };
+  }, []);
 
   // ── Form State ──
   const [form, setForm] = useState({
@@ -630,6 +639,41 @@ export default function AddQuestionPage() {
   const [correctIdx, setCorrectIdx] = useState(0);
   const [rubricItems, setRubricItems] = useState([]);
   const [testCases, setTestCases] = useState([{ input: '', expected: '' }]);
+  const [customCategories, setCustomCategories] = useState([]);
+  const [customCategory, setCustomCategory] = useState('');
+
+  const categoryOptions = useMemo(() => {
+    const seen = new Set(DEFAULT_CATEGORY_OPTIONS.map(c => c.toLowerCase()));
+    const extras = [];
+    customCategories.forEach(cat => {
+      const trimmed = (cat || '').trim();
+      if (trimmed && trimmed.toLowerCase() !== OTHER_CATEGORY_VALUE.toLowerCase() && !seen.has(trimmed.toLowerCase())) {
+        seen.add(trimmed.toLowerCase());
+        extras.push(trimmed);
+      }
+    });
+    return [...DEFAULT_CATEGORY_OPTIONS, ...extras];
+  }, [customCategories]);
+
+  const registerCustomCategory = (cat) => {
+    const trimmed = (cat || '').trim();
+    if (!trimmed || trimmed.toLowerCase() === OTHER_CATEGORY_VALUE.toLowerCase()) return;
+    setCustomCategories(prev => {
+      const exists = [...DEFAULT_CATEGORY_OPTIONS, ...prev].some(
+        c => c.toLowerCase() === trimmed.toLowerCase()
+      );
+      return exists ? prev : [...prev, trimmed];
+    });
+  };
+
+  const resolveCategoryValue = () => {
+    const raw = form.category === OTHER_CATEGORY_VALUE
+      ? customCategory.trim()
+      : (form.category || '').trim();
+    if (!raw) return '';
+    const existing = categoryOptions.find(c => c.toLowerCase() === raw.toLowerCase());
+    return existing || raw;
+  };
 
   const set = (key, val) => setForm(f => ({ ...f, [key]: val }));
 
@@ -638,9 +682,18 @@ export default function AddQuestionPage() {
     if (q.type === 'Coding' || q.questionType === 'Coding') qType = 'Coding';
     else if (q.type === 'Open Ended' || q.type === 'Short Answer' || q.questionType === 'Short Answer') qType = 'Short Answer';
 
+    const incomingCategory = (q.category || 'Frontend Core').trim();
+    const matchedPreset = [...DEFAULT_CATEGORY_OPTIONS, ...customCategories].find(
+      c => c.toLowerCase() === incomingCategory.toLowerCase()
+    );
+    if (!matchedPreset && incomingCategory && incomingCategory.toLowerCase() !== OTHER_CATEGORY_VALUE.toLowerCase()) {
+      registerCustomCategory(incomingCategory);
+    }
+    const isLiteralOther = incomingCategory.toLowerCase() === OTHER_CATEGORY_VALUE.toLowerCase();
+
     setForm({
       role: q.role || q.jobRole || '',
-      category: q.category || 'Frontend Core',
+      category: isLiteralOther ? OTHER_CATEGORY_VALUE : (matchedPreset || incomingCategory || 'Frontend Core'),
       skills: Array.isArray(q.skills) ? q.skills : [],
       difficulty: q.difficulty || 'Medium',
       points: q.points || 10,
@@ -652,6 +705,7 @@ export default function AddQuestionPage() {
       boilerplate: q.boilerplate || q.details?.boilerplate || BOILERPLATE['JavaScript'],
       language: q.language || q.details?.language || 'JavaScript',
     });
+    setCustomCategory(isLiteralOther ? incomingCategory : '');
 
     if (q.options?.length) {
       setOptions(q.options);
@@ -679,6 +733,31 @@ export default function AddQuestionPage() {
   };
 
   useEffect(() => {
+    let active = true;
+    fetchQuestions({ limit: 100 })
+      .then(res => {
+        if (!active || !Array.isArray(res?.questions)) return;
+        const incoming = res.questions
+          .map(q => (q?.category || '').trim())
+          .filter(Boolean);
+        if (incoming.length === 0) return;
+        setCustomCategories(prev => {
+          const seen = new Set([...DEFAULT_CATEGORY_OPTIONS, ...prev].map(c => c.toLowerCase()));
+          const next = [...prev];
+          incoming.forEach(cat => {
+            if (cat.toLowerCase() !== OTHER_CATEGORY_VALUE.toLowerCase() && !seen.has(cat.toLowerCase())) {
+              seen.add(cat.toLowerCase());
+              next.push(cat);
+            }
+          });
+          return next;
+        });
+      })
+      .catch(() => { });
+    return () => { active = false; };
+  }, []);
+
+  useEffect(() => {
     if (isEdit) {
       const q = location.state?.question;
       if (q) {
@@ -699,7 +778,13 @@ export default function AddQuestionPage() {
   // ── Validation ──
   const validate = () => {
     const e = {};
+    const resolvedCategory = resolveCategoryValue();
     if (!form.role) e.role = 'Please select a job role.';
+    if (!resolvedCategory) {
+      e.category = form.category === OTHER_CATEGORY_VALUE
+        ? 'Please enter a custom category.'
+        : 'Please select a question category.';
+    }
     if (form.skills.length === 0) e.skills = 'Add at least one skill tag.';
     if (!form.questionText.trim()) e.questionText = 'Question text is required.';
     if (form.questionType === 'MCQ') {
@@ -716,6 +801,7 @@ export default function AddQuestionPage() {
     setApiError('');
 
     try {
+      const resolvedCategory = resolveCategoryValue() || 'Frontend Core';
       let resolvedType = 'Multiple Choice';
       if (form.questionType === 'Short Answer') resolvedType = 'Open Ended';
       else if (form.questionType === 'Coding') resolvedType = 'Coding';
@@ -723,7 +809,7 @@ export default function AddQuestionPage() {
       let section = 'Section 2: Technical Concepts';
       if (resolvedType === 'Coding') {
         section = 'Section 3: Coding & Problem Solving';
-      } else if (form.category === 'Soft Skills' || form.category === 'Aptitude & Reasoning') {
+      } else if (resolvedCategory === 'Soft Skills' || resolvedCategory === 'Aptitude & Reasoning') {
         section = 'Section 1: General & Aptitude';
       }
 
@@ -731,7 +817,7 @@ export default function AddQuestionPage() {
         title: form.questionText.trim().split('\n')[0].slice(0, 90),
         prompt: form.questionText.trim(),
         questionText: form.questionText.trim(),
-        category: form.category || 'Frontend Core',
+        category: resolvedCategory,
         section,
         jobRole: form.role,
         role: form.role,
@@ -759,366 +845,447 @@ export default function AddQuestionPage() {
         await createQuestion(payload);
       }
 
-      setSaved(true);
-      setTimeout(() => {
-        setSaved(false);
-        if (addAnother) {
-          setForm({
-            role: form.role,
-            category: form.category,
-            skills: [],
-            difficulty: 'Medium',
-            points: 10,
-            questionType: 'MCQ',
-            questionText: '',
-            evalMode: 'Automatic',
-            explanation: '',
-            modelAnswer: '',
-            boilerplate: BOILERPLATE['JavaScript'],
-            language: 'JavaScript',
-          });
-          setOptions(['', '', '', '']);
-          setCorrectIdx(0);
-          setRubricItems([]);
-          setTestCases([{ input: '', expected: '' }]);
-          setErrors({});
-        } else {
-          navigate('/recruiter/assessments', { state: { tab: 'question-bank' } });
-        }
-      }, 1000);
-    } catch (err) {
-      console.error('Error saving question:', err);
-      const msg = err.response?.data?.message || err.message || 'Failed to save question to database.';
-      setApiError(msg);
-    } finally {
-      setSubmitting(false);
-    }
+      registerCustomCategory(resolvedCategory);
+            const successMessage = isEdit
+              ? 'Question updated successfully.'
+              : 'Question added to Question Bank successfully.';
+
+            if(saveTimerRef.current) clearTimeout(saveTimerRef.current);
+
+          if (addAnother) {
+            setForm({
+              role: form.role,
+              category: resolvedCategory,
+              skills: [],
+              difficulty: 'Medium',
+              points: 10,
+              questionType: 'MCQ',
+              questionText: '',
+              evalMode: 'Automatic',
+              explanation: '',
+              modelAnswer: '',
+              boilerplate: BOILERPLATE['JavaScript'],
+              language: 'JavaScript',
+            });
+            setCustomCategory('');
+            setOptions(['', '', '', '']);
+            setCorrectIdx(0);
+            setRubricItems([]);
+            setTestCases([{ input: '', expected: '' }]);
+            setErrors({});
+            setSaveConfirmation(`${successMessage} You can add another question below.`);
+            if (typeof window !== 'undefined' && typeof window.scrollTo === 'function' && !navigator.userAgent?.includes('jsdom')) {
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }
+            saveTimerRef.current = setTimeout(() => {
+              setSaveConfirmation('');
+            }, 4000);
+          } else {
+            setSaveConfirmation(`${successMessage} Redirecting to Question Bank…`);
+            saveTimerRef.current = setTimeout(() => {
+              setSaveConfirmation('');
+              navigate('/recruiter/assessments', {
+                state: {
+                  tab: 'question-bank',
+                  notice: successMessage,
+                },
+              });
+    }, 1400);
+  }
+} catch (err) {
+  console.error('Error saving question:', err);
+  const msg = err.response?.data?.message || err.message || 'Failed to save question to database.';
+  setApiError(msg);
+} finally {
+  setSubmitting(false);
+}
   };
 
-  const QUESTION_TYPES = [
-    { id: 'MCQ', label: 'Multiple Choice', icon: CheckCircle2, desc: 'Select the correct answer' },
-    { id: 'Short Answer', label: 'Short Answer / Written', icon: MessageSquare, desc: 'Free-text response' },
-    { id: 'Coding', label: 'Coding Challenge', icon: Code2, desc: 'Write & run code' },
-  ];
+const QUESTION_TYPES = [
+  { id: 'MCQ', label: 'Multiple Choice', icon: CheckCircle2, desc: 'Select the correct answer' },
+  { id: 'Short Answer', label: 'Short Answer / Written', icon: MessageSquare, desc: 'Free-text response' },
+  { id: 'Coding', label: 'Coding Challenge', icon: Code2, desc: 'Write & run code' },
+];
 
-  const EVAL_MODES = [
-    { id: 'Automatic', icon: Zap, label: 'Automatic Evaluation', desc: 'System grades responses instantly. Best for MCQs and rule-based answers.' },
-    { id: 'Manual', icon: Eye, label: 'Manual Evaluation', desc: 'Recruiter reviews and scores using the rubric. Best for written & subjective answers.' },
-  ];
+const EVAL_MODES = [
+  { id: 'Automatic', icon: Zap, label: 'Automatic Evaluation', desc: 'System grades responses instantly. Best for MCQs and rule-based answers.' },
+  { id: 'Manual', icon: Eye, label: 'Manual Evaluation', desc: 'Recruiter reviews and scores using the rubric. Best for written & subjective answers.' },
+];
 
-  return (
-    <div className="aq-shell">
-      <RecruiterSidebar isOpen={sidebarOpen} onClose={() => setSidebarOpen(false)} activeItem="Assessments" />
+return (
+  <div className="aq-shell">
+    <RecruiterSidebar isOpen={sidebarOpen} onClose={() => setSidebarOpen(false)} activeItem="Assessments" />
 
-      <div className="aq-shell__main">
-        <TopBar
-          user={{ name: 'Sarah Parker', role: 'Talent Acquisition Partner' }}
-          notificationsCount={3}
-          breadcrumbItems={[
-            { label: 'Recruiter Dashboard', path: '/recruiter/dashboard' },
-            { label: 'Assessment Management', path: '/recruiter/assessments' },
-            { label: 'Question Bank', path: '/recruiter/assessments' },
-            { label: isEdit ? 'Edit Question' : 'Add Question' },
-          ]}
-          onHamburgerClick={() => setSidebarOpen(true)}
-        />
+    <div className="aq-shell__main">
+      <TopBar
+        user={{ name: 'Sarah Parker', role: 'Talent Acquisition Partner' }}
+        notificationsCount={3}
+        breadcrumbItems={[
+          { label: 'Recruiter Dashboard', path: '/recruiter/dashboard' },
+          { label: 'Assessment Management', path: '/recruiter/assessments' },
+          { label: 'Question Bank', path: '/recruiter/assessments' },
+          { label: isEdit ? 'Edit Question' : 'Add Question' },
+        ]}
+        onHamburgerClick={() => setSidebarOpen(true)}
+      />
 
-        <div className="aq-page">
-          {/* ── Page Header ── */}
-          <div className="aq-page__header">
-            <div className="aq-page__header-left">
-              <button className="aq-back-btn" onClick={() => navigate('/recruiter/assessments', { state: { tab: 'question-bank' } })}>
-                <ChevronLeft size={16} /> Back to Question Bank
-              </button>
-              <div>
-                <h1 className="aq-page__title">
-                  {isEdit ? 'Edit Question' : 'Add New Question'}
-                </h1>
-                <p className="aq-page__subtitle">
-                  Add a role-specific assessment question to the company question bank.
-                </p>
-              </div>
-            </div>
-            <div className="aq-page__header-right">
-              <button
-                className="aq-btn aq-btn--ghost"
-                onClick={() => setShowPreview(!showPreview)}
-              >
-                {showPreview ? <EyeOff size={15} /> : <Eye size={15} />}
-                {showPreview ? 'Hide' : 'Show'} Preview
-              </button>
+      <div className="aq-page">
+        {/* ── Page Header ── */}
+        <div className="aq-page__header">
+          <div className="aq-page__header-left">
+            <button className="aq-back-btn" onClick={() => navigate('/recruiter/assessments', { state: { tab: 'question-bank' } })}>
+              <ChevronLeft size={16} /> Back to Question Bank
+            </button>
+            <div>
+              <h1 className="aq-page__title">
+                {isEdit ? 'Edit Question' : 'Add New Question'}
+              </h1>
+              <p className="aq-page__subtitle">
+                Add a role-specific assessment question to the company question bank.
+              </p>
             </div>
           </div>
+          <div className="aq-page__header-right">
+            <button
+              className="aq-btn aq-btn--ghost"
+              onClick={() => setShowPreview(!showPreview)}
+            >
+              {showPreview ? <EyeOff size={15} /> : <Eye size={15} />}
+              {showPreview ? 'Hide' : 'Show'} Preview
+            </button>
+          </div>
+        </div>
 
-          {/* ── Success Banner ── */}
-          {saved && (
-            <div className="aq-success-banner">
-              <CheckCircle2 size={18} />
-              Question saved successfully! Redirecting…
-            </div>
-          )}
-
-          {apiError && (
-            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', padding: '12px 16px', background: 'rgba(239, 68, 68, 0.15)', border: '1px solid #ef4444', borderRadius: '8px', color: '#fca5a5', marginBottom: '16px', fontSize: '13px' }}>
-              <AlertCircle size={16} /> {apiError}
-            </div>
-          )}
-
-          {/* ── Content Grid ── */}
-          <div className={`aq-content-grid ${showPreview ? 'with-preview' : ''}`}>
-            <div className="aq-form-col">
-
-              {/* ── 1. BASIC METADATA ── */}
-              <SectionCard
-                icon={FileText}
-                title="Basic Metadata"
-                subtitle="Define where this question fits in your assessment library"
-              >
-                <div className="aq-two-col">
-                  <FormField label="Job Role" required error={errors.role}>
-                    <div className="aq-select-wrap">
-                      <select
-                        className={`aq-select ${errors.role ? 'is-error' : ''}`}
-                        value={form.role}
-                        onChange={e => set('role', e.target.value)}
-                      >
-                        <option value="">— Select a job role —</option>
-                        {JOB_ROLES.map(r => <option key={r}>{r}</option>)}
-                      </select>
-                    </div>
-                  </FormField>
-
-                  <FormField label="Question Category" required>
-                    <div className="aq-select-wrap">
-                      <select
-                        className="aq-select"
-                        value={form.category}
-                        onChange={e => set('category', e.target.value)}
-                      >
-                        {CATEGORY_OPTIONS.map(c => <option key={c} value={c}>{c}</option>)}
-                      </select>
-                    </div>
-                  </FormField>
+            {/* ── Success Confirmation Toast/Banner ── */}
+            {saveConfirmation && (
+              <div className="aq-success-banner" role="status" aria-live="polite">
+                <CheckCircle2 size={20} className="aq-success-banner__icon" />
+                <div className="aq-success-banner__content">
+                  <strong>{isEdit ? 'Question Updated' : 'Question Added Successfully'}</strong>
+                  <span>{saveConfirmation}</span>
                 </div>
+                <button
+                  type="button"
+                  className="aq-success-banner__close"
+                  aria-label="Dismiss confirmation message"
+                  onClick={() => setSaveConfirmation('')}
+                >
+                  <X size={15} />
+                </button>
+              </div>
+            )}
 
-                <div style={{ marginTop: '12px' }}>
-                  <FormField
-                    label="Point Value"
-                    hint="Total marks for this question"
-                  >
-                    <div className="aq-points-input">
-                      <button type="button" onClick={() => set('points', Math.max(1, form.points - 5))}><Minus size={14} /></button>
-                      <input
-                        type="number"
-                        className="aq-input aq-input--center"
-                        value={form.points}
-                        min={1}
-                        max={100}
-                        onChange={e => set('points', Math.max(1, +e.target.value))}
-                      />
-                      <button type="button" onClick={() => set('points', Math.min(100, form.points + 5))}><Plus size={14} /></button>
-                      <span className="aq-pts-label">points</span>
-                    </div>
-                  </FormField>
-                </div>
+            {apiError && (
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', padding: '12px 16px', background: 'rgba(239, 68, 68, 0.15)', border: '1px solid #ef4444', borderRadius: '8px', color: '#fca5a5', marginBottom: '16px', fontSize: '13px' }}>
+                <AlertCircle size={16} /> {apiError}
+              </div>
+            )}
 
-                <FormField label="Skill / Category Tags" required error={errors.skills}
-                  hint="Select or type skill tags. Press Enter or comma to add.">
-                  <SkillTagInput
-                    tags={form.skills}
-                    onChange={v => set('skills', v)}
-                    role={form.role}
-                  />
-                </FormField>
+            {/* ── Content Grid ── */}
+            <div className={`aq-content-grid ${showPreview ? 'with-preview' : ''}`}>
+              <div className="aq-form-col">
 
-                <FormField label="Difficulty Level" required>
-                  <div className="aq-diff-pills">
-                    {['Easy', 'Medium', 'Hard'].map(d => (
-                      <button
-                        key={d}
-                        type="button"
-                        className={`aq-diff-pill aq-diff-pill--${d.toLowerCase()} ${form.difficulty === d ? 'selected' : ''}`}
-                        onClick={() => set('difficulty', d)}
-                      >
-                        {d}
-                      </button>
-                    ))}
+                {/* ── 1. BASIC METADATA ── */}
+                <SectionCard
+                  icon={FileText}
+                  title="Basic Metadata"
+                  subtitle="Define where this question fits in your assessment library"
+                >
+                  <div className="aq-two-col">
+                    <FormField label="Job Role" required error={errors.role}>
+                      <div className="aq-select-wrap">
+                        <select
+                          className={`aq-select ${errors.role ? 'is-error' : ''}`}
+                          value={form.role}
+                          onChange={e => set('role', e.target.value)}
+                        >
+                          <option value="">— Select a job role —</option>
+                          {JOB_ROLES.map(r => <option key={r}>{r}</option>)}
+                        </select>
+                      </div>
+                    </FormField>
+
+                    < FormField
+                      label="Question Category"
+                      required
+                      htmlFor="aq-question-category"
+                      error={errors.category}
+                      hint={
+                        form.category === OTHER_CATEGORY_VALUE
+                          ? 'Type a new category below, or choose an existing one above.'
+                          : undefined
+                      }
+                    >
+                      <div className="aq-select-wrap">
+                        <select
+                          id="aq-question-category"
+                          className={`aq-select ${errors.category && form.category !== OTHER_CATEGORY_VALUE ? 'is-error' : ''}`}
+                          value={form.category}
+                          onChange={e => {
+                            const val = e.target.value;
+                            set('category', val);
+                            if (val !== OTHER_CATEGORY_VALUE) {
+                              setCustomCategory('');
+                            }
+                            if (errors.category) {
+                              setErrors(prev => ({ ...prev, category: undefined }));
+                            }
+                          }}
+                        >
+                          {categoryOptions.map(c => <option key={c} value={c}>{c}</option>)}
+                          <option value={OTHER_CATEGORY_VALUE}>Other (Custom category...)</option>
+                        </select>
+                      </div>
+                      {form.category === OTHER_CATEGORY_VALUE && (
+                        <div className="aq-custom-category-wrap">
+                          <input
+                            type="text"
+                            className={`aq-input ${errors.category ? 'is-error' : ''}`}
+                            value={customCategory}
+                            onChange={e => {
+                              setCustomCategory(e.target.value);
+                              if (errors.category) {
+                                setErrors(prev => ({ ...prev, category: undefined }));
+                              }
+                            }}
+                            placeholder="Type custom category (e.g., Cloud & DevOps)..."
+                            aria-label="Custom Question Category"
+                            autoFocus
+                          />
+                          {customCategory && (
+                            <button
+                              type="button"
+                              className="aq-custom-category-clear"
+                              title="Clear custom category"
+                              aria-label="Clear custom category"
+                              onClick={() => setCustomCategory('')}
+                            >
+                              <X size={14} />
+                            </button>
+                          )}
+                        </div>
+                      )}
+                    </FormField>
                   </div>
-                </FormField>
-              </SectionCard>
 
-              {/* ── 2. QUESTION CONTENT ── */}
-              <SectionCard
-                icon={Type}
-                title="Question Content"
-                subtitle="Write the question that candidates will see during the assessment"
-              >
-                {/* Question Type Selector */}
-                <FormField label="Question Type" required>
-                  <div className="aq-type-tabs">
-                    {QUESTION_TYPES.map(({ id, label, icon: Icon, desc }) => (
+                  <div style={{ marginTop: '12px' }}>
+                    <FormField
+                      label="Point Value"
+                      hint="Total marks for this question"
+                    >
+                      <div className="aq-points-input">
+                        <button type="button" onClick={() => set('points', Math.max(1, form.points - 5))}><Minus size={14} /></button>
+                        <input
+                          type="number"
+                          className="aq-input aq-input--center"
+                          value={form.points}
+                          min={1}
+                          max={100}
+                          onChange={e => set('points', Math.max(1, +e.target.value))}
+                        />
+                        <button type="button" onClick={() => set('points', Math.min(100, form.points + 5))}><Plus size={14} /></button>
+                        <span className="aq-pts-label">points</span>
+                      </div>
+                    </FormField>
+                  </div>
+
+                  <FormField label="Skill / Category Tags" required error={errors.skills}
+                    hint="Select or type skill tags. Press Enter or comma to add.">
+                    <SkillTagInput
+                      tags={form.skills}
+                      onChange={v => set('skills', v)}
+                      role={form.role}
+                    />
+                  </FormField>
+
+                  <FormField label="Difficulty Level" required>
+                    <div className="aq-diff-pills">
+                      {['Easy', 'Medium', 'Hard'].map(d => (
+                        <button
+                          key={d}
+                          type="button"
+                          className={`aq-diff-pill aq-diff-pill--${d.toLowerCase()} ${form.difficulty === d ? 'selected' : ''}`}
+                          onClick={() => set('difficulty', d)}
+                        >
+                          {d}
+                        </button>
+                      ))}
+                    </div>
+                  </FormField>
+                </SectionCard>
+
+                {/* ── 2. QUESTION CONTENT ── */}
+                <SectionCard
+                  icon={Type}
+                  title="Question Content"
+                  subtitle="Write the question that candidates will see during the assessment"
+                >
+                  {/* Question Type Selector */}
+                  <FormField label="Question Type" required>
+                    <div className="aq-type-tabs">
+                      {QUESTION_TYPES.map(({ id, label, icon: Icon, desc }) => (
+                        <button
+                          key={id}
+                          type="button"
+                          className={`aq-type-tab ${form.questionType === id ? 'selected' : ''}`}
+                          onClick={() => {
+                            set('questionType', id);
+                            if (id === 'MCQ') set('evalMode', 'Automatic');
+                            else set('evalMode', 'Manual');
+                          }}
+                        >
+                          <div className="aq-type-tab__icon"><Icon size={20} /></div>
+                          <strong>{label}</strong>
+                          <small>{desc}</small>
+                        </button>
+                      ))}
+                    </div>
+                  </FormField>
+
+                  {/* Question Statement */}
+                  <FormField
+                    label="Question Statement"
+                    required
+                    error={errors.questionText}
+                    hint="Use the toolbar for formatting. Markdown shortcuts are supported."
+                  >
+                    <RichTextArea
+                      value={form.questionText}
+                      onChange={v => set('questionText', v)}
+                      placeholder={
+                        form.questionType === 'MCQ'
+                          ? 'e.g., Which of the following is NOT a JavaScript primitive type?'
+                          : form.questionType === 'Short Answer'
+                            ? 'e.g., Explain the difference between REST and GraphQL APIs and when you would prefer each.'
+                            : 'e.g., Write a function to find the longest substring without repeating characters. Explain the time complexity of your solution.'
+                      }
+                    />
+                    {errors.questionText && <p className="aq-field__error"><AlertCircle size={12} />{errors.questionText}</p>}
+                  </FormField>
+                </SectionCard>
+
+                {/* ── 3. DYNAMIC ANSWER CONFIG ── */}
+                <SectionCard
+                  icon={form.questionType === 'MCQ' ? CheckCircle2 : form.questionType === 'Coding' ? Code2 : MessageSquare}
+                  title={
+                    form.questionType === 'MCQ' ? 'Answer Options & Correct Answer'
+                      : form.questionType === 'Short Answer' ? 'Sample Answer & Grading Rubric'
+                        : 'Code Environment & Test Cases'
+                  }
+                  subtitle={
+                    form.questionType === 'MCQ' ? 'Define the answer choices and mark the correct one'
+                      : form.questionType === 'Short Answer' ? 'Guide evaluators with a model answer and key criteria'
+                        : 'Set up the coding environment and test cases'
+                  }
+                  accent
+                >
+                  {form.questionType === 'MCQ' && (
+                    <MCQConfig
+                      options={options}
+                      setOptions={setOptions}
+                      correctIdx={correctIdx}
+                      setCorrectIdx={setCorrectIdx}
+                      explanation={form.explanation}
+                      setExplanation={v => set('explanation', v)}
+                    />
+                  )}
+                  {form.questionType === 'Short Answer' && (
+                    <ShortAnswerConfig
+                      modelAnswer={form.modelAnswer}
+                      setModelAnswer={v => set('modelAnswer', v)}
+                      rubricItems={rubricItems}
+                      setRubricItems={setRubricItems}
+                    />
+                  )}
+                  {form.questionType === 'Coding' && (
+                    <CodingConfig
+                      lang={form.language}
+                      setLang={v => set('language', v)}
+                      boilerplate={form.boilerplate}
+                      setBoilerplate={v => set('boilerplate', v)}
+                      testCases={testCases}
+                      setTestCases={setTestCases}
+                    />
+                  )}
+                  {errors.options && <p className="aq-field__error" style={{ marginTop: 12 }}><AlertCircle size={12} />{errors.options}</p>}
+                </SectionCard>
+
+                {/* ── 4. EVALUATION METHOD ── */}
+                <SectionCard
+                  icon={Shield}
+                  title="Evaluation Method"
+                  subtitle="Choose how candidate responses will be graded"
+                >
+                  <div className="aq-eval-cards">
+                    {EVAL_MODES.map(({ id, icon: Icon, label, desc }) => (
                       <button
                         key={id}
                         type="button"
-                        className={`aq-type-tab ${form.questionType === id ? 'selected' : ''}`}
-                        onClick={() => {
-                          set('questionType', id);
-                          if (id === 'MCQ') set('evalMode', 'Automatic');
-                          else set('evalMode', 'Manual');
-                        }}
+                        className={`aq-eval-card ${form.evalMode === id ? 'selected' : ''}`}
+                        onClick={() => set('evalMode', id)}
                       >
-                        <div className="aq-type-tab__icon"><Icon size={20} /></div>
-                        <strong>{label}</strong>
-                        <small>{desc}</small>
+                        <div className="aq-eval-card__icon"><Icon size={22} /></div>
+                        <div className="aq-eval-card__body">
+                          <strong>{label}</strong>
+                          <p>{desc}</p>
+                        </div>
+                        <div className={`aq-eval-card__check ${form.evalMode === id ? 'visible' : ''}`}>
+                          <CheckCircle2 size={18} />
+                        </div>
                       </button>
                     ))}
                   </div>
-                </FormField>
-
-                {/* Question Statement */}
-                <FormField
-                  label="Question Statement"
-                  required
-                  error={errors.questionText}
-                  hint="Use the toolbar for formatting. Markdown shortcuts are supported."
-                >
-                  <RichTextArea
-                    value={form.questionText}
-                    onChange={v => set('questionText', v)}
-                    placeholder={
-                      form.questionType === 'MCQ'
-                        ? 'e.g., Which of the following is NOT a JavaScript primitive type?'
-                        : form.questionType === 'Short Answer'
-                        ? 'e.g., Explain the difference between REST and GraphQL APIs and when you would prefer each.'
-                        : 'e.g., Write a function to find the longest substring without repeating characters. Explain the time complexity of your solution.'
-                    }
-                  />
-                  {errors.questionText && <p className="aq-field__error"><AlertCircle size={12} />{errors.questionText}</p>}
-                </FormField>
-              </SectionCard>
-
-              {/* ── 3. DYNAMIC ANSWER CONFIG ── */}
-              <SectionCard
-                icon={form.questionType === 'MCQ' ? CheckCircle2 : form.questionType === 'Coding' ? Code2 : MessageSquare}
-                title={
-                  form.questionType === 'MCQ' ? 'Answer Options & Correct Answer'
-                  : form.questionType === 'Short Answer' ? 'Sample Answer & Grading Rubric'
-                  : 'Code Environment & Test Cases'
-                }
-                subtitle={
-                  form.questionType === 'MCQ' ? 'Define the answer choices and mark the correct one'
-                  : form.questionType === 'Short Answer' ? 'Guide evaluators with a model answer and key criteria'
-                  : 'Set up the coding environment and test cases'
-                }
-                accent
-              >
-                {form.questionType === 'MCQ' && (
-                  <MCQConfig
-                    options={options}
-                    setOptions={setOptions}
-                    correctIdx={correctIdx}
-                    setCorrectIdx={setCorrectIdx}
-                    explanation={form.explanation}
-                    setExplanation={v => set('explanation', v)}
-                  />
-                )}
-                {form.questionType === 'Short Answer' && (
-                  <ShortAnswerConfig
-                    modelAnswer={form.modelAnswer}
-                    setModelAnswer={v => set('modelAnswer', v)}
-                    rubricItems={rubricItems}
-                    setRubricItems={setRubricItems}
-                  />
-                )}
-                {form.questionType === 'Coding' && (
-                  <CodingConfig
-                    lang={form.language}
-                    setLang={v => set('language', v)}
-                    boilerplate={form.boilerplate}
-                    setBoilerplate={v => set('boilerplate', v)}
-                    testCases={testCases}
-                    setTestCases={setTestCases}
-                  />
-                )}
-                {errors.options && <p className="aq-field__error" style={{marginTop:12}}><AlertCircle size={12} />{errors.options}</p>}
-              </SectionCard>
-
-              {/* ── 4. EVALUATION METHOD ── */}
-              <SectionCard
-                icon={Shield}
-                title="Evaluation Method"
-                subtitle="Choose how candidate responses will be graded"
-              >
-                <div className="aq-eval-cards">
-                  {EVAL_MODES.map(({ id, icon: Icon, label, desc }) => (
-                    <button
-                      key={id}
-                      type="button"
-                      className={`aq-eval-card ${form.evalMode === id ? 'selected' : ''}`}
-                      onClick={() => set('evalMode', id)}
-                    >
-                      <div className="aq-eval-card__icon"><Icon size={22} /></div>
-                      <div className="aq-eval-card__body">
-                        <strong>{label}</strong>
-                        <p>{desc}</p>
-                      </div>
-                      <div className={`aq-eval-card__check ${form.evalMode === id ? 'visible' : ''}`}>
-                        <CheckCircle2 size={18} />
-                      </div>
-                    </button>
-                  ))}
-                </div>
-                {form.questionType === 'MCQ' && form.evalMode === 'Manual' && (
-                  <div className="aq-info-box">
-                    <Info size={14} /> MCQ questions are best suited for <strong>Automatic Evaluation</strong>. Manual mode requires a recruiter to grade each response individually.
-                  </div>
-                )}
-              </SectionCard>
-            </div>
-
-            {/* ── PREVIEW PANEL ── */}
-            {showPreview && (
-              <div className="aq-preview-col">
-                <div className="aq-preview-sticky">
-                  <PreviewPanel
-                    form={form}
-                    options={options}
-                    correctIdx={correctIdx}
-                    rubricItems={rubricItems}
-                    testCases={testCases}
-                    lang={form.language}
-                  />
-                </div>
+                  {form.questionType === 'MCQ' && form.evalMode === 'Manual' && (
+                    <div className="aq-info-box">
+                      <Info size={14} /> MCQ questions are best suited for <strong>Automatic Evaluation</strong>. Manual mode requires a recruiter to grade each response individually.
+                    </div>
+                  )}
+                </SectionCard>
               </div>
-            )}
-          </div>
 
-          {/* ── FOOTER ACTIONS ── */}
-          <div className="aq-footer">
-            <button
-              className="aq-btn aq-btn--ghost"
-              onClick={() => navigate('/recruiter/assessments', { state: { tab: 'question-bank' } })}
-            >
-              <X size={15} /> Cancel
-            </button>
-            <div className="aq-footer__right">
+              {/* ── PREVIEW PANEL ── */}
+              {showPreview && (
+                <div className="aq-preview-col">
+                  <div className="aq-preview-sticky">
+                    <PreviewPanel
+                      form={form}
+                      options={options}
+                      correctIdx={correctIdx}
+                      rubricItems={rubricItems}
+                      testCases={testCases}
+                      lang={form.language}
+                    />
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* ── FOOTER ACTIONS ── */}
+            <div className="aq-footer">
               <button
-                className="aq-btn aq-btn--outline"
-                onClick={() => handleSave(true)}
+                className="aq-btn aq-btn--ghost"
+                onClick={() => navigate('/recruiter/assessments', { state: { tab: 'question-bank' } })}
               >
-                <Plus size={15} /> {submitting ? 'Saving...' : 'Save & Add Another'}
+                <X size={15} /> Cancel
               </button>
-              <button
-                className="aq-btn aq-btn--primary"
-                onClick={() => handleSave(false)}
-              >
-                <Save size={15} /> {submitting ? 'Saving...' : (isEdit ? 'Update Question' : 'Save Question')}
-                <ChevronRight size={15} />
-              </button>
+              <div className="aq-footer__right">
+                <button
+                  className="aq-btn aq-btn--outline"
+                  onClick={() => handleSave(true)}
+                >
+                  <Plus size={15} /> {submitting ? 'Saving...' : 'Save & Add Another'}
+                </button>
+                <button
+                  className="aq-btn aq-btn--primary"
+                  onClick={() => handleSave(false)}
+                >
+                  <Save size={15} /> {submitting ? 'Saving...' : (isEdit ? 'Update Question' : 'Save Question')}
+                  <ChevronRight size={15} />
+                </button>
+              </div>
             </div>
           </div>
-        </div>
-      </div>
-    </div>
-  );
+      </div >
+    </div >
+    );
 }

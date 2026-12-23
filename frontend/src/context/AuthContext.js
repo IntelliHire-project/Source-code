@@ -8,6 +8,7 @@ import {
   clearRecruiterInterviewSession,
   isTokenExpired,
 } from '../services/storage';
+import { buildSignInUrl } from '../utils/roleRoutes';
 
 export const AuthContext = createContext(null);
 
@@ -82,7 +83,11 @@ export const AuthProvider = ({ children }) => {
       if (Date.now() - lastActivityRef.current > INACTIVITY_TIMEOUT_MS) {
         logout();
         if (typeof window !== 'undefined' && window.location.pathname !== '/signin') {
-          window.location.href = '/signin?session_expired=true';
+          const currentPath = `${window.location.pathname}${window.location.search || ''}`;
+          window.location.href = buildSignInUrl({
+            sessionExpired: true,
+            redirect: currentPath,
+          });
         }
       }
     }, 60 * 1000); // Check once per minute

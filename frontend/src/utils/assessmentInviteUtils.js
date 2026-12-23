@@ -61,3 +61,266 @@ export const buildInvitePayload = ({
     expiresInHours: hours,
   };
 };
+
+const ASSESSMENT_DRAFT_PREFIX = 'intellihire_assessment_draft';
+
+/**
+ * Checks whether an answer value represents a completed response.
+ * @param {*} value
+ * @returns {boolean}
+ */
+export const isQuestionAnswered = (value) => {
+  if (Array.isArray(value)) return value.length > 0;
+  return value !== undefined && value !== '';
+};
+
+/**
+ * Builds a deterministic localStorage key scoped by user and assessment identifier.
+ * @param {object} [options]
+ * @param {string|number|null} [options.userId=null]
+ * @param {string|number|null} [options.assessmentId='']
+ * @returns {string}
+ */
+export const buildAssessmentDraftKey = ({ userId = null, assessmentId = '' } = {}) => {
+  const userPart = userId != null && String(userId).trim() ? String(userId).trim() : 'anon';
+  const idPart = String(assessmentId || 'default').trim().toLowerCase();
+  return `${ASSESSMENT_DRAFT_PREFIX}:${userPart}:${idPart}`;
+};
+
+/**
+ * Safely reads a saved assessment draft from localStorage.
+ * @param {string} key
+ * @returns {object|null}
+ */
+export const loadAssessmentDraft = (key) => {
+  if (!key || typeof window === 'undefined' || !window.localStorage) return null;
+  try {
+    const raw = window.localStorage.getItem(key);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object') return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+};
+
+/**
+ * Safely saves an assessment draft snapshot to localStorage.
+ * @param {string} key
+ * @param {object} draft
+ * @returns {boolean}
+ */
+export const saveAssessmentDraft = (key, draft) => {
+  if (!key || typeof window === 'undefined' || !window.localStorage || !draft) return false;
+  try {
+    window.localStorage.setItem(
+      key,
+      JSON.stringify({ ...draft, updatedAt: new Date().toISOString() })
+    );
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+/**
+ * Safely removes a saved assessment draft from localStorage.
+ * @param {string} key
+ */
+export const clearAssessmentDraft = (key) => {
+  if (!key || typeof window === 'undefined' || !window.localStorage) return;
+  try {
+    window.localStorage.removeItem(key);
+  } catch {
+    // Ignore storage quota or security errors
+  }
+};
+
+/**
+ * Formats an optional ISO date string into a short readable date (e.g., "Nov 1, 2026").
+ * @param {string|Date|null} value
+ * @returns {string|null}
+ */
+const formatShortDate = (value) => {
+  if (!value) return null;
+  const dt = new Date(value);
+  if (Number.isNaN(dt.getTime())) return null;
+  return dt.toLocaleDateString('en-US', {
+    month: 'short',
+    day: 'numeric',
+    year: 'numeric',
+  });
+};
+
+/**
+ * Builds candidate score text from either a submission record or a completed invitation.
+ * @param {object|null} sub
+ * @param {object|null} inv
+ * @returns {string}
+ */
+const resolveScoreText = (sub, inv) => {
+  const finalScore = sub?.finalScore ?? inv?.submissionFinalScore;
+  if (finalScore != null) return `${finalScore}%`;
+  const autoScore = sub?.autoScore ?? inv?.submissionAutoScore;
+  if (autoScore != null) return `${autoScore}% (Pending Review)`;
+  return inv?.submissionStatus || 'Submitted';
+};
+
+/**
+ * Merges live candidate invitations, published assessments, submissions, and localStorage drafts
+ * into deduplicated assessment cards for CandidateAssessmentsListPage.
+ * @param {object} [params]
+ * @param {Array} [params.assessments=[]]
+ * @param {Array} [params.submissions=[]]
+ * @param {Array} [params.invitations=[]]
+ * @param {string|number|null} [params.userId=null]
+ * @returns {Array}
+ */
+export const mergeCandidateAssessments = ({
+  assessments = [],
+  submissions = [],
+  invitations = [],
+  userId = null,
+} = {}) => {
+  const submissionMap = new Map();
+  submissions.forEach((sub) => {
+    if (sub.assessmentCode) submissionMap.set(String(sub.assessmentCode).toLowerCase(), sub);
+    if (sub.assessmentId != null) submissionMap.set(`id:${sub.assessmentId}`, sub);
+  });
+
+  const liveAssessByCode = new Map();
+  const liveAssessById = new Map();
+  const publishedAssessments = assessments.filter((item) => {
+    const st = String(item.status || '').toLowerCase();
+    return st === 'active' || st === 'published';
+  });
+
+  publishedAssessments.forEach((item) => {
+    const code = item.assessmentCode || item.id;
+    if (code != null) liveAssessByCode.set(String(code).toLowerCase(), item);
+    if (item.numericId != null) liveAssessById.set(`id:${item.numericId}`, item);
+  });
+
+  const entries = [];
+  const seenCodes = new Set();
+  const seenIds = new Set();
+
+  // 1. Prioritize direct candidate invitations
+  invitations.forEach((inv) => {
+    if (!inv || inv.status === 'Skipped') return;
+    const rawCode = inv.assessmentCode || (inv.assessmentId != null ? String(inv.assessmentId) : null);
+    const codeKey = rawCode ? String(rawCode).toLowerCase() : null;
+    const numKey = inv.assessmentId != null ? `id:${inv.assessmentId}` : null;
+
+    if ((codeKey && seenCodes.has(codeKey)) || (numKey && seenIds.has(numKey))) return;
+    if (codeKey) seenCodes.add(codeKey);
+    if (numKey) seenIds.add(numKey);
+
+    const liveAssess =
+      (codeKey && liveAssessByCode.get(codeKey)) ||
+      (numKey && liveAssessById.get(numKey)) ||
+      null;
+    entries.push({ inv, liveAssess });
+  });
+
+  // 2. Include remaining published assessments not covered by invitations
+  publishedAssessments.forEach((item) => {
+    const rawCode = item.assessmentCode || item.id;
+    const codeKey = rawCode != null ? String(rawCode).toLowerCase() : null;
+    const numKey = item.numericId != null ? `id:${item.numericId}` : null;
+
+    if ((codeKey && seenCodes.has(codeKey)) || (numKey && seenIds.has(numKey))) return;
+    if (codeKey) seenCodes.add(codeKey);
+    if (numKey) seenIds.add(numKey);
+
+    entries.push({ inv: null, liveAssess: item });
+  });
+
+  return entries.map(({ inv, liveAssess }) => {
+    const id = liveAssess?.assessmentCode || inv?.assessmentCode || liveAssess?.id || inv?.assessmentId;
+    const numericId = liveAssess?.numericId ?? inv?.assessmentId ?? null;
+    const codeKey = id != null ? String(id).toLowerCase() : null;
+    const numKey = numericId != null ? `id:${numericId}` : null;
+
+    const matchedSub =
+      (codeKey && submissionMap.get(codeKey)) ||
+      (numKey && submissionMap.get(numKey)) ||
+      null;
+
+    const hasDraft = Boolean(loadAssessmentDraft(buildAssessmentDraftKey({ userId, assessmentId: id })));
+    const inviteStatus = inv?.status || null;
+    const isCompleted = Boolean(matchedSub || inviteStatus === 'Completed');
+    const isExpired = !isCompleted && inviteStatus === 'Expired';
+
+    let status = liveAssess?.candidateStatus || 'Pending';
+    let scoreAchieved = null;
+
+    if (isCompleted) {
+      status = 'Completed';
+      scoreAchieved = resolveScoreText(matchedSub, inv);
+    } else if (isExpired) {
+      status = 'Expired';
+    } else if (inviteStatus === 'Started' || hasDraft) {
+      status = 'In Progress';
+    }
+
+    const fallbackDueDate = liveAssess?.createdAt
+      ? formatShortDate(new Date(liveAssess.createdAt).getTime() + 7 * 24 * 60 * 60 * 1000)
+      : 'Flexible';
+    const dueDate = formatShortDate(inv?.expiresAt) || fallbackDueDate || 'Flexible';
+
+    return {
+      id,
+      numericId,
+      title: liveAssess?.title || liveAssess?.name || inv?.assessmentTitle || 'Technical Assessment',
+      jobRole: liveAssess?.jobRole || liveAssess?.role || liveAssess?.vacancy || inv?.jobRole || 'Software Engineering',
+      company: liveAssess?.company || inv?.company || 'IntelliHire Partner',
+      dueDate,
+      duration: `${liveAssess?.duration || inv?.duration || 60} mins`,
+      questionsCount:
+        liveAssess?.questionsCount ||
+        inv?.questionCount ||
+        (Array.isArray(liveAssess?.questions) ? liveAssess.questions.length : 0),
+      passingScore: `${liveAssess?.passingScore || liveAssess?.passing || inv?.passingScore || 70}%`,
+      status,
+      isExpired,
+      isInvited: Boolean(inv),
+      invitationStatus: inviteStatus,
+      invitationId: inv?.id || null,
+      scoreAchieved,
+      submissionId: matchedSub?.id || inv?.submissionCode || null,
+      mode: inv?.inviteMode || 'Required',
+      description:
+        liveAssess?.description ||
+        inv?.assessmentDescription ||
+        'Complete this technical assessment to demonstrate your domain skills for this job application.',
+    };
+  });
+};
+
+/**
+ * Matches a candidate's live invitation to an application detail record by company or role.
+ * @param {Array} [invitations=[]]
+ * @param {object|null} [application=null]
+ * @returns {object|null}
+ */
+export const matchInvitationForApplication = (invitations = [], application = null) => {
+  if (!Array.isArray(invitations) || invitations.length === 0 || !application) return null;
+
+  const appCompany = String(application.company || '').trim().toLowerCase();
+  const appTitle = String(application.title || '').trim().toLowerCase();
+
+  return (
+    invitations.find((inv) => {
+      if (!inv || inv.status === 'Skipped') return false;
+      const invCompany = String(inv.company || '').trim().toLowerCase();
+      const invRole = String(inv.jobRole || '').trim().toLowerCase();
+      const companyMatch = Boolean(appCompany && invCompany && invCompany === appCompany);
+      const roleMatch = Boolean(
+        appTitle && invRole && (invRole.includes(appTitle) || appTitle.includes(invRole))
+      );
+      return companyMatch || roleMatch;
+    }) || null
+  );
+};
