@@ -1550,6 +1550,77 @@ export const checkUpcomingInterviewReminders = (allocations = []) => {
 };
 
 /**
+ * Parse a display or ISO date string + optional start/range time into a local Date.
+ */
+const parseScheduledDateTime = (dateVal, timeVal = '09:00 AM') => {
+  if (!dateVal) return null;
+  const iso = toIsoDateString(dateVal);
+  const [y, m, d] = iso.split('-').map(Number);
+  if (!y || !m || !d) return null;
+  const dateObj = new Date(y, m - 1, d, 9, 0, 0, 0);
+
+  if (timeVal) {
+    const startPart = String(timeVal).split(/[–-]/)[0].trim();
+    const match = startPart.match(/(\d{1,2}):(\d{2})\s*(AM|PM)?/i);
+    if (match) {
+      let hrs = parseInt(match[1], 10);
+      const mins = parseInt(match[2], 10);
+      const ampm = match[3] ? match[3].toUpperCase() : '';
+      if (ampm === 'PM' && hrs < 12) hrs += 12;
+      if (ampm === 'AM' && hrs === 12) hrs = 0;
+      dateObj.setHours(hrs, mins, 0, 0);
+    }
+  }
+  return dateObj;
+};
+
+/**
+ * Validates whether a scheduled interview satisfies the configured minimum notice
+ * window (e.g. 12h, 24h, 48h prior) before allowing direct rescheduling.
+ * Past/baseline mock sessions remain reschedulable forward without blocking.
+ */
+export const checkRescheduleNoticeWindow = ({
+  scheduledDate,
+  scheduledTime,
+  noticeHours = 24,
+  referenceDate = new Date(),
+} = {}) => {
+  const requiredHours = Number.isFinite(Number(noticeHours)) ? Math.max(0, Number(noticeHours)) : 24;
+  if (requiredHours === 0) {
+    return { allowed: true, reason: 'NO_RESTRICTION', hoursRemaining: null, requiredNoticeHours: 0 };
+  }
+
+  const targetDate = parseScheduledDateTime(scheduledDate, scheduledTime);
+  if (!targetDate || isNaN(targetDate.getTime())) {
+    return { allowed: true, reason: 'UNPARSEABLE_DATE', hoursRemaining: null, requiredNoticeHours: requiredHours };
+  }
+
+  const diffMs = targetDate.getTime() - referenceDate.getTime();
+  if (diffMs <= 0) {
+    return { allowed: true, reason: 'PAST_OR_BASELINE', hoursRemaining: 0, requiredNoticeHours: requiredHours };
+  }
+
+  const hoursRemaining = diffMs / (1000 * 60 * 60);
+  if (hoursRemaining < requiredHours) {
+    const roundedRemaining = Math.max(0, Math.floor(hoursRemaining));
+    return {
+      allowed: false,
+      reason: 'NOTICE_WINDOW_VIOLATION',
+      hoursRemaining: roundedRemaining,
+      requiredNoticeHours: requiredHours,
+      message: `Cannot reschedule: Minimum ${requiredHours}h notice window required (only ${roundedRemaining}h remaining before scheduled interview).`,
+    };
+  }
+
+  return {
+    allowed: true,
+    reason: 'WITHIN_POLICY',
+    hoursRemaining: Math.floor(hoursRemaining),
+    requiredNoticeHours: requiredHours,
+  };
+};
+
+/**
  * Dispatch automated reminder for a single allocation
  */
 export const sendInterviewReminder = async ({
