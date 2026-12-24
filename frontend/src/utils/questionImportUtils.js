@@ -85,19 +85,112 @@ const TEMPLATE_SAMPLE_ROWS = [
 
 const csvCell = (val) => {
   const str = String(val ?? '');
-  if (/[",\r\n]/.test(str)) {
-    return `"${str.replace(/"/g, '""')}"`;
+  const safe = /^[=+\-@\t\r]/.test(str) ? `'${str}` : str;
+  if (/[",\r\n]/.test(safe)) {
+    return `"${safe.replace(/"/g, '""')}"`;
   }
-  return str;
+  return safe;
+};
+
+/**
+ * Formats headers and rows into an RFC-4180 CRLF CSV string.
+ * @param {string[]} headers
+ * @param {Array<Array<*>>} rows
+ * @returns {string}
+ */
+export const buildCsvContent = (headers = [], rows = []) =>
+  [headers, ...rows].map((row) => row.map(csvCell).join(',')).join('\r\n');
+
+/**
+ * Triggers a browser file download for UTF-8 CSV content (with BOM for Excel compatibility).
+ * @param {string} filename
+ * @param {string} csvContent
+ */
+export const downloadCsvFile = (filename, csvContent) => {
+  if (typeof document === 'undefined' || typeof URL === 'undefined' || !URL.createObjectURL) {
+    return;
+  }
+  const contentWithBom = String(csvContent || '').startsWith('\uFEFF')
+    ? String(csvContent)
+    : `\uFEFF${csvContent || ''}`;
+  const blob = new Blob([contentWithBom], { type: 'text/csv;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.setAttribute('download', filename || 'export.csv');
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  URL.revokeObjectURL(url);
 };
 
 /**
  * Generates a ready-to-edit CSV template compatible with Excel and IntelliHire Question Bank import.
  * @returns {string}
  */
-export const buildQuestionCsvTemplate = () => {
-  const rows = [TEMPLATE_HEADERS, ...TEMPLATE_SAMPLE_ROWS];
-  return rows.map((row) => row.map(csvCell).join(',')).join('\r\n');
+export const buildQuestionCsvTemplate = () =>
+  buildCsvContent(TEMPLATE_HEADERS, TEMPLATE_SAMPLE_ROWS);
+
+/**
+ * Serializes recruiter assessments into a CSV report matching the Assessments tab columns.
+ * @param {Array} [assessments=[]]
+ * @returns {string}
+ */
+export const buildAssessmentsExportCsv = (assessments = []) => {
+  const headers = [
+    'Code',
+    'Assessment Name',
+    'Linked Vacancy',
+    'Duration (min)',
+    'Passing Score (%)',
+    'Questions',
+    'Invited',
+    'Status',
+  ];
+
+  const rows = assessments.map((a) => [
+    a.assessmentCode || a.id || '',
+    a.name || a.title || '',
+    a.vacancy || a.jobRole || a.role || '',
+    a.duration ?? '',
+    a.passing ?? a.passingScore ?? '',
+    a.totalQ ?? a.questionsCount ?? (Array.isArray(a.questions) ? a.questions.length : 0),
+    a.invited ?? 0,
+    a.status || 'Draft',
+  ]);
+
+  return buildCsvContent(headers, rows);
+};
+
+/**
+ * Serializes candidate submission summaries into a CSV report matching Candidate Results columns.
+ * @param {Array} [candidates=[]]
+ * @returns {string}
+ */
+export const buildCandidateResultsExportCsv = (candidates = []) => {
+  const headers = [
+    'Submission ID',
+    'Candidate Name',
+    'Applied Role',
+    'Completed Date',
+    'Auto Score (%)',
+    'Review Status',
+    'Final Score (%)',
+    'Recommendation',
+  ];
+
+  const rows = candidates.map((c) => [
+    c.id || '',
+    c.name || '',
+    c.role || '',
+    c.completedDate || '',
+    c.autoScore ?? '',
+    c.manualStatus || '',
+    c.finalScore != null ? c.finalScore : 'Pending',
+    c.recommendation || 'Pending',
+  ]);
+
+  return buildCsvContent(headers, rows);
 };
 
 /**

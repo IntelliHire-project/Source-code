@@ -4,6 +4,9 @@ import {
   parseXlsxBuffer,
   mapSpreadsheetRowsToQuestions,
   parseQuestionSpreadsheetFile,
+  buildAssessmentsExportCsv,
+  buildCandidateResultsExportCsv,
+  downloadCsvFile,
 } from '../utils/questionImportUtils';
 
 /**
@@ -168,5 +171,74 @@ describe('questionImportUtils', () => {
     };
 
     await expect(parseQuestionSpreadsheetFile(xlsFile)).rejects.toThrow(/save as \.xlsx or \.csv/i);
+  });
+
+  test('buildAssessmentsExportCsv and buildCandidateResultsExportCsv serialize rows safely and neutralize formula injection', () => {
+    const assessCsv = buildAssessmentsExportCsv([
+      {
+        assessmentCode: 'A-1001',
+        name: '=SUM(A1)',
+        vacancy: 'Senior Engineer, React',
+        duration: 90,
+        passing: 70,
+        totalQ: 5,
+        invited: 1,
+        status: 'Active',
+      },
+    ]);
+    const assessRows = parseDelimitedText(assessCsv);
+    expect(assessRows).toHaveLength(2);
+    expect(assessRows[0]).toEqual([
+      'Code',
+      'Assessment Name',
+      'Linked Vacancy',
+      'Duration (min)',
+      'Passing Score (%)',
+      'Questions',
+      'Invited',
+      'Status',
+    ]);
+    expect(assessRows[1][0]).toBe('A-1001');
+    expect(assessRows[1][1]).toBe("'=SUM(A1)");
+    expect(assessRows[1][2]).toBe('Senior Engineer, React');
+
+    const resultsCsv = buildCandidateResultsExportCsv([
+      {
+        id: 'SUB-101',
+        name: 'Alex Rivera',
+        role: 'Frontend',
+        completedDate: 'Dec 23, 2026',
+        autoScore: 85,
+        manualStatus: 'Needs Grading',
+        finalScore: null,
+        recommendation: 'Pending',
+      },
+    ]);
+    const resultRows = parseDelimitedText(resultsCsv);
+    expect(resultRows[1]).toEqual([
+      'SUB-101',
+      'Alex Rivera',
+      'Frontend',
+      'Dec 23, 2026',
+      '85',
+      'Needs Grading',
+      'Pending',
+      'Pending',
+    ]);
+  });
+
+  test('downloadCsvFile creates a UTF-8 BOM Blob URL, clicks download link, and revokes object URL', () => {
+    const createObjectURL = jest.fn(() => 'blob:mock-csv');
+    const revokeObjectURL = jest.fn();
+    URL.createObjectURL = createObjectURL;
+    URL.revokeObjectURL = revokeObjectURL;
+    const clickSpy = jest.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+
+    downloadCsvFile('report.csv', 'Col1,Col2\r\n1,2');
+
+    expect(createObjectURL).toHaveBeenCalledTimes(1);
+    expect(clickSpy).toHaveBeenCalledTimes(1);
+    expect(revokeObjectURL).toHaveBeenCalledWith('blob:mock-csv');
+    clickSpy.mockRestore();
   });
 });

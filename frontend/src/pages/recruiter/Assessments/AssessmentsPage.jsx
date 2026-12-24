@@ -18,6 +18,9 @@ import {
 import {
   buildQuestionCsvTemplate,
   parseQuestionSpreadsheetFile,
+  downloadCsvFile,
+  buildAssessmentsExportCsv,
+  buildCandidateResultsExportCsv,
 } from '../../../utils/questionImportUtils';
 import {
   AlertCircle,
@@ -299,16 +302,7 @@ function ImportQuestionsModal({ isOpen, onClose, onImportSuccess }) {
   };
 
   const handleDownloadTemplate = () => {
-    const csv = buildQuestionCsvTemplate();
-    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.setAttribute('download', 'intellihire-questions-template.csv');
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-    URL.revokeObjectURL(url);
+    downloadCsvFile('intellihire-questions-template.csv', buildQuestionCsvTemplate());
   };
 
   const handleImportSubmit = async () => {
@@ -1215,6 +1209,18 @@ function AssessmentsTab() {
     }
   };
 
+  const handleExportAssessments = () => {
+    if (filtered.length === 0) {
+      setNotice('No assessments to export.');
+      setTimeout(() => setNotice(''), 3000);
+      return;
+    }
+    const csv = buildAssessmentsExportCsv(filtered);
+    downloadCsvFile('intellihire-assessments.csv', csv);
+    setNotice(`Exported ${filtered.length} assessment${filtered.length === 1 ? '' : 's'} to CSV.`);
+    setTimeout(() => setNotice(''), 4000);
+  };
+
   return (
     <div className="am-tab-panel">
       {/* ── Toolbar ── */}
@@ -1223,7 +1229,9 @@ function AssessmentsTab() {
           <Search size={16} />
           <input value={query} onChange={e => setQuery(e.target.value)} placeholder="Search assessments by name, vacancy, or status..." />
         </label>
-        <button className="am-btn am-btn--ghost"><Download size={15} /> Export</button>
+        <button type="button" className="am-btn am-btn--ghost" onClick={handleExportAssessments}>
+          <Download size={15} /> Export
+        </button>
         <button className="am-btn am-btn--primary" onClick={openWizard}><Plus size={16} /> Create New Assessment</button>
       </div>
 
@@ -2077,6 +2085,18 @@ function CandidateResultsTab() {
     }
   };
 
+  const handleExportResults = () => {
+    if (filtered.length === 0) {
+      setNotice('No candidate results to export.');
+      setTimeout(() => setNotice(''), 3000);
+      return;
+    }
+    const csv = buildCandidateResultsExportCsv(filtered);
+    downloadCsvFile('intellihire-candidate-results.csv', csv);
+    setNotice(`Exported ${filtered.length} candidate result${filtered.length === 1 ? '' : 's'} to CSV.`);
+    setTimeout(() => setNotice(''), 4000);
+  };
+
   return (
     <div className="am-tab-panel">
       {/* ── Analytics Cards ── */}
@@ -2098,7 +2118,9 @@ function CandidateResultsTab() {
           <Search size={16} />
           <input value={query} onChange={e => setQuery(e.target.value)} placeholder="Search candidates by name or role..." />
         </label>
-        <button className="am-btn am-btn--ghost"><Download size={15} /> Export Results</button>
+        <button type="button" className="am-btn am-btn--ghost" onClick={handleExportResults}>
+          <Download size={15} /> Export Results
+        </button>
         <button className="am-btn am-btn--ghost" onClick={loadSubmissions} disabled={loading}>
           <RefreshCw size={15} /> {loading ? 'Refreshing...' : 'Refresh'}
         </button>

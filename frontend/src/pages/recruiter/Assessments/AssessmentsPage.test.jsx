@@ -2,7 +2,7 @@ import React from 'react';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import AssessmentsPage from './AssessmentsPage';
 import { fetchQuestions, createQuestion } from '../../../api/questionApi';
-import { fetchAssessments } from '../../../api/assessmentApi';
+import { fetchAssessments, fetchAssessmentSubmissions } from '../../../api/assessmentApi';
 
 const mockNavigate = jest.fn();
 let mockLocationState = null;
@@ -185,5 +185,55 @@ describe('AssessmentsPage — Assessment Wizard Step 1 Validation & Notice', () 
     expect(await screen.findByText('Imported 2 questions into Question Bank.')).toBeInTheDocument();
     expect(screen.getByText('What is JSX?')).toBeInTheDocument();
     expect(screen.getByText('Write code to reverse an array in-place.')).toBeInTheDocument();
+  });
+
+  test('exports visible assessments CSV from Assessments tab and candidate results CSV from Candidate Results tab', async () => {
+    URL.createObjectURL = jest.fn(() => 'blob:test-export');
+    URL.revokeObjectURL = jest.fn();
+    const clickSpy = jest.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+
+    fetchAssessments.mockResolvedValue({
+      assessments: [
+        {
+          id: 'A-1001',
+          assessmentCode: 'A-1001',
+          name: 'Senior Software Engineer — React Assessment',
+          vacancy: 'Senior Software Engineer — React',
+          duration: 90,
+          passing: 70,
+          totalQ: 5,
+          invited: 1,
+          status: 'Active',
+        },
+      ],
+    });
+    fetchAssessmentSubmissions.mockResolvedValue({
+      submissions: [
+        {
+          id: 'SUB-101',
+          candidateName: 'Demo Candidate',
+          jobRole: 'React Developer',
+          submittedAt: '2026-12-23T10:00:00.000Z',
+          autoScore: 100,
+          status: 'Needs Grading',
+          finalScore: null,
+          recommendation: 'Pending',
+        },
+      ],
+    });
+
+    render(<AssessmentsPage defaultTab="assessments" />);
+    await screen.findByText('Senior Software Engineer — React Assessment');
+
+    fireEvent.click(screen.getByRole('button', { name: /^export$/i }));
+    expect(await screen.findByText('Exported 1 assessment to CSV.')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('tab', { name: /candidate results/i }));
+    await screen.findByText('Demo Candidate');
+
+    fireEvent.click(screen.getByRole('button', { name: /export results/i }));
+    expect(await screen.findByText('Exported 1 candidate result to CSV.')).toBeInTheDocument();
+    expect(clickSpy).toHaveBeenCalledTimes(2);
+    clickSpy.mockRestore();
   });
 });
