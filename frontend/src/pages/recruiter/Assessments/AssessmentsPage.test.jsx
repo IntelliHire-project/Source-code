@@ -1,7 +1,7 @@
 import React from 'react';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import AssessmentsPage from './AssessmentsPage';
-import { fetchQuestions } from '../../../api/questionApi';
+import { fetchQuestions, createQuestion } from '../../../api/questionApi';
 import { fetchAssessments } from '../../../api/assessmentApi';
 
 const mockNavigate = jest.fn();
@@ -100,5 +100,90 @@ describe('AssessmentsPage — Assessment Wizard Step 1 Validation & Notice', () 
     render(<AssessmentsPage defaultTab="question-bank" />);
 
     expect(await screen.findByText('Question added to Question Bank successfully.')).toBeInTheDocument();
+  });
+
+  test('opens Import CSV/Excel modal, previews parsed CSV rows, and creates questions in Question Bank', async () => {
+    fetchQuestions.mockResolvedValue({
+      questions: [
+        {
+          id: 'Q-1001',
+          questionCode: 'Q-1001',
+          title: 'Existing Question',
+          prompt: 'Existing prompt',
+          type: 'Short Answer',
+          difficulty: 'Easy',
+          points: 10,
+          evalMode: 'Manual',
+          section: 'Section 2: Technical Concepts',
+          skills: [],
+        },
+      ],
+    });
+    createQuestion
+      .mockResolvedValueOnce({
+        question: {
+          id: 'Q-1002',
+          questionCode: 'Q-1002',
+          title: 'What is JSX?',
+          prompt: 'What is JSX?',
+          type: 'Multiple Choice',
+          difficulty: 'Easy',
+          points: 10,
+          evalMode: 'Automatic',
+          section: 'Section 2: Technical Concepts',
+          skills: ['React'],
+          options: ['Syntax extension', 'Database'],
+          correctIndex: 0,
+        },
+      })
+      .mockResolvedValueOnce({
+        question: {
+          id: 'Q-1003',
+          questionCode: 'Q-1003',
+          title: 'Reverse Array',
+          prompt: 'Write code to reverse an array in-place.',
+          type: 'Coding',
+          difficulty: 'Medium',
+          points: 20,
+          evalMode: 'Manual',
+          section: 'Section 3: Coding & Problem Solving',
+          skills: ['Algorithms'],
+        },
+      });
+
+    render(<AssessmentsPage defaultTab="question-bank" />);
+    await screen.findByText('Existing prompt');
+
+    fireEvent.click(screen.getByRole('button', { name: /import csv\/excel/i }));
+    expect(screen.getByRole('dialog', { name: /import questions from csv or excel/i })).toBeInTheDocument();
+
+    const csvContent = [
+      'Prompt,Type,Section,Job Role,Difficulty,Points,Skills,Option A,Option B,Correct Answer',
+      'What is JSX?,MCQ,Section 2: Technical Concepts,Software Engineer,Easy,10,"React",Syntax extension,Database,A',
+      'Write code to reverse an array in-place.,Coding,Section 3: Coding & Problem Solving,Software Engineer,Medium,20,"Algorithms",,,',
+      ',Short Answer,,,,,,,,',
+    ].join('\n');
+
+    const mockFile = {
+      name: 'bank.csv',
+      size: csvContent.length,
+      text: async () => csvContent,
+    };
+
+    const fileInput = screen.getByTestId('question-import-file-input');
+    fireEvent.change(fileInput, { target: { files: [mockFile] } });
+
+    expect(await screen.findByText(/2 Ready to import/i)).toBeInTheDocument();
+    expect(screen.getByText(/1 Need fixes/i)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /import 2 questions/i }));
+
+    await waitFor(() => {
+      expect(createQuestion).toHaveBeenCalledTimes(2);
+    });
+
+    expect(await screen.findByText('Imported 2 questions into Question Bank.')).toBeInTheDocument();
+    expect(screen.getByText('What is JSX?')).toBeInTheDocument();
+    expect(screen.getByText('Write code to reverse an array in-place.')).toBeInTheDocument();
   });
 });
