@@ -1948,6 +1948,7 @@ function CandidateResultsTab() {
   const [comments, setComments] = useState({});
   const [recommendation, setRecommendation] = useState('');
   const [notice, setNotice] = useState('');
+  const [selectedCandidateIds, setSelectedCandidateIds] = useState([]);
 
   const normalizeSubmission = useCallback((sub, idx) => {
     const rawResponses = Array.isArray(sub.questionResults)
@@ -1999,7 +2000,10 @@ function CandidateResultsTab() {
       setLoading(true);
       const res = await fetchAssessmentSubmissions();
       const rawSubs = res?.submissions || res?.data?.submissions || [];
-      setCandidates(rawSubs.map(normalizeSubmission));
+      const mapped = rawSubs.map(normalizeSubmission);
+      setCandidates(mapped);
+      const validIds = new Set(mapped.map(item => item.id));
+      setSelectedCandidateIds(prev => prev.filter(id => validIds.has(id)));
     } catch (err) {
       console.error('Failed to load candidate submissions:', err);
       setNotice(err.response?.data?.message || 'Failed to load candidate submissions.');
@@ -2014,6 +2018,31 @@ function CandidateResultsTab() {
   }, [loadSubmissions]);
 
   const filtered = candidates.filter(c => `${c.name} ${c.role} ${c.assessmentTitle || ''}`.toLowerCase().includes(query.toLowerCase()));
+  const selectedIdSet = useMemo(() => new Set(selectedCandidateIds), [selectedCandidateIds]);
+  const visibleIds = filtered.map(c => c.id);
+  const allVisibleSelected = visibleIds.length > 0 && visibleIds.every(id => selectedIdSet.has(id));
+  const selectedCandidates = candidates.filter(c => selectedIdSet.has(c.id));
+
+  const toggleSelectCandidate = (candidateId) => {
+    setSelectedCandidateIds(prev =>
+      prev.includes(candidateId)
+        ? prev.filter(id => id !== candidateId)
+        : [...prev, candidateId]
+    );
+  };
+
+  const toggleSelectAllVisible = () => {
+    if (visibleIds.length === 0) return;
+    setSelectedCandidateIds(prev => {
+      const next = new Set(prev);
+      if (allVisibleSelected) {
+        visibleIds.forEach(id => next.delete(id));
+      } else {
+        visibleIds.forEach(id => next.add(id));
+      }
+      return Array.from(next);
+    });
+  };
 
   const totalInvited = candidates.length;
   const completed = candidates.filter(c => c.manualStatus === 'Graded' || c.autoScore != null).length;
@@ -2086,509 +2115,550 @@ function CandidateResultsTab() {
   };
 
   const handleExportResults = () => {
-    if (filtered.length === 0) {
-      setNotice('No candidate results to export.');
-      setTimeout(() => setNotice(''), 3000);
-      return;
-    }
-    const csv = buildCandidateResultsExportCsv(filtered);
-    downloadCsvFile('intellihire-candidate-results.csv', csv);
-    setNotice(`Exported ${filtered.length} candidate result${filtered.length === 1 ? '' : 's'} to CSV.`);
-    setTimeout(() => setNotice(''), 4000);
-  };
+      const exportTarget = selectedCandidates.length > 0 ? selectedCandidates : filtered;
+      if (exportTarget.length === 0) {
+        setNotice('No candidate results to export.');
+        setTimeout(() => setNotice(''), 3000);
+        return;
+      }
+      const csv = buildCandidateResultsExportCsv(exportTarget);
+      downloadCsvFile('intellihire-candidate-results.csv', csv);
+      const scopeLabel = selectedCandidates.length > 0 ? 'selected ' : '';
+      setNotice(`Exported ${exportTarget.length} ${scopeLabel}candidate result${exportTarget.length === 1 ? '' : 's'} to CSV.`);
+      setTimeout(() => setNotice(''), 4000);
+    };
 
-  return (
-    <div className="am-tab-panel">
-      {/* ── Analytics Cards ── */}
-      <div className="am-analytics-grid">
-        {STATS.map(({ label, value, icon: Icon, color }) => (
-          <div key={label} className={`am-stat-card am-stat-card--${color}`}>
-            <div className="am-stat-card__icon"><Icon size={20} /></div>
-            <div className="am-stat-card__body">
-              <strong>{value}</strong>
-              <span>{label}</span>
+    return (
+      <div className="am-tab-panel">
+        {/* ── Analytics Cards ── */}
+        <div className="am-analytics-grid">
+          {STATS.map(({ label, value, icon: Icon, color }) => (
+            <div key={label} className={`am-stat-card am-stat-card--${color}`}>
+              <div className="am-stat-card__icon"><Icon size={20} /></div>
+              <div className="am-stat-card__body">
+                <strong>{value}</strong>
+                <span>{label}</span>
+              </div>
             </div>
-          </div>
-        ))}
-      </div>
-
-      {/* ── Toolbar ── */}
-      <div className="am-toolbar">
-        <label className="am-search">
-          <Search size={16} />
-          <input value={query} onChange={e => setQuery(e.target.value)} placeholder="Search candidates by name or role..." />
-        </label>
-        <button type="button" className="am-btn am-btn--ghost" onClick={handleExportResults}>
-          <Download size={15} /> Export Results
-        </button>
-        <button className="am-btn am-btn--ghost" onClick={loadSubmissions} disabled={loading}>
-          <RefreshCw size={15} /> {loading ? 'Refreshing...' : 'Refresh'}
-        </button>
-      </div>
-
-      {notice && <div className="am-notice"><CheckCircle2 size={16} /> {notice}<button onClick={() => setNotice('')}><X size={14} /></button></div>}
-
-      {/* ── Submissions Table ── */}
-      <div className="am-table-wrap">
-        <table className="am-table">
-          <thead>
-            <tr>
-              <th style={{ width: '22%' }}>Candidate</th>
-              <th>Applied Role</th>
-              <th>Completed</th>
-              <th>Auto Score</th>
-              <th>Review Status</th>
-              <th>Final Score</th>
-              <th>Recommendation</th>
-              <th style={{ textAlign: 'center' }}>Action</th>
-            </tr>
-          </thead>
-          <tbody>
-            {filtered.map(c => (
-              <tr key={c.id}>
-                <td>
-                  <div className="am-candidate-cell">
-                    <div className="am-avatar">{c.initials}</div>
-                    <div>
-                      <strong>{c.name}</strong>
-                      <small>CV Rank #{c.cvMatchRank}</small>
-                    </div>
-                  </div>
-                </td>
-                <td><span className="am-role-pill">{c.role}</span></td>
-                <td><span className="am-a-meta" style={{ fontSize: '0.8rem' }}>{c.completedDate}</span></td>
-                <td><span className="am-score-chip">{c.autoScore != null ? `${c.autoScore}%` : '—'}</span></td>
-                <td>
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: '4px', alignItems: 'flex-start' }}>
-                    <span className={`am-review-status ${c.manualStatus === 'Graded' ? 'graded' : 'needs-grading'}`}>
-                      {c.manualStatus === 'Graded' ? <CheckCircle2 size={12} /> : <AlertCircle size={12} />}
-                      {c.manualStatus === 'Graded' ? 'Graded' : 'Pending Review'}
-                    </span>
-                    {c.responses.some(r => r.type === 'Coding') && (
-                      <span className="am-coding-flag-pill" title="Contains coding challenges requiring manual evaluation">
-                        <Code2 size={10} /> Coding Assessment
-                      </span>
-                    )}
-                  </div>
-                </td>
-                <td>
-                  {c.finalScore != null
-                    ? <span className={`am-final-score ${c.finalScore >= 70 ? 'pass' : 'fail'}`}>{c.finalScore}%</span>
-                    : <span style={{ color: 'var(--text-muted)' }}>—</span>
-                  }
-                </td>
-                <td><RecommendationBadge rec={c.recommendation} /></td>
-                <td style={{ textAlign: 'center' }}>
-                  <div style={{ display: 'flex', gap: '6px', justifyContent: 'center' }}>
-                    <button className="am-btn am-btn--review" onClick={() => openGrading(c)}>
-                      <Eye size={14} /> {c.manualStatus === 'Graded' ? 'Evaluate' : 'Review & Evaluate'}
-                    </button>
-                    <button
-                      className="am-btn am-btn--ghost"
-                      style={{ padding: '6px 10px', fontSize: '12px' }}
-                      onClick={() => navigate(`/recruiter/assessments/report/${c.id}`)}
-                      title="Open Full Candidate Evaluation Dossier"
-                    >
-                      Dossier
-                    </button>
-                  </div>
-                </td>
-              </tr>
-            ))}
-            {loading && (
-              <tr><td colSpan={8} className="am-table-empty">
-                <Loader2 size={28} className="spin" style={{ margin: '0 auto 8px' }} />
-                <span>Loading candidate submissions...</span>
-              </td></tr>
-            )}
-            {!loading && !filtered.length && (
-              <tr><td colSpan={8} className="am-table-empty">
-                <Users size={32} />
-                <strong>No candidates found</strong>
-                <span>Candidates will appear here once they submit their assessments.</span>
-              </td></tr>
-            )}
-          </tbody>
-        </table>
-      </div>
-      <div className="am-table-footer">
-        <span>Showing <strong>{filtered.length}</strong> of <strong>{candidates.length}</strong> submissions</span>
-        <div className="am-pagination">
-          <button disabled><ChevronLeft size={14} /> Previous</button>
-          <button className="active">1</button>
-          <button>Next <ChevronRight size={14} /></button>
+          ))}
         </div>
-      </div>
 
-      {/* ── Grading Drawer ── */}
-      {gradingCandidate && (
-        <div className="am-overlay" onMouseDown={e => e.target === e.currentTarget && setGradingCandidate(null)}>
-          <div className="am-grading-drawer">
-            {/* Left Panel */}
-            <aside className="am-grading-left">
-              <header className="am-grading-left__header">
-                <button className="am-icon-btn" onClick={() => setGradingCandidate(null)}><X size={18} /></button>
-                <span>Candidate Evaluation</span>
-              </header>
-              <div className="am-grading-profile">
-                <div className="am-avatar am-avatar--lg">{gradingCandidate.initials}</div>
-                <h3>{gradingCandidate.name}</h3>
-                <p className="am-role-pill" style={{ alignSelf: 'center' }}>{gradingCandidate.role}</p>
-              </div>
-              <div className="am-grading-stats">
-                <div className="am-grading-stat">
-                  <span>CV Match Rank</span>
-                  <strong>#{gradingCandidate.cvMatchRank}</strong>
-                </div>
-                <div className="am-grading-stat">
-                  <span>Auto-Graded Score</span>
-                  <strong className="am-score-chip">{gradingCandidate.autoScore}%</strong>
-                </div>
-                <div className="am-grading-stat">
-                  <span>Completed</span>
-                  <strong>{gradingCandidate.completedDate}</strong>
-                </div>
-                <div className="am-grading-stat">
-                  <span>Manual Review</span>
-                  <span className={`am-review-status ${gradingCandidate.manualStatus === 'Graded' ? 'graded' : 'needs-grading'}`}>
-                    {gradingCandidate.manualStatus}
-                  </span>
-                </div>
-              </div>
-              <div className="am-grading-rec">
-                <label className="am-form-label">Recommendation</label>
-                <div className="am-rec-selector">
-                  {['Shortlist', 'Pending', 'Reject'].map(r => (
-                    <button key={r} className={`am-rec-opt ${recommendation === r ? 'selected' : ''} ${r.toLowerCase()}`} onClick={() => setRecommendation(r)}>
-                      {r === 'Shortlist' && <Star size={14} />}
-                      {r === 'Pending' && <Clock size={14} />}
-                      {r === 'Reject' && <XCircle size={14} />}
-                      {r}
-                    </button>
-                  ))}
-                </div>
-              </div>
-            </aside>
+        {/* ── Toolbar ── */}
+        <div className="am-toolbar">
+          <label className="am-search">
+            <Search size={16} />
+            <input value={query} onChange={e => setQuery(e.target.value)} placeholder="Search candidates by name or role..." />
+          </label>
+            {selectedCandidates.length > 0 && (
+              <span className="am-selection-pill">
+                {selectedCandidates.length} selected
+                <button
+                  type="button"
+                  onClick={() => setSelectedCandidateIds([])}
+                  aria-label="Clear selected candidates"
+                  title="Clear selection"
+                >
+                  <X size={12} />
+                </button>
+              </span>
+            )}
+            <button
+              type="button"
+              className={`am-btn ${selectedCandidates.length > 0 ? 'am-btn--primary' : 'am-btn--ghost'}`}
+              onClick={handleExportResults}
+            >
+              <Download size={15} />{' '}
+              {selectedCandidates.length > 0
+                ? `Export Selected (${selectedCandidates.length})`
+                : 'Export Results'}
+            </button>
+            <button className="am-btn am-btn--ghost" onClick={loadSubmissions} disabled={loading}>
+              <RefreshCw size={15} /> {loading ? 'Refreshing...' : 'Refresh'}
+            </button>
+        </div>
 
-            {/* Right Panel */}
-            <main className="am-grading-right">
-              {/* Header with Title and Print/Export Dossier Action */}
-              <div className="am-grading-right__header">
-                <div>
-                  <h3 style={{ margin: 0, fontSize: '1.05rem', color: '#FFFFFF' }}>Response Review</h3>
-                  <span className="am-badge am-badge--neutral" style={{ marginTop: '4px' }}>
-                    {gradingCandidate.responses.length} questions
-                  </span>
-                </div>
+        {notice && <div className="am-notice"><CheckCircle2 size={16} /> {notice}<button onClick={() => setNotice('')}><X size={14} /></button></div>}
 
-                <div style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: '10px' }}>
-                  {gradingCandidate.manualStatus === 'Graded' ? (
-                    <button
-                      type="button"
-                      className="am-btn am-btn--print"
-                      onClick={() => window.print()}
-                      title="Print or Save Official Candidate Report as PDF"
-                    >
-                      <Printer size={15} /> Export PDF / Print Report
-                    </button>
-                  ) : (
-                    <button
-                      type="button"
-                      className="am-btn am-btn--print-locked"
-                      disabled
-                      title="Complete manual grading of all questions below and click 'Save Grades' to unlock official dossier printing"
-                    >
-                      <Lock size={14} /> Report Locked (Grade First)
-                    </button>
-                  )}
-                </div>
-              </div>
-
-              {/* Printable Dossier Header (Only renders on @media print) */}
-              <div className="am-print-header">
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', borderBottom: '2px solid #222', paddingBottom: '12px', marginBottom: '16px' }}>
-                  <div>
-                    <h2 style={{ margin: 0, fontSize: '20px', color: '#111827' }}>IntelliHire — Candidate Assessment Dossier</h2>
-                    <span style={{ fontSize: '12px', color: '#6b7280' }}>Confidential Technical Interviewer Dossier &amp; Submission Audit</span>
-                  </div>
-                  <div style={{ textAlign: 'right', fontSize: '12px', color: '#374151' }}>
-                    <div>Candidate: <strong>{gradingCandidate.name}</strong></div>
-                    <div>Applied Role: <strong>{gradingCandidate.role}</strong></div>
-                    <div>Final Score: <strong>{gradingCandidate.finalScore ?? gradingCandidate.autoScore}% ({gradingCandidate.manualStatus})</strong></div>
-                    <div>Completed: <strong>{gradingCandidate.completedDate}</strong></div>
-                  </div>
-                </div>
-              </div>
-
-              {/* Mandatory Review Alert Banner */}
-              {gradingCandidate.responses.some(r => r.type === 'Coding') && gradingCandidate.manualStatus !== 'Graded' && (
-                <div className="am-mandatory-alert-card">
-                  <div className="am-mandatory-alert-icon">
-                    <ShieldAlert size={18} />
-                  </div>
-                  <div className="am-mandatory-alert-body">
-                    <strong>Mandatory Technical Interviewer Review Required</strong>
-                    <p>This assessment contains hands-on programming challenges. Final scores, candidate ranking, and printable dossier export remain locked until all coding solutions are manually evaluated.</p>
-                  </div>
-                </div>
-              )}
-
-              <div className="am-responses">
-                {gradingCandidate.responses.map((r, idx) => (
-                  <div key={r.id} className="am-response-card">
-                    <div className="am-response-card__header">
-                      <span className="am-response-num">Q{idx + 1}</span>
-                      <TypeBadge type={r.type} />
-                      <span className="am-response-pts">{r.maxPoints} pts</span>
-                      {r.type === 'MCQ' && (
-                        <span className={`am-mcq-result ${r.correct ? 'correct' : 'incorrect'}`}>
-                          {r.correct ? <CheckCircle2 size={14} /> : <XCircle size={14} />}
-                          {r.correct ? `Correct (+${r.points} pts)` : `Incorrect (0 pts)`}
-                        </span>
-                      )}
-                    </div>
-                    <p className="am-response-question">{r.question}</p>
-                    <div className="am-response-answer">
-                      <label className="am-response-answer__label"><MessageSquare size={12} /> Candidate's Answer</label>
-                      {r.type === 'Coding' ? (
+        {/* ── Submissions Table ── */}
+        <div className="am-table-wrap">
+          <table className="am-table">
+            <thead>
+              <tr>
+                <th className="am-col-check">
+                  <input
+                    type="checkbox"
+                    className="am-checkbox"
+                    checked={allVisibleSelected}
+                    disabled={visibleIds.length === 0}
+                    onChange={toggleSelectAllVisible}
+                    aria-label="Select all candidates"
+                  />
+                </th>
+                <th style={{ width: '22%' }}>Candidate</th>
+                <th>Applied Role</th>
+                <th>Completed</th>
+                <th>Auto Score</th>
+                <th>Review Status</th>
+                <th>Final Score</th>
+                <th>Recommendation</th>
+                <th style={{ textAlign: 'center' }}>Action</th>
+              </tr>
+            </thead>
+            <tbody>
+              {filtered.map(c => (
+                  <tr key={c.id} className={selectedIdSet.has(c.id) ? 'is-selected' : ''}>
+                    <td className="am-col-check">
+                      <input
+                        type="checkbox"
+                        className="am-checkbox"
+                        checked={selectedIdSet.has(c.id)}
+                        onChange={() => toggleSelectCandidate(c.id)}
+                        aria-label={`Select ${c.name}`}
+                      />
+                    </td>
+                    <td>
+                      <div className="am-candidate-cell">
+                        <div className="am-avatar">{c.initials}</div>
                         <div>
-                          <div className="am-coding-meta-bar">
-                            <span className="am-code-lang-tag"><Braces size={11} /> JavaScript · Algorithm Challenge</span>
-                            <div className={`am-test-runner-pill ${r.answer.includes('Could not complete') ? 'failed' : 'passed'}`}>
-                              {r.answer.includes('Could not complete') ? <XCircle size={12} /> : <CheckCircle2 size={12} />}
-                              <span>{r.answer.includes('Could not complete') ? '0/4 Tests Passed (Incomplete Solution)' : '4/4 Automated Test Cases Passed'}</span>
-                              <small>({r.answer.includes('Could not complete') ? 'DNF' : '28ms · 16.4 MB'})</small>
-                            </div>
-                          </div>
-                          <pre className="am-code-block">{r.answer}</pre>
-                        </div>
-                      ) : (
-                        <p className="am-answer-text">{r.answer}</p>
-                      )}
-                    </div>
-                    {r.type !== 'MCQ' && (
-                      <div className="am-manual-grading">
-                        <div className="am-rubric">
-                          <label className="am-response-answer__label"><Eye size={12} /> Scoring Rubric & Benchmark</label>
-                          <p className="am-rubric-text">{r.rubric}</p>
-                        </div>
-
-                        {/* Interactive Coding Rubrics */}
-                        {r.type === 'Coding' && (
-                          <div className="am-coding-rubrics-card">
-                            <div className="am-coding-rubrics-title">
-                              <span>Technical Evaluation Criteria (1–5 Scale)</span>
-                            </div>
-                            <div className="am-coding-rubric-grid">
-                              <div className="am-rubric-metric">
-                                <span>Code Cleanliness</span>
-                                <div className="am-star-row">
-                                  {[1, 2, 3, 4, 5].map(star => (
-                                    <button
-                                      key={star}
-                                      type="button"
-                                      className={`am-star-btn ${(rubrics[r.id]?.cleanliness || 0) >= star ? 'active' : ''}`}
-                                      onClick={() => setRubrics(prev => ({
-                                        ...prev,
-                                        [r.id]: { ...(prev[r.id] || {}), cleanliness: star }
-                                      }))}
-                                    >
-                                      ★
-                                    </button>
-                                  ))}
-                                </div>
-                              </div>
-
-                              <div className="am-rubric-metric">
-                                <span>Optimization</span>
-                                <div className="am-star-row">
-                                  {[1, 2, 3, 4, 5].map(star => (
-                                    <button
-                                      key={star}
-                                      type="button"
-                                      className={`am-star-btn ${(rubrics[r.id]?.optimization || 0) >= star ? 'active' : ''}`}
-                                      onClick={() => setRubrics(prev => ({
-                                        ...prev,
-                                        [r.id]: { ...(prev[r.id] || {}), optimization: star }
-                                      }))}
-                                    >
-                                      ★
-                                    </button>
-                                  ))}
-                                </div>
-                              </div>
-
-                              <div className="am-rubric-metric">
-                                <span>Readability & Naming</span>
-                                <div className="am-star-row">
-                                  {[1, 2, 3, 4, 5].map(star => (
-                                    <button
-                                      key={star}
-                                      type="button"
-                                      className={`am-star-btn ${(rubrics[r.id]?.readability || 0) >= star ? 'active' : ''}`}
-                                      onClick={() => setRubrics(prev => ({
-                                        ...prev,
-                                        [r.id]: { ...(prev[r.id] || {}), readability: star }
-                                      }))}
-                                    >
-                                      ★
-                                    </button>
-                                  ))}
-                                </div>
-                              </div>
-
-                              <div className="am-rubric-metric">
-                                <span>Edge Cases</span>
-                                <div className="am-star-row">
-                                  {[1, 2, 3, 4, 5].map(star => (
-                                    <button
-                                      key={star}
-                                      type="button"
-                                      className={`am-star-btn ${(rubrics[r.id]?.architecture || 0) >= star ? 'active' : ''}`}
-                                      onClick={() => setRubrics(prev => ({
-                                        ...prev,
-                                        [r.id]: { ...(prev[r.id] || {}), architecture: star }
-                                      }))}
-                                    >
-                                      ★
-                                    </button>
-                                  ))}
-                                </div>
-                              </div>
-                            </div>
-                          </div>
-                        )}
-
-                        <div className="am-score-input-row">
-                          <label className="am-form-label">Score
-                            <div className="am-score-input-wrap">
-                              <input
-                                className="am-form-input am-score-input"
-                                type="number"
-                                min={0}
-                                max={r.maxPoints}
-                                value={manualScores[r.id] ?? ''}
-                                onChange={e => setManualScores({ ...manualScores, [r.id]: e.target.value })}
-                                placeholder="0"
-                              />
-                              <span className="am-score-max">/ {r.maxPoints} pts</span>
-                            </div>
-                          </label>
-                          <label className="am-form-label am-comment-label">Evaluator Comments & Feedback
-                            <textarea
-                              className="am-form-input am-form-textarea"
-                              value={comments[r.id] ?? ''}
-                              onChange={e => setComments({ ...comments, [r.id]: e.target.value })}
-                              placeholder="Add specific feedback or interview notes for this response..."
-                              rows={2}
-                            />
-                          </label>
+                          <strong>{c.name}</strong>
+                          <small>CV Rank #{c.cvMatchRank}</small>
                         </div>
                       </div>
-                    )}
-                  </div>
-                ))}
-
-                {/* Printable Interviewer Evaluation Scorecard */}
-                <div className="am-print-scorecard">
-                  <h4 style={{ margin: '0 0 10px 0', fontSize: '14px', color: '#111827' }}>
-                    ✍️ Technical Interviewer Evaluation Scorecard
-                  </h4>
-                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px', fontSize: '13px', color: '#374151' }}>
-                    <div>Code Cleanliness &amp; Style: [ &nbsp;&nbsp;&nbsp;&nbsp; ] / 10</div>
-                    <div>Algorithmic Optimization: [ &nbsp;&nbsp;&nbsp;&nbsp; ] / 10</div>
-                    <div>System Architecture Knowledge: [ &nbsp;&nbsp;&nbsp;&nbsp; ] / 10</div>
-                    <div>Technical Communication: [ &nbsp;&nbsp;&nbsp;&nbsp; ] / 10</div>
-                  </div>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '16px', paddingTop: '10px', borderTop: '1px solid #d1d5db', fontSize: '12px', color: '#374151' }}>
-                    <div>Interviewer Signature: _______________________</div>
-                    <div>Decision: [ &nbsp;] Strong Hire &nbsp;&nbsp; [ &nbsp;] Hire &nbsp;&nbsp; [ &nbsp;] Hold &nbsp;&nbsp; [ &nbsp;] Reject</div>
-                  </div>
-                </div>
-              </div>
-
-              {/* Bottom Footer Actions */}
-              <div className="am-grading-footer">
-                <button className="am-btn am-btn--ghost" onClick={() => setGradingCandidate(null)}>
-                  {gradingCandidate.manualStatus === 'Graded' ? 'Close' : 'Cancel'}
-                </button>
-
-                <button className="am-btn am-btn--primary" onClick={saveGrades}>
-                  <CheckCircle2 size={16} /> {gradingCandidate.manualStatus === 'Graded' ? 'Update Evaluation & Grades' : 'Finalize Review & Unlock Report'}
-                </button>
-              </div>
-            </main>
-          </div>
-        </div>
-      )}
-    </div>
-  );
-}
-
-/* ─────────────────────────────────────────────────────────────────
-   MAIN PAGE
-───────────────────────────────────────────────────────────────── */
-
-const TABS = [
-  { id: 'question-bank', label: 'Question Bank', icon: BookOpen },
-  { id: 'assessments', label: 'Assessments', icon: ClipboardList },
-  { id: 'candidate-results', label: 'Candidate Results', icon: BarChart3 },
-];
-
-function AssessmentsPage({ defaultTab = 'question-bank' }) {
-  const location = useLocation();
-  const [sidebarOpen, setSidebarOpen] = useState(false);
-  const [activeTab, setActiveTab] = useState(location.state?.tab || defaultTab);
-
-  return (
-    <div className="am-shell">
-      <RecruiterSidebar isOpen={sidebarOpen} onClose={() => setSidebarOpen(false)} activeItem="Assessments" />
-      <div className="am-shell__main">
-        <TopBar
-          user={{ name: 'Sarah Parker', role: 'Talent Acquisition Partner' }}
-          notificationsCount={3}
-          breadcrumbItems={[
-            { label: 'Recruiter Dashboard', path: '/recruiter/dashboard' },
-            { label: 'Assessment Management' },
-          ]}
-          searchPlaceholder="Search assessments..."
-          onHamburgerClick={() => setSidebarOpen(true)}
-        />
-        <div className="am-page">
-          {/* ── Page Header ── */}
-          <div className="am-page__header">
-            <div>
-              <h1 className="am-page__title">Assessment Management</h1>
-              <p className="am-page__subtitle">Build your question bank, configure assessment packages, and evaluate candidate responses all in one place.</p>
-            </div>
-          </div>
-
-          {/* ── Tab Navigation ── */}
-          <nav className="am-tab-nav" role="tablist" aria-label="Assessment sections">
-            {TABS.map(({ id, label, icon: Icon }) => (
-              <button
-                key={id}
-                role="tab"
-                aria-selected={activeTab === id}
-                className={`am-tab-btn ${activeTab === id ? 'active' : ''}`}
-                onClick={() => setActiveTab(id)}
-              >
-                <Icon size={16} />
-                {label}
-              </button>
+                    </td>
+                    <td><span className="am-role-pill">{c.role}</span></td>
+                    <td><span className="am-a-meta" style={{ fontSize: '0.8rem' }}>{c.completedDate}</span></td>
+                    <td><span className="am-score-chip">{c.autoScore != null ? `${c.autoScore}%` : '—'}</span></td>
+                    <td>
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: '4px', alignItems: 'flex-start' }}>
+                        <span className={`am-review-status ${c.manualStatus === 'Graded' ? 'graded' : 'needs-grading'}`}>
+                          {c.manualStatus === 'Graded' ? <CheckCircle2 size={12} /> : <AlertCircle size={12} />}
+                          {c.manualStatus === 'Graded' ? 'Graded' : 'Pending Review'}
+                        </span>
+                        {c.responses.some(r => r.type === 'Coding') && (
+                          <span className="am-coding-flag-pill" title="Contains coding challenges requiring manual evaluation">
+                            <Code2 size={10} /> Coding Assessment
+                          </span>
+                        )}
+                      </div>
+                    </td>
+                    <td>
+                      {c.finalScore != null
+                        ? <span className={`am-final-score ${c.finalScore >= 70 ? 'pass' : 'fail'}`}>{c.finalScore}%</span>
+                        : <span style={{ color: 'var(--text-muted)' }}>—</span>
+                      }
+                    </td>
+                    <td><RecommendationBadge rec={c.recommendation} /></td>
+                    <td style={{ textAlign: 'center' }}>
+                      <div style={{ display: 'flex', gap: '6px', justifyContent: 'center' }}>
+                        <button className="am-btn am-btn--review" onClick={() => openGrading(c)}>
+                          <Eye size={14} /> {c.manualStatus === 'Graded' ? 'Evaluate' : 'Review & Evaluate'}
+                        </button>
+                        <button
+                          className="am-btn am-btn--ghost"
+                          style={{ padding: '6px 10px', fontSize: '12px' }}
+                          onClick={() => navigate(`/recruiter/assessments/report/${c.id}`)}
+                          title="Open Full Candidate Evaluation Dossier"
+                        >
+                          Dossier
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
             ))}
-          </nav>
-
-          {/* ── Tab Panels ── */}
-          <div className="am-tab-content">
-            {activeTab === 'question-bank' && <QuestionBankTab />}
-            {activeTab === 'assessments' && <AssessmentsTab />}
-            {activeTab === 'candidate-results' && <CandidateResultsTab />}
-          </div>
-        </div>
+                  {loading && (
+                      <tr><td colSpan={9} className="am-table-empty">
+                        <Loader2 size={28} className="spin" style={{ margin: '0 auto 8px' }} />
+                        <span>Loading candidate submissions...</span>
+                      </td></tr>
+            )}
+                      {!loading && !filtered.length && (
+                          <tr><td colSpan={9} className="am-table-empty">
+                            <Users size={32} />
+                            <strong>No candidates found</strong>
+                            <span>Candidates will appear here once they submit their assessments.</span>
+                          </td></tr>
+            )}
+                        </tbody>
+                        </table>
       </div>
-    </div>
-  );
+                      <div className="am-table-footer">
+                        <span>Showing <strong>{filtered.length}</strong> of <strong>{candidates.length}</strong> submissions</span>
+                        <div className="am-pagination">
+                          <button disabled><ChevronLeft size={14} /> Previous</button>
+                          <button className="active">1</button>
+                          <button>Next <ChevronRight size={14} /></button>
+                        </div>
+                      </div>
+
+                      {/* ── Grading Drawer ── */}
+                      {gradingCandidate && (
+                        <div className="am-overlay" onMouseDown={e => e.target === e.currentTarget && setGradingCandidate(null)}>
+                          <div className="am-grading-drawer">
+                            {/* Left Panel */}
+                            <aside className="am-grading-left">
+                              <header className="am-grading-left__header">
+                                <button className="am-icon-btn" onClick={() => setGradingCandidate(null)}><X size={18} /></button>
+                                <span>Candidate Evaluation</span>
+                              </header>
+                              <div className="am-grading-profile">
+                                <div className="am-avatar am-avatar--lg">{gradingCandidate.initials}</div>
+                                <h3>{gradingCandidate.name}</h3>
+                                <p className="am-role-pill" style={{ alignSelf: 'center' }}>{gradingCandidate.role}</p>
+                              </div>
+                              <div className="am-grading-stats">
+                                <div className="am-grading-stat">
+                                  <span>CV Match Rank</span>
+                                  <strong>#{gradingCandidate.cvMatchRank}</strong>
+                                </div>
+                                <div className="am-grading-stat">
+                                  <span>Auto-Graded Score</span>
+                                  <strong className="am-score-chip">{gradingCandidate.autoScore}%</strong>
+                                </div>
+                                <div className="am-grading-stat">
+                                  <span>Completed</span>
+                                  <strong>{gradingCandidate.completedDate}</strong>
+                                </div>
+                                <div className="am-grading-stat">
+                                  <span>Manual Review</span>
+                                  <span className={`am-review-status ${gradingCandidate.manualStatus === 'Graded' ? 'graded' : 'needs-grading'}`}>
+                                    {gradingCandidate.manualStatus}
+                                  </span>
+                                </div>
+                              </div>
+                              <div className="am-grading-rec">
+                                <label className="am-form-label">Recommendation</label>
+                                <div className="am-rec-selector">
+                                  {['Shortlist', 'Pending', 'Reject'].map(r => (
+                                    <button key={r} className={`am-rec-opt ${recommendation === r ? 'selected' : ''} ${r.toLowerCase()}`} onClick={() => setRecommendation(r)}>
+                                      {r === 'Shortlist' && <Star size={14} />}
+                                      {r === 'Pending' && <Clock size={14} />}
+                                      {r === 'Reject' && <XCircle size={14} />}
+                                      {r}
+                                    </button>
+                                  ))}
+                                </div>
+                              </div>
+                            </aside>
+
+                            {/* Right Panel */}
+                            <main className="am-grading-right">
+                              {/* Header with Title and Print/Export Dossier Action */}
+                              <div className="am-grading-right__header">
+                                <div>
+                                  <h3 style={{ margin: 0, fontSize: '1.05rem', color: '#FFFFFF' }}>Response Review</h3>
+                                  <span className="am-badge am-badge--neutral" style={{ marginTop: '4px' }}>
+                                    {gradingCandidate.responses.length} questions
+                                  </span>
+                                </div>
+
+                                <div style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: '10px' }}>
+                                  {gradingCandidate.manualStatus === 'Graded' ? (
+                                    <button
+                                      type="button"
+                                      className="am-btn am-btn--print"
+                                      onClick={() => window.print()}
+                                      title="Print or Save Official Candidate Report as PDF"
+                                    >
+                                      <Printer size={15} /> Export PDF / Print Report
+                                    </button>
+                                  ) : (
+                                    <button
+                                      type="button"
+                                      className="am-btn am-btn--print-locked"
+                                      disabled
+                                      title="Complete manual grading of all questions below and click 'Save Grades' to unlock official dossier printing"
+                                    >
+                                      <Lock size={14} /> Report Locked (Grade First)
+                                    </button>
+                                  )}
+                                </div>
+                              </div>
+
+                              {/* Printable Dossier Header (Only renders on @media print) */}
+                              <div className="am-print-header">
+                                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', borderBottom: '2px solid #222', paddingBottom: '12px', marginBottom: '16px' }}>
+                                  <div>
+                                    <h2 style={{ margin: 0, fontSize: '20px', color: '#111827' }}>IntelliHire — Candidate Assessment Dossier</h2>
+                                    <span style={{ fontSize: '12px', color: '#6b7280' }}>Confidential Technical Interviewer Dossier &amp; Submission Audit</span>
+                                  </div>
+                                  <div style={{ textAlign: 'right', fontSize: '12px', color: '#374151' }}>
+                                    <div>Candidate: <strong>{gradingCandidate.name}</strong></div>
+                                    <div>Applied Role: <strong>{gradingCandidate.role}</strong></div>
+                                    <div>Final Score: <strong>{gradingCandidate.finalScore ?? gradingCandidate.autoScore}% ({gradingCandidate.manualStatus})</strong></div>
+                                    <div>Completed: <strong>{gradingCandidate.completedDate}</strong></div>
+                                  </div>
+                                </div>
+                              </div>
+
+                              {/* Mandatory Review Alert Banner */}
+                              {gradingCandidate.responses.some(r => r.type === 'Coding') && gradingCandidate.manualStatus !== 'Graded' && (
+                                <div className="am-mandatory-alert-card">
+                                  <div className="am-mandatory-alert-icon">
+                                    <ShieldAlert size={18} />
+                                  </div>
+                                  <div className="am-mandatory-alert-body">
+                                    <strong>Mandatory Technical Interviewer Review Required</strong>
+                                    <p>This assessment contains hands-on programming challenges. Final scores, candidate ranking, and printable dossier export remain locked until all coding solutions are manually evaluated.</p>
+                                  </div>
+                                </div>
+                              )}
+
+                              <div className="am-responses">
+                                {gradingCandidate.responses.map((r, idx) => (
+                                  <div key={r.id} className="am-response-card">
+                                    <div className="am-response-card__header">
+                                      <span className="am-response-num">Q{idx + 1}</span>
+                                      <TypeBadge type={r.type} />
+                                      <span className="am-response-pts">{r.maxPoints} pts</span>
+                                      {r.type === 'MCQ' && (
+                                        <span className={`am-mcq-result ${r.correct ? 'correct' : 'incorrect'}`}>
+                                          {r.correct ? <CheckCircle2 size={14} /> : <XCircle size={14} />}
+                                          {r.correct ? `Correct (+${r.points} pts)` : `Incorrect (0 pts)`}
+                                        </span>
+                                      )}
+                                    </div>
+                                    <p className="am-response-question">{r.question}</p>
+                                    <div className="am-response-answer">
+                                      <label className="am-response-answer__label"><MessageSquare size={12} /> Candidate's Answer</label>
+                                      {r.type === 'Coding' ? (
+                                        <div>
+                                          <div className="am-coding-meta-bar">
+                                            <span className="am-code-lang-tag"><Braces size={11} /> JavaScript · Algorithm Challenge</span>
+                                            <div className={`am-test-runner-pill ${r.answer.includes('Could not complete') ? 'failed' : 'passed'}`}>
+                                              {r.answer.includes('Could not complete') ? <XCircle size={12} /> : <CheckCircle2 size={12} />}
+                                              <span>{r.answer.includes('Could not complete') ? '0/4 Tests Passed (Incomplete Solution)' : '4/4 Automated Test Cases Passed'}</span>
+                                              <small>({r.answer.includes('Could not complete') ? 'DNF' : '28ms · 16.4 MB'})</small>
+                                            </div>
+                                          </div>
+                                          <pre className="am-code-block">{r.answer}</pre>
+                                        </div>
+                                      ) : (
+                                        <p className="am-answer-text">{r.answer}</p>
+                                      )}
+                                    </div>
+                                    {r.type !== 'MCQ' && (
+                                      <div className="am-manual-grading">
+                                        <div className="am-rubric">
+                                          <label className="am-response-answer__label"><Eye size={12} /> Scoring Rubric & Benchmark</label>
+                                          <p className="am-rubric-text">{r.rubric}</p>
+                                        </div>
+
+                                        {/* Interactive Coding Rubrics */}
+                                        {r.type === 'Coding' && (
+                                          <div className="am-coding-rubrics-card">
+                                            <div className="am-coding-rubrics-title">
+                                              <span>Technical Evaluation Criteria (1–5 Scale)</span>
+                                            </div>
+                                            <div className="am-coding-rubric-grid">
+                                              <div className="am-rubric-metric">
+                                                <span>Code Cleanliness</span>
+                                                <div className="am-star-row">
+                                                  {[1, 2, 3, 4, 5].map(star => (
+                                                    <button
+                                                      key={star}
+                                                      type="button"
+                                                      className={`am-star-btn ${(rubrics[r.id]?.cleanliness || 0) >= star ? 'active' : ''}`}
+                                                      onClick={() => setRubrics(prev => ({
+                                                        ...prev,
+                                                        [r.id]: { ...(prev[r.id] || {}), cleanliness: star }
+                                                      }))}
+                                                    >
+                                                      ★
+                                                    </button>
+                                                  ))}
+                                                </div>
+                                              </div>
+
+                                              <div className="am-rubric-metric">
+                                                <span>Optimization</span>
+                                                <div className="am-star-row">
+                                                  {[1, 2, 3, 4, 5].map(star => (
+                                                    <button
+                                                      key={star}
+                                                      type="button"
+                                                      className={`am-star-btn ${(rubrics[r.id]?.optimization || 0) >= star ? 'active' : ''}`}
+                                                      onClick={() => setRubrics(prev => ({
+                                                        ...prev,
+                                                        [r.id]: { ...(prev[r.id] || {}), optimization: star }
+                                                      }))}
+                                                    >
+                                                      ★
+                                                    </button>
+                                                  ))}
+                                                </div>
+                                              </div>
+
+                                              <div className="am-rubric-metric">
+                                                <span>Readability & Naming</span>
+                                                <div className="am-star-row">
+                                                  {[1, 2, 3, 4, 5].map(star => (
+                                                    <button
+                                                      key={star}
+                                                      type="button"
+                                                      className={`am-star-btn ${(rubrics[r.id]?.readability || 0) >= star ? 'active' : ''}`}
+                                                      onClick={() => setRubrics(prev => ({
+                                                        ...prev,
+                                                        [r.id]: { ...(prev[r.id] || {}), readability: star }
+                                                      }))}
+                                                    >
+                                                      ★
+                                                    </button>
+                                                  ))}
+                                                </div>
+                                              </div>
+
+                                              <div className="am-rubric-metric">
+                                                <span>Edge Cases</span>
+                                                <div className="am-star-row">
+                                                  {[1, 2, 3, 4, 5].map(star => (
+                                                    <button
+                                                      key={star}
+                                                      type="button"
+                                                      className={`am-star-btn ${(rubrics[r.id]?.architecture || 0) >= star ? 'active' : ''}`}
+                                                      onClick={() => setRubrics(prev => ({
+                                                        ...prev,
+                                                        [r.id]: { ...(prev[r.id] || {}), architecture: star }
+                                                      }))}
+                                                    >
+                                                      ★
+                                                    </button>
+                                                  ))}
+                                                </div>
+                                              </div>
+                                            </div>
+                                          </div>
+                                        )}
+
+                                        <div className="am-score-input-row">
+                                          <label className="am-form-label">Score
+                                            <div className="am-score-input-wrap">
+                                              <input
+                                                className="am-form-input am-score-input"
+                                                type="number"
+                                                min={0}
+                                                max={r.maxPoints}
+                                                value={manualScores[r.id] ?? ''}
+                                                onChange={e => setManualScores({ ...manualScores, [r.id]: e.target.value })}
+                                                placeholder="0"
+                                              />
+                                              <span className="am-score-max">/ {r.maxPoints} pts</span>
+                                            </div>
+                                          </label>
+                                          <label className="am-form-label am-comment-label">Evaluator Comments & Feedback
+                                            <textarea
+                                              className="am-form-input am-form-textarea"
+                                              value={comments[r.id] ?? ''}
+                                              onChange={e => setComments({ ...comments, [r.id]: e.target.value })}
+                                              placeholder="Add specific feedback or interview notes for this response..."
+                                              rows={2}
+                                            />
+                                          </label>
+                                        </div>
+                                      </div>
+                                    )}
+                                  </div>
+                                ))}
+
+                                {/* Printable Interviewer Evaluation Scorecard */}
+                                <div className="am-print-scorecard">
+                                  <h4 style={{ margin: '0 0 10px 0', fontSize: '14px', color: '#111827' }}>
+                                    ✍️ Technical Interviewer Evaluation Scorecard
+                                  </h4>
+                                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px', fontSize: '13px', color: '#374151' }}>
+                                    <div>Code Cleanliness &amp; Style: [ &nbsp;&nbsp;&nbsp;&nbsp; ] / 10</div>
+                                    <div>Algorithmic Optimization: [ &nbsp;&nbsp;&nbsp;&nbsp; ] / 10</div>
+                                    <div>System Architecture Knowledge: [ &nbsp;&nbsp;&nbsp;&nbsp; ] / 10</div>
+                                    <div>Technical Communication: [ &nbsp;&nbsp;&nbsp;&nbsp; ] / 10</div>
+                                  </div>
+                                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '16px', paddingTop: '10px', borderTop: '1px solid #d1d5db', fontSize: '12px', color: '#374151' }}>
+                                    <div>Interviewer Signature: _______________________</div>
+                                    <div>Decision: [ &nbsp;] Strong Hire &nbsp;&nbsp; [ &nbsp;] Hire &nbsp;&nbsp; [ &nbsp;] Hold &nbsp;&nbsp; [ &nbsp;] Reject</div>
+                                  </div>
+                                </div>
+                              </div>
+
+                              {/* Bottom Footer Actions */}
+                              <div className="am-grading-footer">
+                                <button className="am-btn am-btn--ghost" onClick={() => setGradingCandidate(null)}>
+                                  {gradingCandidate.manualStatus === 'Graded' ? 'Close' : 'Cancel'}
+                                </button>
+
+                                <button className="am-btn am-btn--primary" onClick={saveGrades}>
+                                  <CheckCircle2 size={16} /> {gradingCandidate.manualStatus === 'Graded' ? 'Update Evaluation & Grades' : 'Finalize Review & Unlock Report'}
+                                </button>
+                              </div>
+                            </main>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  );
 }
 
-export default AssessmentsPage;
+                  /* ─────────────────────────────────────────────────────────────────
+                     MAIN PAGE
+                  ───────────────────────────────────────────────────────────────── */
+
+                  const TABS = [
+                  {id: 'question-bank', label: 'Question Bank', icon: BookOpen },
+                  {id: 'assessments', label: 'Assessments', icon: ClipboardList },
+                  {id: 'candidate-results', label: 'Candidate Results', icon: BarChart3 },
+                  ];
+
+                  function AssessmentsPage({defaultTab = 'question-bank'}) {
+  const location = useLocation();
+                  const [sidebarOpen, setSidebarOpen] = useState(false);
+                  const [activeTab, setActiveTab] = useState(location.state?.tab || defaultTab);
+
+                  return (
+                  <div className="am-shell">
+                    <RecruiterSidebar isOpen={sidebarOpen} onClose={() => setSidebarOpen(false)} activeItem="Assessments" />
+                    <div className="am-shell__main">
+                      <TopBar
+                        user={{ name: 'Sarah Parker', role: 'Talent Acquisition Partner' }}
+                        notificationsCount={3}
+                        breadcrumbItems={[
+                          { label: 'Recruiter Dashboard', path: '/recruiter/dashboard' },
+                          { label: 'Assessment Management' },
+                        ]}
+                        searchPlaceholder="Search assessments..."
+                        onHamburgerClick={() => setSidebarOpen(true)}
+                      />
+                      <div className="am-page">
+                        {/* ── Page Header ── */}
+                        <div className="am-page__header">
+                          <div>
+                            <h1 className="am-page__title">Assessment Management</h1>
+                            <p className="am-page__subtitle">Build your question bank, configure assessment packages, and evaluate candidate responses all in one place.</p>
+                          </div>
+                        </div>
+
+                        {/* ── Tab Navigation ── */}
+                        <nav className="am-tab-nav" role="tablist" aria-label="Assessment sections">
+                          {TABS.map(({ id, label, icon: Icon }) => (
+                            <button
+                              key={id}
+                              role="tab"
+                              aria-selected={activeTab === id}
+                              className={`am-tab-btn ${activeTab === id ? 'active' : ''}`}
+                              onClick={() => setActiveTab(id)}
+                            >
+                              <Icon size={16} />
+                              {label}
+                            </button>
+                          ))}
+                        </nav>
+
+                        {/* ── Tab Panels ── */}
+                        <div className="am-tab-content">
+                          {activeTab === 'question-bank' && <QuestionBankTab />}
+                          {activeTab === 'assessments' && <AssessmentsTab />}
+                          {activeTab === 'candidate-results' && <CandidateResultsTab />}
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                  );
+}
+
+                  export default AssessmentsPage;

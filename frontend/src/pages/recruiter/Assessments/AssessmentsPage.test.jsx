@@ -236,4 +236,69 @@ describe('AssessmentsPage — Assessment Wizard Step 1 Validation & Notice', () 
     expect(clickSpy).toHaveBeenCalledTimes(2);
     clickSpy.mockRestore();
   });
+
+  test('allows selecting specific candidates in Candidate Results tab and exporting only selected rows', async () => {
+    const createObjectURL = jest.fn(() => 'blob:selected-export');
+    URL.createObjectURL = createObjectURL;
+    URL.revokeObjectURL = jest.fn();
+    const clickSpy = jest.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+
+    fetchAssessments.mockResolvedValue({ assessments: [] });
+    fetchAssessmentSubmissions.mockResolvedValue({
+      submissions: [
+        {
+          id: 'SUB-101',
+          candidateName: 'Hansi Upekka',
+          jobRole: 'React Developer',
+          submittedAt: '2026-12-23T10:00:00.000Z',
+          autoScore: 100,
+          status: 'Needs Grading',
+          finalScore: null,
+          recommendation: 'Pending',
+        },
+        {
+          id: 'SUB-102',
+          candidateName: 'Demo Candidate',
+          jobRole: 'React Developer',
+          submittedAt: '2026-12-03T10:00:00.000Z',
+          autoScore: 100,
+          status: 'Graded',
+          finalScore: 81,
+          recommendation: 'Shortlist',
+        },
+      ],
+    });
+
+    render(<AssessmentsPage defaultTab="assessments" />);
+    fireEvent.click(screen.getByRole('tab', { name: /candidate results/i }));
+    await screen.findByText('Hansi Upekka');
+
+    // Select only the first candidate
+    fireEvent.click(screen.getByRole('checkbox', { name: /select hansi upekka/i }));
+    expect(screen.getByText('1 selected')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /export selected \(1\)/i }));
+    expect(await screen.findByText('Exported 1 selected candidate result to CSV.')).toBeInTheDocument();
+    expect(clickSpy).toHaveBeenCalledTimes(1);
+
+    // Inspect Blob content to verify only Hansi was exported
+    const exportedBlob = createObjectURL.mock.calls[0][0];
+    const blobText = await new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result || ''));
+      reader.onerror = () => reject(new Error('Failed to read blob'));
+      reader.readAsText(exportedBlob);
+    });
+    expect(blobText).toContain('Hansi Upekka');
+    expect(blobText).not.toContain('Demo Candidate');
+
+    // Clear selection and use Select All header checkbox
+    fireEvent.click(screen.getByRole('button', { name: /clear selected candidates/i }));
+    expect(screen.getByRole('button', { name: /export results/i })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('checkbox', { name: /select all candidates/i }));
+    expect(screen.getByRole('button', { name: /export selected \(2\)/i })).toBeInTheDocument();
+
+    clickSpy.mockRestore();
+  });
 });

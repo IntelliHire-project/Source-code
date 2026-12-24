@@ -2336,3 +2336,46 @@
   padding: 0;
   font-size: 0.76rem;
 }
+
+/* ── Candidate Selection Checkboxes for CSV Export ── */
+.am-col-check {
+  width: 42px;
+  text-align: center !important;
+  padding-left: 14px !important;
+  padding-right: 6px !important;
+}
+
+.am-checkbox {
+  width: 16px;
+  height: 16px;
+  accent-color: #F0B90B;
+  cursor: pointer;
+  vertical-align: middle;
+}
+
+.am-table tbody tr.is-selected {
+  background: rgba(240, 185, 11, 0.07) !important;
+}
+
+.am-selection-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  border-radius: 999px;
+  border: 1px solid rgba(240, 185, 11, 0.35);
+  background: rgba(240, 185, 11, 0.12);
+  color: #fde68a;
+  font-size: 0.78rem;
+  font-weight: 600;
+}
+
+.am-selection-pill button {
+  border: none;
+  background: transparent;
+  color: inherit;
+  display: inline-flex;
+  align-items: center;
+  cursor: pointer;
+  padding: 0;
+}
