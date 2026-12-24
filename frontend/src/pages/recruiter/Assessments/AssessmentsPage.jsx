@@ -16,6 +16,13 @@ import {
   buildInvitePayload,
 } from '../../../utils/assessmentInviteUtils';
 import {
+  buildQuestionCsvTemplate,
+  parseQuestionSpreadsheetFile,
+  downloadCsvFile,
+  buildAssessmentsExportCsv,
+  buildCandidateResultsExportCsv,
+} from '../../../utils/questionImportUtils';
+import {
   AlertCircle,
   Award,
   BarChart3,
@@ -232,6 +239,301 @@ function ConfirmDeleteModal({
   );
 }
 
+function ImportQuestionsModal({ isOpen, onClose, onImportSuccess }) {
+  const fileInputRef = React.useRef(null);
+  const [dragActive, setDragActive] = useState(false);
+  const [fileName, setFileName] = useState('');
+  const [parsedRows, setParsedRows] = useState([]);
+  const [validCount, setValidCount] = useState(0);
+  const [invalidCount, setInvalidCount] = useState(0);
+  const [parseError, setParseError] = useState('');
+  const [parsing, setParsing] = useState(false);
+  const [importing, setImporting] = useState(false);
+  const [progress, setProgress] = useState({ done: 0, total: 0 });
+  const [importResult, setImportResult] = useState(null);
+
+  useEffect(() => {
+    if (!isOpen) {
+      setDragActive(false);
+      setFileName('');
+      setParsedRows([]);
+      setValidCount(0);
+      setInvalidCount(0);
+      setParseError('');
+      setParsing(false);
+      setImporting(false);
+      setProgress({ done: 0, total: 0 });
+      setImportResult(null);
+    }
+  }, [isOpen]);
+
+  if (!isOpen) return null;
+
+  const handleSelectedFile = async (file) => {
+    if (!file) return;
+    setParseError('');
+    setImportResult(null);
+    setParsing(true);
+    setFileName(file.name);
+
+    try {
+      const result = await parseQuestionSpreadsheetFile(file);
+      if (!result.parsedRows || result.parsedRows.length === 0) {
+        setParsedRows([]);
+        setValidCount(0);
+        setInvalidCount(0);
+        setParseError('No question rows found. Download the CSV template to check expected columns.');
+        return;
+      }
+      setParsedRows(result.parsedRows);
+      setValidCount(result.validCount);
+      setInvalidCount(result.invalidCount);
+    } catch (err) {
+      setParsedRows([]);
+      setValidCount(0);
+      setInvalidCount(0);
+      setParseError(err.message || 'Could not parse the selected file.');
+    } finally {
+      setParsing(false);
+      if (fileInputRef.current) {
+        fileInputRef.current.value = '';
+      }
+    }
+  };
+
+  const handleDownloadTemplate = () => {
+    downloadCsvFile('intellihire-questions-template.csv', buildQuestionCsvTemplate());
+  };
+
+  const handleImportSubmit = async () => {
+    const validRows = parsedRows.filter((row) => row.valid && row.payload);
+    if (validRows.length === 0 || importing) return;
+
+    setImporting(true);
+    setParseError('');
+    setImportResult(null);
+    setProgress({ done: 0, total: validRows.length });
+
+    const created = [];
+    const failedRows = [];
+
+    for (let i = 0; i < validRows.length; i += 1) {
+      const row = validRows[i];
+      try {
+        const res = await createQuestion(row.payload);
+        if (res?.question) {
+          created.push(res.question);
+        }
+      } catch (err) {
+        failedRows.push({
+          rowNumber: row.rowNumber,
+          snippet: row.preview.snippet,
+          message: err.response?.data?.message || err.message || 'Failed to save question.',
+        });
+      }
+      setProgress({ done: i + 1, total: validRows.length });
+    }
+
+    setImporting(false);
+    if (created.length > 0 && onImportSuccess) {
+      onImportSuccess(created, failedRows);
+    }
+
+    if (failedRows.length > 0) {
+      setImportResult({ importedCount: created.length, failedRows });
+    } else if (created.length === 0) {
+      setParseError('No questions could be imported. Please check your connection and try again.');
+    } else {
+      onClose();
+    }
+  };
+
+  return (
+    <div
+      className="am-overlay"
+      onMouseDown={(e) => e.target === e.currentTarget && !importing && onClose()}
+    >
+      <div className="am-modal am-modal--wide" role="dialog" aria-modal="true" aria-label="Import Questions from CSV or Excel">
+        <header className="am-modal__header">
+          <div>
+            <span className="am-modal__eyebrow">Question Bank · Bulk Import</span>
+            <h2>Import Questions (CSV / Excel)</h2>
+            <p>Upload a <code>.csv</code> or <code>.xlsx</code> sheet matching the Question Bank columns.</p>
+          </div>
+          <button
+            type="button"
+            className="am-drawer__close"
+            disabled={importing}
+            onClick={onClose}
+            aria-label="Close import modal"
+          >
+            <X size={20} />
+          </button>
+        </header>
+
+        <div className="am-modal__body">
+          <div className="am-import-toolbar">
+            <div className="am-import-columns-hint">
+              Columns: <strong>Prompt</strong>, <strong>Type</strong> (MCQ / Short Answer / Coding),{' '}
+              <strong>Section</strong>, <strong>Job Role</strong>, <strong>Difficulty</strong>,{' '}
+              <strong>Points</strong>, <strong>Skills</strong>, <strong>Option A–D</strong>,{' '}
+              <strong>Correct Answer</strong>
+            </div>
+            <button
+              type="button"
+              className="am-btn am-btn--ghost am-btn--sm"
+              onClick={handleDownloadTemplate}
+              disabled={importing}
+            >
+              <Download size={14} /> Download CSV Template
+            </button>
+          </div>
+
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept=".csv,.xlsx,.xls,.tsv,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+            style={{ display: 'none' }}
+            data-testid="question-import-file-input"
+            onChange={(e) => handleSelectedFile(e.target.files?.[0])}
+          />
+
+          <div
+            className={`am-import-dropzone ${dragActive ? 'is-drag' : ''}`}
+            onClick={() => !importing && fileInputRef.current?.click()}
+            onDragOver={(e) => {
+              e.preventDefault();
+              if (!importing) setDragActive(true);
+            }}
+            onDragLeave={() => setDragActive(false)}
+            onDrop={(e) => {
+              e.preventDefault();
+              setDragActive(false);
+              if (!importing && e.dataTransfer?.files?.[0]) {
+                handleSelectedFile(e.dataTransfer.files[0]);
+              }
+            }}
+          >
+            {parsing ? (
+              <Loader2 size={24} className="spin" />
+            ) : (
+              <Upload size={24} />
+            )}
+            <strong>
+              {fileName ? `Selected: ${fileName}` : 'Click to browse or drag and drop a .csv / .xlsx file'}
+            </strong>
+            <span>Supports Excel (.xlsx) workbooks and UTF-8 CSV files up to 10 MB</span>
+          </div>
+
+          {parseError && (
+            <div className="am-invite-banner am-invite-banner--error" role="alert">
+              <div className="am-invite-banner__lead">
+                <AlertCircle size={16} />
+                <span>{parseError}</span>
+              </div>
+            </div>
+          )}
+
+          {importResult && (
+            <div className="am-invite-banner am-invite-banner--warn" role="alert">
+              <div className="am-invite-banner__lead">
+                <AlertCircle size={16} />
+                <span>
+                  Imported {importResult.importedCount} question(s), but {importResult.failedRows.length} row(s) failed to save:
+                </span>
+              </div>
+              <ul className="am-import-error-list">
+                {importResult.failedRows.map((fail) => (
+                  <li key={fail.rowNumber}>
+                    Row {fail.rowNumber}: {fail.message}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+
+          {parsedRows.length > 0 && (
+            <div className="am-import-preview">
+              <div className="am-import-summary">
+                <span className="am-import-pill am-import-pill--valid">
+                  <CheckCircle2 size={14} /> {validCount} Ready to import
+                </span>
+                {invalidCount > 0 && (
+                  <span className="am-import-pill am-import-pill--invalid">
+                    <XCircle size={14} /> {invalidCount} Need fixes (skipped)
+                  </span>
+                )}
+              </div>
+
+              <div className="am-import-table-wrap">
+                <table className="am-import-table">
+                  <thead>
+                    <tr>
+                      <th>Row</th>
+                      <th>Question</th>
+                      <th>Type</th>
+                      <th>Points</th>
+                      <th>Status</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {parsedRows.map((row) => (
+                      <tr key={row.rowNumber} className={row.valid ? '' : 'is-invalid'}>
+                        <td>#{row.rowNumber}</td>
+                        <td className="am-import-snippet" title={row.preview.snippet}>
+                          {row.preview.snippet.length > 72
+                            ? `${row.preview.snippet.slice(0, 72)}…`
+                            : row.preview.snippet}
+                        </td>
+                        <td>{row.preview.type}</td>
+                        <td>{row.preview.points}</td>
+                        <td>
+                          {row.valid ? (
+                            <span className="am-import-status--valid">Ready</span>
+                          ) : (
+                            <span className="am-import-status--invalid">{row.errors[0]}</span>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+        </div>
+
+        <footer className="am-modal__footer">
+          <button
+            type="button"
+            className="am-btn am-btn--ghost"
+            disabled={importing}
+            onClick={onClose}
+          >
+            Cancel
+          </button>
+          <button
+            type="button"
+            className="am-btn am-btn--primary"
+            disabled={validCount === 0 || importing || parsing}
+            onClick={handleImportSubmit}
+          >
+            {importing ? (
+              <>
+                <Loader2 size={15} className="spin" /> Importing {progress.done}/{progress.total}...
+              </>
+            ) : (
+              <>
+                <Upload size={15} /> Import {validCount} Question{validCount === 1 ? '' : 's'}
+              </>
+            )}
+          </button>
+        </footer>
+      </div>
+    </div>
+  );
+}
+
 /* ─────────────────────────────────────────────────────────────────
    TAB 1 — QUESTION BANK
 ───────────────────────────────────────────────────────────────── */
@@ -253,6 +555,8 @@ function QuestionBankTab() {
   const [notice, setNotice] = useState('');
   const [questionToDelete, setQuestionToDelete] = useState(null);
   const [isDeleting, setIsDeleting] = useState(false);
+  const [importOpen, setImportOpen] = useState(false);
+  const [hasServerQuestions, setHasServerQuestions] = useState(false);
 
   const normalizeQuestion = (q) => ({
     id: q.id || q.questionCode,
@@ -280,12 +584,15 @@ function QuestionBankTab() {
       const data = await fetchQuestions();
       if (data && Array.isArray(data.questions) && data.questions.length > 0) {
         setQuestions(data.questions.map(normalizeQuestion));
+        setHasServerQuestions(true);
       } else {
         setQuestions(QUESTIONS);
+        setHasServerQuestions(false);
       }
     } catch (err) {
       console.warn('Backend questions API unavailable, showing fallback questions:', err.message);
       setQuestions(QUESTIONS);
+      setHasServerQuestions(false);
     } finally {
       setLoading(false);
     }
@@ -479,7 +786,9 @@ function QuestionBankTab() {
             </div>
           )}
         </div>
-        <button className="am-btn am-btn--ghost"><Upload size={15} /> Import CSV/Excel</button>
+        <button type="button" className="am-btn am-btn--ghost" onClick={() => setImportOpen(true)}>
+          <Upload size={15} /> Import CSV/Excel
+        </button>
         <button className="am-btn am-btn--primary" onClick={openCreate}><Plus size={16} /> Add New Question</button>
       </div>
 
@@ -629,6 +938,20 @@ function QuestionBankTab() {
         isDeleting={isDeleting}
         onConfirm={confirmDeleteQuestion}
         onClose={() => !isDeleting && setQuestionToDelete(null)}
+      />
+      <ImportQuestionsModal
+        isOpen={importOpen}
+        onClose={() => setImportOpen(false)}
+        onImportSuccess={(createdQuestions, failedRows) => {
+          const normalizedImported = createdQuestions.map(normalizeQuestion);
+          setQuestions((prev) => (hasServerQuestions ? [...normalizedImported, ...prev] : normalizedImported));
+          setHasServerQuestions(true);
+          if (failedRows.length === 0) {
+            setNotice(`Imported ${normalizedImported.length} question${normalizedImported.length === 1 ? '' : 's'} into Question Bank.`);
+          } else {
+            setNotice(`Imported ${normalizedImported.length} question(s); ${failedRows.length} failed.`);
+          }
+        }}
       />
     </div>
   );
@@ -886,6 +1209,18 @@ function AssessmentsTab() {
     }
   };
 
+  const handleExportAssessments = () => {
+    if (filtered.length === 0) {
+      setNotice('No assessments to export.');
+      setTimeout(() => setNotice(''), 3000);
+      return;
+    }
+    const csv = buildAssessmentsExportCsv(filtered);
+    downloadCsvFile('intellihire-assessments.csv', csv);
+    setNotice(`Exported ${filtered.length} assessment${filtered.length === 1 ? '' : 's'} to CSV.`);
+    setTimeout(() => setNotice(''), 4000);
+  };
+
   return (
     <div className="am-tab-panel">
       {/* ── Toolbar ── */}
@@ -894,7 +1229,9 @@ function AssessmentsTab() {
           <Search size={16} />
           <input value={query} onChange={e => setQuery(e.target.value)} placeholder="Search assessments by name, vacancy, or status..." />
         </label>
-        <button className="am-btn am-btn--ghost"><Download size={15} /> Export</button>
+        <button type="button" className="am-btn am-btn--ghost" onClick={handleExportAssessments}>
+          <Download size={15} /> Export
+        </button>
         <button className="am-btn am-btn--primary" onClick={openWizard}><Plus size={16} /> Create New Assessment</button>
       </div>
 
@@ -1042,7 +1379,7 @@ function AssessmentsTab() {
                           clearWizardError('customVacancy');
                         }}
                         placeholder="Type custom role or vacancy (e.g. Lead Mobile Developer)..."
-                      autoFocus
+                        autoFocus
                       />
                       {wizardErrors.customVacancy && (
                         <span className="am-field-error"><AlertCircle size={12} /> {wizardErrors.customVacancy}</span>
@@ -1050,1194 +1387,1278 @@ function AssessmentsTab() {
                     </label>
                   )}
 
-                      <div className="am-form-label" style={{ gridColumn: '1/-1' }}>
-                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '2px' }}>
-                          <label htmlFor="am-wizard-title">
-                            Assessment Title <span className="am-required">*</span>
-                          </label>
-                          <button
-                            type="button"
-                            className="am-auto-gen-btn"
-                            onClick={() => {
-                              const targetRole = form.vacancy === 'Other' ? customVacancy.trim() : form.vacancy;
-                              if (targetRole) {
-                                setForm(prev => ({ ...prev, title: `${targetRole} Assessment` }));
-                              } else {
-                                setForm(prev => ({ ...prev, title: 'Technical Assessment' }));
-                              }
-                              clearWizardError('title');
-                            }}
-                            title="Auto-generate title based on selected vacancy"
-                          >
-                            <Sparkles size={12} /> Auto-Generate Title
-                          </button>
-                        </div>
-                        <input
-                          id="am-wizard-title"
-                          className={`am-form-input ${wizardErrors.title ? 'is-error' : ''}`}
-                          value={form.title}
-                          onChange={e => {
-                            setForm({ ...form, title: e.target.value });
-                            clearWizardError('title');
-                          }}
-                          placeholder="e.g., Senior Software Engineer — React Assessment"
-                        />
-                        {wizardErrors.title && (
-                          <span className="am-field-error"><AlertCircle size={12} /> {wizardErrors.title}</span>
-                        )}
-                      </div>
-
-                            <label className="am-form-label">
-                              <span>Time Limit (minutes) <span className="am-required">*</span></span>
-                              <div className="am-stepper-wrap">
-                                <Clock3 size={15} className="am-stepper-icon" />
-                                <input
-                                  className={`am-form-input am-stepper-input ${wizardErrors.duration ? 'is-error' : ''}`}
-                                  type="number"
-                                  min={10}
-                                  max={300}
-                                  value={form.duration}
-                                  onChange={e => {
-                                    const raw = e.target.value;
-                                    setForm({ ...form, duration: raw === '' ? '' : Math.max(0, +raw) });
-                                    clearWizardError('duration');
-                                  }}
-                                />
-                                <div className="am-stepper-controls">
-                                  <button
-                                    type="button"
-                                    className="am-stepper-btn"
-                                    tabIndex={-1}
-                                    onClick={() => {
-                                      setForm(f => ({ ...f, duration: Math.min(300, Math.max(10, (Number(f.duration) || 0) + 5)) }));
-                                      clearWizardError('duration');
-                                    }}
-                                    aria-label="Increase time limit"
-                                  >
-                                    <ChevronUp size={12} />
-                                  </button>
-                                  <button
-                                    type="button"
-                                    className="am-stepper-btn"
-                                    tabIndex={-1}
-                                    onClick={() => {
-                                      setForm(f => ({ ...f, duration: Math.max(10, (Number(f.duration) || 10) - 5) }));
-                                      clearWizardError('duration');
-                                    }}
-                                    aria-label="Decrease time limit"
-                                  >
-                                    <ChevronDown size={12} />
-                                  </button>
-                                </div>
-                              </div>
-                              {wizardErrors.duration && (
-                                <span className="am-field-error"><AlertCircle size={12} /> {wizardErrors.duration}</span>
-                              )}
-                            </label>
-
-                            <label className="am-form-label">
-                              <span>Passing Threshold (%) <span className="am-required">*</span></span>
-                              <div className="am-stepper-wrap">
-                                <TrendingUp size={15} className="am-stepper-icon" />
-                                <input
-                                  className={`am-form-input am-stepper-input ${wizardErrors.passing ? 'is-error' : ''}`}
-                                  type="number"
-                                  min={1}
-                                  max={100}
-                                  value={form.passing}
-                                  onChange={e => {
-                                    const raw = e.target.value;
-                                    setForm({ ...form, passing: raw === '' ? '' : Math.max(0, Math.min(100, +raw)) });
-                                    clearWizardError('passing');
-                                  }}
-                                />
-                                <div className="am-stepper-controls">
-                                  <button
-                                    type="button"
-                                    className="am-stepper-btn"
-                                    tabIndex={-1}
-                                    onClick={() => {
-                                      setForm(f => ({ ...f, passing: Math.min(100, Math.max(1, (Number(f.passing) || 0) + 5)) }));
-                                      clearWizardError('passing');
-                                    }}
-                                    aria-label="Increase passing threshold"
-                                  >
-                                    <ChevronUp size={12} />
-                                  </button>
-                                  <button
-                                    type="button"
-                                    className="am-stepper-btn"
-                                    tabIndex={-1}
-                                    onClick={() => {
-                                      setForm(f => ({ ...f, passing: Math.max(1, (Number(f.passing) || 1) - 5) }));
-                                      clearWizardError('passing');
-                                    }}
-                                    aria-label="Decrease passing threshold"
-                                  >
-                                    <ChevronDown size={12} />
-                                  </button>
-                                </div>
-                              </div>
-                              {wizardErrors.passing && (
-                                <span className="am-field-error"><AlertCircle size={12} /> {wizardErrors.passing}</span>
-                              )}
-                            </label>
-                        </div>
-              )}
-
-                        {wizardStep === 2 && (
-                          <div>
-                            <div className="am-section-builder">
-                              <div className="am-section-builder__header">
-                                <strong>Assessment Sections</strong>
-                                <button className="am-link-btn" onClick={() => setForm({ ...form, sections: [...form.sections, { name: `Section ${form.sections.length + 1}`, duration: 15 }] })}><Plus size={13} /> Add Section</button>
-                              </div>
-                              {form.sections.map((sec, i) => (
-                                <div key={i} className="am-section-row">
-                                  <GripVertical size={16} className="am-grip" />
-                                  <input className="am-form-input" value={sec.name} onChange={e => setForm({ ...form, sections: form.sections.map((s, j) => j === i ? { ...s, name: e.target.value } : s) })} />
-                                  <input className="am-form-input am-section-duration" type="number" value={sec.duration} onChange={e => setForm({ ...form, sections: form.sections.map((s, j) => j === i ? { ...s, duration: +e.target.value } : s) })} />
-                                  <span className="am-section-min">min</span>
-                                  <button className="am-icon-btn danger" onClick={() => setForm({ ...form, sections: form.sections.filter((_, j) => j !== i) })}><Trash2 size={14} /></button>
-                                </div>
-                              ))}
-                            </div>
-
-                            <div className="am-qpicker-header">
-                              <div>
-                                <strong>Selected Questions ({selectedQs.length})</strong>
-                                <span className="am-badge am-badge--neutral">
-                                  {selectedQs.reduce((sum, q) => sum + (q.points || 0), 0)} Total Points
-                                </span>
-                              </div>
-                              <button className="am-btn am-btn--ghost" onClick={() => setPickerOpen(true)}><BookOpen size={15} /> Select from Question Bank</button>
-                            </div>
-
-                            {selectedQs.length > 0 ? (
-                              <div className="am-wizard-sec-groups">
-                                {['Section 1: General & Aptitude', 'Section 2: Technical Concepts', 'Section 3: Coding & Problem Solving'].map(secName => {
-                                  const secQs = selectedQs.filter(q => (q.section || 'Section 2: Technical Concepts') === secName);
-                                  if (!secQs.length) return null;
-                                  return (
-                                    <div key={secName} className="am-wizard-sec-group">
-                                      <div className="am-wizard-sec-head">
-                                        <span className="am-wizard-sec-title">{secName}</span>
-                                        <span className="am-badge am-badge--neutral">{secQs.length} Qs · {secQs.reduce((s, q) => s + (q.points || 0), 0)} pts</span>
-                                      </div>
-                                      <div className="am-selected-qs">
-                                        {secQs.map(q => (
-                                          <div key={q.id} className="am-selected-q">
-                                            <span className="am-q-id">{q.id}</span>
-                                            <span className="am-selected-q__text">{q.snippet.slice(0, 60)}…</span>
-                                            <TypeBadge type={q.type} />
-                                            <button className="am-icon-btn danger" onClick={() => setSelectedQs(selectedQs.filter(x => x.id !== q.id))}><X size={14} /></button>
-                                          </div>
-                                        ))}
-                                      </div>
-                                    </div>
-                                  );
-                                })}
-                              </div>
-                            ) : (
-                              <div className="am-qpicker-empty" onClick={() => setPickerOpen(true)}>
-                                <BookOpen size={28} />
-                                <strong>No questions selected</strong>
-                                <span>Click "Select from Question Bank" to add questions by section</span>
-                              </div>
-                            )}
-                          </div>
-                        )}
-
-                        {wizardStep === 3 && (
-                          <div className="am-rules-grid">
-                            <div className="am-rule-card">
-                              <div className="am-rule-card__icon"><Send size={20} /></div>
-                              <div className="am-rule-card__content">
-                                <strong>Auto-send to Shortlisted Candidates</strong>
-                                <small>Automatically send the assessment link to candidates shortlisted after CV screening</small>
-                              </div>
-                              <label className="am-toggle">
-                                <input type="checkbox" checked={form.autoSend} onChange={e => setForm({ ...form, autoSend: e.target.checked })} />
-                                <span />
-                              </label>
-                            </div>
-                            <div className="am-rule-card">
-                              <div className="am-rule-card__icon"><Shuffle size={20} /></div>
-                              <div className="am-rule-card__content">
-                                <strong>Randomize Question Order</strong>
-                                <small>Shuffle the order of questions for each candidate to prevent answer sharing</small>
-                              </div>
-                              <label className="am-toggle">
-                                <input type="checkbox" checked={form.randomize} onChange={e => setForm({ ...form, randomize: e.target.checked })} />
-                                <span />
-                              </label>
-                            </div>
-                            <div className="am-rule-card">
-                              <div className="am-rule-card__icon"><Lock size={20} /></div>
-                              <div className="am-rule-card__content">
-                                <strong>Block Copy-Paste</strong>
-                                <small>Prevent candidates from copy-pasting content into answer fields</small>
-                              </div>
-                              <label className="am-toggle">
-                                <input type="checkbox" checked={form.blockCopyPaste} onChange={e => setForm({ ...form, blockCopyPaste: e.target.checked })} />
-                                <span />
-                              </label>
-                            </div>
-                            <div className="am-rule-summary">
-                              <ShieldCheck size={18} />
-                              <span>Security settings applied to this assessment:</span>
-                              <ul>
-                                {form.autoSend && <li>Auto-send to shortlisted candidates</li>}
-                                {form.randomize && <li>Question order randomized</li>}
-                                {form.blockCopyPaste && <li>Copy-paste blocked</li>}
-                                {!form.autoSend && !form.randomize && !form.blockCopyPaste && <li style={{ color: 'var(--text-muted)' }}>No security rules enabled</li>}
-                              </ul>
-                            </div>
-                          </div>
-                        )}
-                      </div>
-
-                      <footer className="am-modal__footer">
-                          <button type="button" className="am-btn am-btn--ghost" onClick={() => wizardStep === 1 ? setWizardOpen(false) : setWizardStep(wizardStep - 1)}>
-                            {wizardStep === 1 ? 'Cancel' : <><ChevronLeft size={14} /> Back</>}
-                          </button>
-                          <div style={{ display: 'flex', gap: 10 }}>
-                            {wizardStep === 3 && <button type="button" className="am-btn am-btn--ghost" onClick={publishAssessment}>Save as Draft</button>}
-                            {wizardStep < 3
-                                  ? <button type="button" className="am-btn am-btn--primary" onClick={handleWizardNextStep}>Next Step <ChevronRight size={14} /></button>
-                                  : <button type="button" className="am-btn am-btn--primary" onClick={publishAssessment}><CheckCircle2 size={16} /> Publish Assessment</button>
-                            }
-                          </div>
-                      </footer>
-                    </div>
-                </div>
-              )}
-
-            {/* ── Question Picker Modal (Grouped by Section) ── */}
-            {pickerOpen && (
-              <div className="am-overlay" style={{ zIndex: 200 }} onMouseDown={e => e.target === e.currentTarget && setPickerOpen(false)}>
-                <div className="am-modal am-modal--picker">
-                  <header className="am-modal__header">
-                    <div>
-                      <h2>Select from Question Bank</h2>
-                      <p>Questions are organized by section. Add entire sections or individual items.</p>
-                    </div>
-                    <button className="am-drawer__close" onClick={() => setPickerOpen(false)}><X size={20} /></button>
-                  </header>
-                  <div className="am-modal__body am-picker-body">
-                    {['Section 1: General & Aptitude', 'Section 2: Technical Concepts', 'Section 3: Coding & Problem Solving'].map(secName => {
-                      const secQs = QUESTIONS.filter(q => (q.section || 'Section 2: Technical Concepts') === secName);
-                      const allInSecSelected = secQs.length > 0 && secQs.every(q => selectedQs.some(x => x.id === q.id));
-                      const countSelectedInSec = secQs.filter(q => selectedQs.some(x => x.id === q.id)).length;
-
-                      return (
-                        <div key={secName} className="am-picker-section-block">
-                          <div className="am-picker-section-header">
-                            <div className="am-picker-section-title">
-                              <strong>{secName}</strong>
-                              <span className="am-badge am-badge--neutral">{countSelectedInSec}/{secQs.length} selected</span>
-                            </div>
-                            <button
-                              type="button"
-                              className={`am-section-bulk-btn ${allInSecSelected ? 'is-selected' : ''}`}
-                              onClick={() => {
-                                if (allInSecSelected) {
-                                  const secIds = new Set(secQs.map(q => q.id));
-                                  setSelectedQs(selectedQs.filter(q => !secIds.has(q.id)));
-                                } else {
-                                  const existingIds = new Set(selectedQs.map(q => q.id));
-                                  const toAdd = secQs.filter(q => !existingIds.has(q.id));
-                                  setSelectedQs([...selectedQs, ...toAdd]);
-                                }
-                              }}
-                            >
-                              {allInSecSelected ? <><CheckCircle2 size={13} /> Remove All Section</> : <><Plus size={13} /> Add All in Section ({secQs.length})</>}
-                            </button>
-                          </div>
-
-                          <div className="am-picker-section-items">
-                            {secQs.map(q => {
-                              const isSelected = selectedQs.some(x => x.id === q.id);
-                              return (
-                                <label key={q.id} className={`am-picker-row ${isSelected ? 'selected' : ''}`}>
-                                  <input type="checkbox" checked={isSelected} onChange={e => {
-                                    if (e.target.checked) setSelectedQs([...selectedQs, q]);
-                                    else setSelectedQs(selectedQs.filter(x => x.id !== q.id));
-                                  }} />
-                                  <div className="am-picker-row__content">
-                                    <span className="am-q-id">{q.id}</span>
-                                    <p>{q.snippet.slice(0, 80)}…</p>
-                                    <div style={{ display: 'flex', gap: 6, marginTop: 4 }}>
-                                      <TypeBadge type={q.type} />
-                                      <DifficultyBadge level={q.difficulty} />
-                                      <span className="am-skill-pill">{q.role}</span>
-                                    </div>
-                                  </div>
-                                  <span className="am-preview-pts"><Award size={12} /> {q.points}pts</span>
-                                </label>
-                              );
-                            })}
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
-                  <footer className="am-modal__footer">
-                    <span className="am-picker-count">
-                      <strong>{selectedQs.length}</strong> questions selected ({selectedQs.reduce((s, q) => s + (q.points || 0), 0)} pts)
-                    </span>
-                    <button className="am-btn am-btn--primary" onClick={() => setPickerOpen(false)}><CheckCircle2 size={16} /> Done</button>
-                  </footer>
-                </div>
-              </div>
-            )}
-            <ConfirmDeleteModal
-              isOpen={Boolean(assessmentToDelete)}
-              title="Delete Assessment"
-              subtitle="Are you sure you want to delete this assessment package?"
-              itemName={assessmentToDelete?.name}
-              itemCode={assessmentToDelete?.id}
-              onConfirm={async () => {
-                if (!assessmentToDelete) return;
-                try {
-                  const targetId = assessmentToDelete.numericId || assessmentToDelete.id;
-                  await deleteAssessment(targetId);
-                  setAssessments((prev) => prev.filter((x) => x.id !== assessmentToDelete.id));
-                  setNotice("Assessment deleted successfully.");
-                } catch (err) {
-                  console.error("Failed to delete assessment:", err);
-                  setNotice(err.response?.data?.message || "Failed to delete assessment.");
-                } finally {
-                  setTimeout(() => setNotice(""), 3000);
-                  setAssessmentToDelete(null);
-                }
-              }}
-              onClose={() => setAssessmentToDelete(null)}
-            />
-
-            {inviteTarget && (
-              <div
-                className="am-overlay am-overlay--center"
-                onMouseDown={(e) => e.target === e.currentTarget && closeInviteModal()}
-              >
-                <div className="am-modal" role="dialog" aria-modal="true" aria-labelledby="am-invite-modal-title">
-                  <header className="am-modal__header">
-                    <div>
-                      <span className="am-modal__eyebrow">
-                        {inviteTarget.id} · {inviteTarget.status}
-                      </span>
-                      <h2 id="am-invite-modal-title">Send Assessment Invite</h2>
-                      <p>{inviteTarget.name || inviteTarget.title}</p>
-                    </div>
-                    <button type="button" className="am-drawer__close" onClick={closeInviteModal} aria-label="Close invite modal">
-                      <X size={20} />
-                    </button>
-                  </header>
-
-                  <form onSubmit={handleSendQuickInvite}>
-                    <div className="am-modal__body">
-                      {!canSendTargetInvite && (
-                        <div className="am-invite-banner am-invite-banner--warn" role="alert">
-                          <div className="am-invite-banner__row">
-                            <div className="am-invite-banner__lead">
-                              <AlertCircle size={16} />
-                              <span>
-                                {isInviteTargetDraft
-                                  ? 'Draft assessments cannot send invitations until published.'
-                                  : 'Archived assessments cannot send invitations.'}
-                              </span>
-                            </div>
-                            {isInviteTargetDraft && (
-                              <button
-                                type="button"
-                                className="am-btn am-btn--primary"
-                                disabled={publishingTarget}
-                                onClick={handlePublishInviteTarget}
-                              >
-                                {publishingTarget ? 'Publishing...' : 'Publish Assessment'}
-                              </button>
-                            )}
-                          </div>
-                        </div>
-                      )}
-
-                      {inviteModalError && (
-                        <div className="am-invite-banner am-invite-banner--error" role="alert">
-                          <div className="am-invite-banner__lead">
-                            <AlertCircle size={16} />
-                            <span>{inviteModalError}</span>
-                          </div>
-                        </div>
-                      )}
-
-                      {inviteModalResult && (
-                        <div className="am-invite-banner am-invite-banner--success" role="status">
-                          <span>
-                            {inviteModalResult.sentCount > 0
-                              ? `Sent ${inviteModalResult.sentCount} invitation${inviteModalResult.sentCount === 1 ? '' : 's'}.`
-                              : inviteModalResult.skippedCount > 0
-                                ? `Marked ${inviteModalResult.skippedCount} candidate${inviteModalResult.skippedCount === 1 ? '' : 's'} as skipped.`
-                                : inviteModalResult.message}
-                          </span>
-                          {(inviteModalResult.invitation?.devInviteUrl || inviteModalResult.sent?.[0]?.devInviteUrl) && (
-                            <div className="am-invite-link-box">
-                              <span>
-                                {inviteModalResult.invitation?.devInviteUrl || inviteModalResult.sent[0].devInviteUrl}
-                              </span>
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  const url =
-                                    inviteModalResult.invitation?.devInviteUrl ||
-                                    inviteModalResult.sent[0].devInviteUrl;
-                                  copyToClipboard(url);
-                                  setInviteLinkCopied(true);
-                                  setTimeout(() => setInviteLinkCopied(false), 2500);
-                                }}
-                              >
-                                <Copy size={12} /> {inviteLinkCopied ? 'Copied!' : 'Copy'}
-                              </button>
-                            </div>
-                          )}
-                          {Array.isArray(inviteModalResult.failed) && inviteModalResult.failed.length > 0 && (
-                            <ul style={{ margin: 0, paddingLeft: 16, color: '#fca5a5', fontSize: '0.75rem' }}>
-                              {inviteModalResult.failed.map((fail) => (
-                                <li key={fail.email}>
-                                  {fail.email}: {fail.message}
-                                </li>
-                              ))}
-                            </ul>
-                          )}
-                        </div>
-                      )}
-
-                      <div className="am-form-grid am-form-grid--wide">
-                        <label className="am-form-label" style={{ gridColumn: '1 / -1' }}>
-                          Candidate Email(s) *
-                          <textarea
-                            className="am-form-input"
-                            rows={2}
-                            style={{ minHeight: 72, paddingTop: 10 }}
-                            placeholder="alex@example.com or comma/newline-separated emails"
-                            value={inviteEmails}
-                            onChange={(e) => {
-                              setInviteEmails(e.target.value);
-                              if (inviteModalError) setInviteModalError('');
-                            }}
-                          />
-                        </label>
-
-                        {parsedInviteEmails.length <= 1 && (
-                          <label className="am-form-label" style={{ gridColumn: '1 / -1' }}>
-                            Candidate Name (Optional)
-                            <input
-                              className="am-form-input"
-                              type="text"
-                              placeholder="e.g. Alex Rivera"
-                              value={inviteName}
-                              onChange={(e) => setInviteName(e.target.value)}
-                            />
-                          </label>
-                        )}
-
-                        <label className="am-form-label">
-                          Delivery Mode
-                          <select
-                            className="am-form-input"
-                            value={inviteMode}
-                            onChange={(e) => setInviteMode(e.target.value)}
-                          >
-                            <option value="Optional">Optional</option>
-                            <option value="Mandatory">Mandatory</option>
-                            <option value="Skip">Skip</option>
-                          </select>
-                        </label>
-
-                        <label className="am-form-label">
-                          Link Expiration
-                          <select
-                            className="am-form-input"
-                            value={inviteExpiryHours}
-                            onChange={(e) => setInviteExpiryHours(Number(e.target.value))}
-                          >
-                            <option value={24}>24 hours</option>
-                            <option value={48}>48 hours</option>
-                            <option value={72}>72 hours</option>
-                            <option value={168}>7 days</option>
-                          </select>
-                        </label>
-                      </div>
-                    </div>
-
-                    <footer className="am-modal__footer">
-                      <button type="button" className="am-btn am-btn--ghost" onClick={closeInviteModal}>
-                        Close
-                      </button>
+                  <div className="am-form-label" style={{ gridColumn: '1/-1' }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '2px' }}>
+                      <label htmlFor="am-wizard-title">
+                        Assessment Title <span className="am-required">*</span>
+                      </label>
                       <button
-                        type="submit"
-                        className="am-btn am-btn--primary"
-                        disabled={!canSendTargetInvite || sendingInvite}
+                        type="button"
+                        className="am-auto-gen-btn"
+                        onClick={() => {
+                          const targetRole = form.vacancy === 'Other' ? customVacancy.trim() : form.vacancy;
+                          if (targetRole) {
+                            setForm(prev => ({ ...prev, title: `${targetRole} Assessment` }));
+                          } else {
+                            setForm(prev => ({ ...prev, title: 'Technical Assessment' }));
+                          }
+                          clearWizardError('title');
+                        }}
+                        title="Auto-generate title based on selected vacancy"
                       >
-                        {sendingInvite ? <Loader2 size={15} className="spin" /> : <Send size={15} />}
-                        {sendingInvite
-                          ? 'Sending...'
-                          : inviteMode === 'Skip'
-                            ? 'Skip Candidate(s)'
-                            : parsedInviteEmails.length > 1
-                              ? `Send ${parsedInviteEmails.length} Invites`
-                              : 'Send Invite'}
+                        <Sparkles size={12} /> Auto-Generate Title
                       </button>
-                    </footer>
-                  </form>
+                    </div>
+                    <input
+                      id="am-wizard-title"
+                      className={`am-form-input ${wizardErrors.title ? 'is-error' : ''}`}
+                      value={form.title}
+                      onChange={e => {
+                        setForm({ ...form, title: e.target.value });
+                        clearWizardError('title');
+                      }}
+                      placeholder="e.g., Senior Software Engineer — React Assessment"
+                    />
+                    {wizardErrors.title && (
+                      <span className="am-field-error"><AlertCircle size={12} /> {wizardErrors.title}</span>
+                    )}
+                  </div>
+
+                  <label className="am-form-label">
+                    <span>Time Limit (minutes) <span className="am-required">*</span></span>
+                    <div className="am-stepper-wrap">
+                      <Clock3 size={15} className="am-stepper-icon" />
+                      <input
+                        className={`am-form-input am-stepper-input ${wizardErrors.duration ? 'is-error' : ''}`}
+                        type="number"
+                        min={10}
+                        max={300}
+                        value={form.duration}
+                        onChange={e => {
+                          const raw = e.target.value;
+                          setForm({ ...form, duration: raw === '' ? '' : Math.max(0, +raw) });
+                          clearWizardError('duration');
+                        }}
+                      />
+                      <div className="am-stepper-controls">
+                        <button
+                          type="button"
+                          className="am-stepper-btn"
+                          tabIndex={-1}
+                          onClick={() => {
+                            setForm(f => ({ ...f, duration: Math.min(300, Math.max(10, (Number(f.duration) || 0) + 5)) }));
+                            clearWizardError('duration');
+                          }}
+                          aria-label="Increase time limit"
+                        >
+                          <ChevronUp size={12} />
+                        </button>
+                        <button
+                          type="button"
+                          className="am-stepper-btn"
+                          tabIndex={-1}
+                          onClick={() => {
+                            setForm(f => ({ ...f, duration: Math.max(10, (Number(f.duration) || 10) - 5) }));
+                            clearWizardError('duration');
+                          }}
+                          aria-label="Decrease time limit"
+                        >
+                          <ChevronDown size={12} />
+                        </button>
+                      </div>
+                    </div>
+                    {wizardErrors.duration && (
+                      <span className="am-field-error"><AlertCircle size={12} /> {wizardErrors.duration}</span>
+                    )}
+                  </label>
+
+                  <label className="am-form-label">
+                    <span>Passing Threshold (%) <span className="am-required">*</span></span>
+                    <div className="am-stepper-wrap">
+                      <TrendingUp size={15} className="am-stepper-icon" />
+                      <input
+                        className={`am-form-input am-stepper-input ${wizardErrors.passing ? 'is-error' : ''}`}
+                        type="number"
+                        min={1}
+                        max={100}
+                        value={form.passing}
+                        onChange={e => {
+                          const raw = e.target.value;
+                          setForm({ ...form, passing: raw === '' ? '' : Math.max(0, Math.min(100, +raw)) });
+                          clearWizardError('passing');
+                        }}
+                      />
+                      <div className="am-stepper-controls">
+                        <button
+                          type="button"
+                          className="am-stepper-btn"
+                          tabIndex={-1}
+                          onClick={() => {
+                            setForm(f => ({ ...f, passing: Math.min(100, Math.max(1, (Number(f.passing) || 0) + 5)) }));
+                            clearWizardError('passing');
+                          }}
+                          aria-label="Increase passing threshold"
+                        >
+                          <ChevronUp size={12} />
+                        </button>
+                        <button
+                          type="button"
+                          className="am-stepper-btn"
+                          tabIndex={-1}
+                          onClick={() => {
+                            setForm(f => ({ ...f, passing: Math.max(1, (Number(f.passing) || 1) - 5) }));
+                            clearWizardError('passing');
+                          }}
+                          aria-label="Decrease passing threshold"
+                        >
+                          <ChevronDown size={12} />
+                        </button>
+                      </div>
+                    </div>
+                    {wizardErrors.passing && (
+                      <span className="am-field-error"><AlertCircle size={12} /> {wizardErrors.passing}</span>
+                    )}
+                  </label>
+                </div>
+              )}
+
+              {wizardStep === 2 && (
+                <div>
+                  <div className="am-section-builder">
+                    <div className="am-section-builder__header">
+                      <strong>Assessment Sections</strong>
+                      <button className="am-link-btn" onClick={() => setForm({ ...form, sections: [...form.sections, { name: `Section ${form.sections.length + 1}`, duration: 15 }] })}><Plus size={13} /> Add Section</button>
+                    </div>
+                    {form.sections.map((sec, i) => (
+                      <div key={i} className="am-section-row">
+                        <GripVertical size={16} className="am-grip" />
+                        <input className="am-form-input" value={sec.name} onChange={e => setForm({ ...form, sections: form.sections.map((s, j) => j === i ? { ...s, name: e.target.value } : s) })} />
+                        <input className="am-form-input am-section-duration" type="number" value={sec.duration} onChange={e => setForm({ ...form, sections: form.sections.map((s, j) => j === i ? { ...s, duration: +e.target.value } : s) })} />
+                        <span className="am-section-min">min</span>
+                        <button className="am-icon-btn danger" onClick={() => setForm({ ...form, sections: form.sections.filter((_, j) => j !== i) })}><Trash2 size={14} /></button>
+                      </div>
+                    ))}
+                  </div>
+
+                  <div className="am-qpicker-header">
+                    <div>
+                      <strong>Selected Questions ({selectedQs.length})</strong>
+                      <span className="am-badge am-badge--neutral">
+                        {selectedQs.reduce((sum, q) => sum + (q.points || 0), 0)} Total Points
+                      </span>
+                    </div>
+                    <button className="am-btn am-btn--ghost" onClick={() => setPickerOpen(true)}><BookOpen size={15} /> Select from Question Bank</button>
+                  </div>
+
+                  {selectedQs.length > 0 ? (
+                    <div className="am-wizard-sec-groups">
+                      {['Section 1: General & Aptitude', 'Section 2: Technical Concepts', 'Section 3: Coding & Problem Solving'].map(secName => {
+                        const secQs = selectedQs.filter(q => (q.section || 'Section 2: Technical Concepts') === secName);
+                        if (!secQs.length) return null;
+                        return (
+                          <div key={secName} className="am-wizard-sec-group">
+                            <div className="am-wizard-sec-head">
+                              <span className="am-wizard-sec-title">{secName}</span>
+                              <span className="am-badge am-badge--neutral">{secQs.length} Qs · {secQs.reduce((s, q) => s + (q.points || 0), 0)} pts</span>
+                            </div>
+                            <div className="am-selected-qs">
+                              {secQs.map(q => (
+                                <div key={q.id} className="am-selected-q">
+                                  <span className="am-q-id">{q.id}</span>
+                                  <span className="am-selected-q__text">{q.snippet.slice(0, 60)}…</span>
+                                  <TypeBadge type={q.type} />
+                                  <button className="am-icon-btn danger" onClick={() => setSelectedQs(selectedQs.filter(x => x.id !== q.id))}><X size={14} /></button>
+                                </div>
+                              ))}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  ) : (
+                    <div className="am-qpicker-empty" onClick={() => setPickerOpen(true)}>
+                      <BookOpen size={28} />
+                      <strong>No questions selected</strong>
+                      <span>Click "Select from Question Bank" to add questions by section</span>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {wizardStep === 3 && (
+                <div className="am-rules-grid">
+                  <div className="am-rule-card">
+                    <div className="am-rule-card__icon"><Send size={20} /></div>
+                    <div className="am-rule-card__content">
+                      <strong>Auto-send to Shortlisted Candidates</strong>
+                      <small>Automatically send the assessment link to candidates shortlisted after CV screening</small>
+                    </div>
+                    <label className="am-toggle">
+                      <input type="checkbox" checked={form.autoSend} onChange={e => setForm({ ...form, autoSend: e.target.checked })} />
+                      <span />
+                    </label>
+                  </div>
+                  <div className="am-rule-card">
+                    <div className="am-rule-card__icon"><Shuffle size={20} /></div>
+                    <div className="am-rule-card__content">
+                      <strong>Randomize Question Order</strong>
+                      <small>Shuffle the order of questions for each candidate to prevent answer sharing</small>
+                    </div>
+                    <label className="am-toggle">
+                      <input type="checkbox" checked={form.randomize} onChange={e => setForm({ ...form, randomize: e.target.checked })} />
+                      <span />
+                    </label>
+                  </div>
+                  <div className="am-rule-card">
+                    <div className="am-rule-card__icon"><Lock size={20} /></div>
+                    <div className="am-rule-card__content">
+                      <strong>Block Copy-Paste</strong>
+                      <small>Prevent candidates from copy-pasting content into answer fields</small>
+                    </div>
+                    <label className="am-toggle">
+                      <input type="checkbox" checked={form.blockCopyPaste} onChange={e => setForm({ ...form, blockCopyPaste: e.target.checked })} />
+                      <span />
+                    </label>
+                  </div>
+                  <div className="am-rule-summary">
+                    <ShieldCheck size={18} />
+                    <span>Security settings applied to this assessment:</span>
+                    <ul>
+                      {form.autoSend && <li>Auto-send to shortlisted candidates</li>}
+                      {form.randomize && <li>Question order randomized</li>}
+                      {form.blockCopyPaste && <li>Copy-paste blocked</li>}
+                      {!form.autoSend && !form.randomize && !form.blockCopyPaste && <li style={{ color: 'var(--text-muted)' }}>No security rules enabled</li>}
+                    </ul>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            <footer className="am-modal__footer">
+              <button type="button" className="am-btn am-btn--ghost" onClick={() => wizardStep === 1 ? setWizardOpen(false) : setWizardStep(wizardStep - 1)}>
+                {wizardStep === 1 ? 'Cancel' : <><ChevronLeft size={14} /> Back</>}
+              </button>
+              <div style={{ display: 'flex', gap: 10 }}>
+                {wizardStep === 3 && <button type="button" className="am-btn am-btn--ghost" onClick={publishAssessment}>Save as Draft</button>}
+                {wizardStep < 3
+                  ? <button type="button" className="am-btn am-btn--primary" onClick={handleWizardNextStep}>Next Step <ChevronRight size={14} /></button>
+                  : <button type="button" className="am-btn am-btn--primary" onClick={publishAssessment}><CheckCircle2 size={16} /> Publish Assessment</button>
+                }
+              </div>
+            </footer>
+          </div>
+        </div>
+      )}
+
+      {/* ── Question Picker Modal (Grouped by Section) ── */}
+      {pickerOpen && (
+        <div className="am-overlay" style={{ zIndex: 200 }} onMouseDown={e => e.target === e.currentTarget && setPickerOpen(false)}>
+          <div className="am-modal am-modal--picker">
+            <header className="am-modal__header">
+              <div>
+                <h2>Select from Question Bank</h2>
+                <p>Questions are organized by section. Add entire sections or individual items.</p>
+              </div>
+              <button className="am-drawer__close" onClick={() => setPickerOpen(false)}><X size={20} /></button>
+            </header>
+            <div className="am-modal__body am-picker-body">
+              {['Section 1: General & Aptitude', 'Section 2: Technical Concepts', 'Section 3: Coding & Problem Solving'].map(secName => {
+                const secQs = QUESTIONS.filter(q => (q.section || 'Section 2: Technical Concepts') === secName);
+                const allInSecSelected = secQs.length > 0 && secQs.every(q => selectedQs.some(x => x.id === q.id));
+                const countSelectedInSec = secQs.filter(q => selectedQs.some(x => x.id === q.id)).length;
+
+                return (
+                  <div key={secName} className="am-picker-section-block">
+                    <div className="am-picker-section-header">
+                      <div className="am-picker-section-title">
+                        <strong>{secName}</strong>
+                        <span className="am-badge am-badge--neutral">{countSelectedInSec}/{secQs.length} selected</span>
+                      </div>
+                      <button
+                        type="button"
+                        className={`am-section-bulk-btn ${allInSecSelected ? 'is-selected' : ''}`}
+                        onClick={() => {
+                          if (allInSecSelected) {
+                            const secIds = new Set(secQs.map(q => q.id));
+                            setSelectedQs(selectedQs.filter(q => !secIds.has(q.id)));
+                          } else {
+                            const existingIds = new Set(selectedQs.map(q => q.id));
+                            const toAdd = secQs.filter(q => !existingIds.has(q.id));
+                            setSelectedQs([...selectedQs, ...toAdd]);
+                          }
+                        }}
+                      >
+                        {allInSecSelected ? <><CheckCircle2 size={13} /> Remove All Section</> : <><Plus size={13} /> Add All in Section ({secQs.length})</>}
+                      </button>
+                    </div>
+
+                    <div className="am-picker-section-items">
+                      {secQs.map(q => {
+                        const isSelected = selectedQs.some(x => x.id === q.id);
+                        return (
+                          <label key={q.id} className={`am-picker-row ${isSelected ? 'selected' : ''}`}>
+                            <input type="checkbox" checked={isSelected} onChange={e => {
+                              if (e.target.checked) setSelectedQs([...selectedQs, q]);
+                              else setSelectedQs(selectedQs.filter(x => x.id !== q.id));
+                            }} />
+                            <div className="am-picker-row__content">
+                              <span className="am-q-id">{q.id}</span>
+                              <p>{q.snippet.slice(0, 80)}…</p>
+                              <div style={{ display: 'flex', gap: 6, marginTop: 4 }}>
+                                <TypeBadge type={q.type} />
+                                <DifficultyBadge level={q.difficulty} />
+                                <span className="am-skill-pill">{q.role}</span>
+                              </div>
+                            </div>
+                            <span className="am-preview-pts"><Award size={12} /> {q.points}pts</span>
+                          </label>
+                        );
+                      })}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+            <footer className="am-modal__footer">
+              <span className="am-picker-count">
+                <strong>{selectedQs.length}</strong> questions selected ({selectedQs.reduce((s, q) => s + (q.points || 0), 0)} pts)
+              </span>
+              <button className="am-btn am-btn--primary" onClick={() => setPickerOpen(false)}><CheckCircle2 size={16} /> Done</button>
+            </footer>
+          </div>
+        </div>
+      )}
+      <ConfirmDeleteModal
+        isOpen={Boolean(assessmentToDelete)}
+        title="Delete Assessment"
+        subtitle="Are you sure you want to delete this assessment package?"
+        itemName={assessmentToDelete?.name}
+        itemCode={assessmentToDelete?.id}
+        onConfirm={async () => {
+          if (!assessmentToDelete) return;
+          try {
+            const targetId = assessmentToDelete.numericId || assessmentToDelete.id;
+            await deleteAssessment(targetId);
+            setAssessments((prev) => prev.filter((x) => x.id !== assessmentToDelete.id));
+            setNotice("Assessment deleted successfully.");
+          } catch (err) {
+            console.error("Failed to delete assessment:", err);
+            setNotice(err.response?.data?.message || "Failed to delete assessment.");
+          } finally {
+            setTimeout(() => setNotice(""), 3000);
+            setAssessmentToDelete(null);
+          }
+        }}
+        onClose={() => setAssessmentToDelete(null)}
+      />
+
+      {inviteTarget && (
+        <div
+          className="am-overlay am-overlay--center"
+          onMouseDown={(e) => e.target === e.currentTarget && closeInviteModal()}
+        >
+          <div className="am-modal" role="dialog" aria-modal="true" aria-labelledby="am-invite-modal-title">
+            <header className="am-modal__header">
+              <div>
+                <span className="am-modal__eyebrow">
+                  {inviteTarget.id} · {inviteTarget.status}
+                </span>
+                <h2 id="am-invite-modal-title">Send Assessment Invite</h2>
+                <p>{inviteTarget.name || inviteTarget.title}</p>
+              </div>
+              <button type="button" className="am-drawer__close" onClick={closeInviteModal} aria-label="Close invite modal">
+                <X size={20} />
+              </button>
+            </header>
+
+            <form onSubmit={handleSendQuickInvite}>
+              <div className="am-modal__body">
+                {!canSendTargetInvite && (
+                  <div className="am-invite-banner am-invite-banner--warn" role="alert">
+                    <div className="am-invite-banner__row">
+                      <div className="am-invite-banner__lead">
+                        <AlertCircle size={16} />
+                        <span>
+                          {isInviteTargetDraft
+                            ? 'Draft assessments cannot send invitations until published.'
+                            : 'Archived assessments cannot send invitations.'}
+                        </span>
+                      </div>
+                      {isInviteTargetDraft && (
+                        <button
+                          type="button"
+                          className="am-btn am-btn--primary"
+                          disabled={publishingTarget}
+                          onClick={handlePublishInviteTarget}
+                        >
+                          {publishingTarget ? 'Publishing...' : 'Publish Assessment'}
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                )}
+
+                {inviteModalError && (
+                  <div className="am-invite-banner am-invite-banner--error" role="alert">
+                    <div className="am-invite-banner__lead">
+                      <AlertCircle size={16} />
+                      <span>{inviteModalError}</span>
+                    </div>
+                  </div>
+                )}
+
+                {inviteModalResult && (
+                  <div className="am-invite-banner am-invite-banner--success" role="status">
+                    <span>
+                      {inviteModalResult.sentCount > 0
+                        ? `Sent ${inviteModalResult.sentCount} invitation${inviteModalResult.sentCount === 1 ? '' : 's'}.`
+                        : inviteModalResult.skippedCount > 0
+                          ? `Marked ${inviteModalResult.skippedCount} candidate${inviteModalResult.skippedCount === 1 ? '' : 's'} as skipped.`
+                          : inviteModalResult.message}
+                    </span>
+                    {(inviteModalResult.invitation?.devInviteUrl || inviteModalResult.sent?.[0]?.devInviteUrl) && (
+                      <div className="am-invite-link-box">
+                        <span>
+                          {inviteModalResult.invitation?.devInviteUrl || inviteModalResult.sent[0].devInviteUrl}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const url =
+                              inviteModalResult.invitation?.devInviteUrl ||
+                              inviteModalResult.sent[0].devInviteUrl;
+                            copyToClipboard(url);
+                            setInviteLinkCopied(true);
+                            setTimeout(() => setInviteLinkCopied(false), 2500);
+                          }}
+                        >
+                          <Copy size={12} /> {inviteLinkCopied ? 'Copied!' : 'Copy'}
+                        </button>
+                      </div>
+                    )}
+                    {Array.isArray(inviteModalResult.failed) && inviteModalResult.failed.length > 0 && (
+                      <ul style={{ margin: 0, paddingLeft: 16, color: '#fca5a5', fontSize: '0.75rem' }}>
+                        {inviteModalResult.failed.map((fail) => (
+                          <li key={fail.email}>
+                            {fail.email}: {fail.message}
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </div>
+                )}
+
+                <div className="am-form-grid am-form-grid--wide">
+                  <label className="am-form-label" style={{ gridColumn: '1 / -1' }}>
+                    Candidate Email(s) *
+                    <textarea
+                      className="am-form-input"
+                      rows={2}
+                      style={{ minHeight: 72, paddingTop: 10 }}
+                      placeholder="alex@example.com or comma/newline-separated emails"
+                      value={inviteEmails}
+                      onChange={(e) => {
+                        setInviteEmails(e.target.value);
+                        if (inviteModalError) setInviteModalError('');
+                      }}
+                    />
+                  </label>
+
+                  {parsedInviteEmails.length <= 1 && (
+                    <label className="am-form-label" style={{ gridColumn: '1 / -1' }}>
+                      Candidate Name (Optional)
+                      <input
+                        className="am-form-input"
+                        type="text"
+                        placeholder="e.g. Alex Rivera"
+                        value={inviteName}
+                        onChange={(e) => setInviteName(e.target.value)}
+                      />
+                    </label>
+                  )}
+
+                  <label className="am-form-label">
+                    Delivery Mode
+                    <select
+                      className="am-form-input"
+                      value={inviteMode}
+                      onChange={(e) => setInviteMode(e.target.value)}
+                    >
+                      <option value="Optional">Optional</option>
+                      <option value="Mandatory">Mandatory</option>
+                      <option value="Skip">Skip</option>
+                    </select>
+                  </label>
+
+                  <label className="am-form-label">
+                    Link Expiration
+                    <select
+                      className="am-form-input"
+                      value={inviteExpiryHours}
+                      onChange={(e) => setInviteExpiryHours(Number(e.target.value))}
+                    >
+                      <option value={24}>24 hours</option>
+                      <option value={48}>48 hours</option>
+                      <option value={72}>72 hours</option>
+                      <option value={168}>7 days</option>
+                    </select>
+                  </label>
                 </div>
               </div>
-            )}
+
+              <footer className="am-modal__footer">
+                <button type="button" className="am-btn am-btn--ghost" onClick={closeInviteModal}>
+                  Close
+                </button>
+                <button
+                  type="submit"
+                  className="am-btn am-btn--primary"
+                  disabled={!canSendTargetInvite || sendingInvite}
+                >
+                  {sendingInvite ? <Loader2 size={15} className="spin" /> : <Send size={15} />}
+                  {sendingInvite
+                    ? 'Sending...'
+                    : inviteMode === 'Skip'
+                      ? 'Skip Candidate(s)'
+                      : parsedInviteEmails.length > 1
+                        ? `Send ${parsedInviteEmails.length} Invites`
+                        : 'Send Invite'}
+                </button>
+              </footer>
+            </form>
           </div>
-          );
+        </div>
+      )}
+    </div>
+  );
 }
 
-          /* ─────────────────────────────────────────────────────────────────
-             TAB 3 — CANDIDATE RESULTS
-          ───────────────────────────────────────────────────────────────── */
+/* ─────────────────────────────────────────────────────────────────
+   TAB 3 — CANDIDATE RESULTS
+───────────────────────────────────────────────────────────────── */
 
-          function CandidateResultsTab() {
+function CandidateResultsTab() {
   const navigate = useNavigate();
-          const [candidates, setCandidates] = useState([]);
-          const [loading, setLoading] = useState(true);
-          const [saving, setSaving] = useState(false);
-          const [query, setQuery] = useState('');
-          const [gradingCandidate, setGradingCandidate] = useState(null);
-          const [manualScores, setManualScores] = useState({ });
-          const [comments, setComments] = useState({ });
-          const [recommendation, setRecommendation] = useState('');
-          const [notice, setNotice] = useState('');
+  const [candidates, setCandidates] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [query, setQuery] = useState('');
+  const [gradingCandidate, setGradingCandidate] = useState(null);
+  const [manualScores, setManualScores] = useState({});
+  const [comments, setComments] = useState({});
+  const [recommendation, setRecommendation] = useState('');
+  const [notice, setNotice] = useState('');
+  const [selectedCandidateIds, setSelectedCandidateIds] = useState([]);
 
   const normalizeSubmission = useCallback((sub, idx) => {
     const rawResponses = Array.isArray(sub.questionResults)
-          ? sub.questionResults
-          : (Array.isArray(sub.responses) ? sub.responses : []);
+      ? sub.questionResults
+      : (Array.isArray(sub.responses) ? sub.responses : []);
 
     const mappedResponses = rawResponses.map((r, rIdx) => {
       const typeStr = String(r.rawType || r.type || 'Short Answer');
-          const normalizedType = typeStr.toLowerCase().includes('mcq')
-          ? 'MCQ'
-          : (typeStr.toLowerCase() === 'coding' ? 'Coding' : 'Short Answer');
+      const normalizedType = typeStr.toLowerCase().includes('mcq')
+        ? 'MCQ'
+        : (typeStr.toLowerCase() === 'coding' ? 'Coding' : 'Short Answer');
 
-          return {
-            id: r.id || `Q-${rIdx + 1}`,
-          question: r.prompt || r.title || r.question || `Question ${rIdx + 1}`,
-          type: normalizedType,
-          answer: String(r.submittedCode || r.candidateAnswer || r.answer || ''),
-          correct: Boolean(r.isCorrect),
-          points: Number(r.points) || 0,
-          maxPoints: Number(r.maxPoints) || 10,
-          rubric: r.rubric || 'Evaluate technical clarity, accuracy, and edge-case handling.',
-          manualScore: r.manualScore != null ? Number(r.manualScore) : null,
-          evaluatorComment: r.evaluatorComment || '',
+      return {
+        id: r.id || `Q-${rIdx + 1}`,
+        question: r.prompt || r.title || r.question || `Question ${rIdx + 1}`,
+        type: normalizedType,
+        answer: String(r.submittedCode || r.candidateAnswer || r.answer || ''),
+        correct: Boolean(r.isCorrect),
+        points: Number(r.points) || 0,
+        maxPoints: Number(r.maxPoints) || 10,
+        rubric: r.rubric || 'Evaluate technical clarity, accuracy, and edge-case handling.',
+        manualScore: r.manualScore != null ? Number(r.manualScore) : null,
+        evaluatorComment: r.evaluatorComment || '',
       };
     });
 
-          const completedDate = sub.submittedAt
-          ? new Date(sub.submittedAt).toLocaleDateString('en-US', {month: 'short', day: 'numeric', year: 'numeric' })
-          : '—';
+    const completedDate = sub.submittedAt
+      ? new Date(sub.submittedAt).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })
+      : '—';
 
-          return {
-            id: sub.id || sub.submissionCode,
-          name: sub.candidateName || sub.name || 'Candidate',
-          initials: sub.initials || 'CA',
-          role: sub.jobRole || sub.assessmentTitle || 'Software Engineer',
-          assessmentTitle: sub.assessmentTitle || '',
-          completedDate,
-          autoScore: sub.autoScore != null ? Number(sub.autoScore) : 0,
-          manualStatus: sub.status === 'Graded' ? 'Graded' : 'Needs Grading',
-          finalScore: sub.finalScore != null ? Number(sub.finalScore) : null,
-          recommendation: sub.recommendation || 'Pending',
-          cvMatchRank: sub.cvMatchRank || idx + 1,
-          responses: mappedResponses,
+    return {
+      id: sub.id || sub.submissionCode,
+      name: sub.candidateName || sub.name || 'Candidate',
+      initials: sub.initials || 'CA',
+      role: sub.jobRole || sub.assessmentTitle || 'Software Engineer',
+      assessmentTitle: sub.assessmentTitle || '',
+      completedDate,
+      autoScore: sub.autoScore != null ? Number(sub.autoScore) : 0,
+      manualStatus: sub.status === 'Graded' ? 'Graded' : 'Needs Grading',
+      finalScore: sub.finalScore != null ? Number(sub.finalScore) : null,
+      recommendation: sub.recommendation || 'Pending',
+      cvMatchRank: sub.cvMatchRank || idx + 1,
+      responses: mappedResponses,
     };
   }, []);
 
   const loadSubmissions = useCallback(async () => {
     try {
-            setLoading(true);
-          const res = await fetchAssessmentSubmissions();
-          const rawSubs = res?.submissions || res?.data?.submissions || [];
-          setCandidates(rawSubs.map(normalizeSubmission));
+      setLoading(true);
+      const res = await fetchAssessmentSubmissions();
+      const rawSubs = res?.submissions || res?.data?.submissions || [];
+      const mapped = rawSubs.map(normalizeSubmission);
+      setCandidates(mapped);
+      const validIds = new Set(mapped.map(item => item.id));
+      setSelectedCandidateIds(prev => prev.filter(id => validIds.has(id)));
     } catch (err) {
-            console.error('Failed to load candidate submissions:', err);
-          setNotice(err.response?.data?.message || 'Failed to load candidate submissions.');
+      console.error('Failed to load candidate submissions:', err);
+      setNotice(err.response?.data?.message || 'Failed to load candidate submissions.');
       setTimeout(() => setNotice(''), 4000);
     } finally {
-            setLoading(false);
+      setLoading(false);
     }
   }, [normalizeSubmission]);
 
   useEffect(() => {
-            loadSubmissions();
+    loadSubmissions();
   }, [loadSubmissions]);
 
   const filtered = candidates.filter(c => `${c.name} ${c.role} ${c.assessmentTitle || ''}`.toLowerCase().includes(query.toLowerCase()));
+  const selectedIdSet = useMemo(() => new Set(selectedCandidateIds), [selectedCandidateIds]);
+  const visibleIds = filtered.map(c => c.id);
+  const allVisibleSelected = visibleIds.length > 0 && visibleIds.every(id => selectedIdSet.has(id));
+  const selectedCandidates = candidates.filter(c => selectedIdSet.has(c.id));
 
-          const totalInvited = candidates.length;
+  const toggleSelectCandidate = (candidateId) => {
+    setSelectedCandidateIds(prev =>
+      prev.includes(candidateId)
+        ? prev.filter(id => id !== candidateId)
+        : [...prev, candidateId]
+    );
+  };
+
+  const toggleSelectAllVisible = () => {
+    if (visibleIds.length === 0) return;
+    setSelectedCandidateIds(prev => {
+      const next = new Set(prev);
+      if (allVisibleSelected) {
+        visibleIds.forEach(id => next.delete(id));
+      } else {
+        visibleIds.forEach(id => next.add(id));
+      }
+      return Array.from(next);
+    });
+  };
+
+  const totalInvited = candidates.length;
   const completed = candidates.filter(c => c.manualStatus === 'Graded' || c.autoScore != null).length;
   const pendingReview = candidates.filter(c => c.manualStatus === 'Needs Grading').length;
   const gradedWithScore = candidates.filter(c => c.finalScore != null);
   const avgScore = gradedWithScore.length > 0
     ? Math.round(gradedWithScore.reduce((acc, c) => acc + c.finalScore, 0) / gradedWithScore.length)
-          : 0;
+    : 0;
 
-          const STATS = [
-          {label: 'Total Submissions', value: totalInvited, icon: Users, color: 'navy' },
-          {label: 'Completed', value: completed, icon: CheckCircle2, color: 'success' },
-          {label: 'Pending Manual Review', value: pendingReview, icon: AlertCircle, color: 'warning' },
-          {label: 'Avg. Score', value: `${avgScore}%`, icon: BarChart3, color: 'gold' },
-          ];
+  const STATS = [
+    { label: 'Total Submissions', value: totalInvited, icon: Users, color: 'navy' },
+    { label: 'Completed', value: completed, icon: CheckCircle2, color: 'success' },
+    { label: 'Pending Manual Review', value: pendingReview, icon: AlertCircle, color: 'warning' },
+    { label: 'Avg. Score', value: `${avgScore}%`, icon: BarChart3, color: 'gold' },
+  ];
 
-          const [rubrics, setRubrics] = useState({ });
+  const [rubrics, setRubrics] = useState({});
 
   const openGrading = (c) => {
-            setGradingCandidate(c);
-          const initScores = { };
-          const initComments = { };
-          const initRubrics = { };
+    setGradingCandidate(c);
+    const initScores = {};
+    const initComments = {};
+    const initRubrics = {};
     c.responses.forEach(r => {
       if (r.type !== 'MCQ') {
-            initScores[r.id] = r.manualScore ?? '';
-          initComments[r.id] = r.evaluatorComment ?? '';
-          if (r.type === 'Coding') {
-            initRubrics[r.id] = {
-              cleanliness: r.manualScore ? 4 : 0,
-              optimization: r.manualScore ? 4 : 0,
-              readability: r.manualScore ? 5 : 0,
-              architecture: r.manualScore ? 4 : 0,
-            };
+        initScores[r.id] = r.manualScore ?? '';
+        initComments[r.id] = r.evaluatorComment ?? '';
+        if (r.type === 'Coding') {
+          initRubrics[r.id] = {
+            cleanliness: r.manualScore ? 4 : 0,
+            optimization: r.manualScore ? 4 : 0,
+            readability: r.manualScore ? 5 : 0,
+            architecture: r.manualScore ? 4 : 0,
+          };
         }
       }
     });
-          setManualScores(initScores);
-          setComments(initComments);
-          setRubrics(initRubrics);
-          setRecommendation(c.recommendation || 'Pending');
+    setManualScores(initScores);
+    setComments(initComments);
+    setRubrics(initRubrics);
+    setRecommendation(c.recommendation || 'Pending');
   };
 
   const saveGrades = async () => {
     if (!gradingCandidate || saving) return;
-          setSaving(true);
-          try {
+    setSaving(true);
+    try {
       const res = await evaluateSubmission(gradingCandidate.id, {
-            manualScores,
-            comments,
-            recommendation,
+        manualScores,
+        comments,
+        recommendation,
       });
-          const updated = res?.submission ? normalizeSubmission(res.submission, 0) : null;
-          if (updated) {
-            setCandidates(prev => prev.map(c => (c.id === gradingCandidate.id ? updated : c)));
+      const updated = res?.submission ? normalizeSubmission(res.submission, 0) : null;
+      if (updated) {
+        setCandidates(prev => prev.map(c => (c.id === gradingCandidate.id ? updated : c)));
       } else {
-            await loadSubmissions();
+        await loadSubmissions();
       }
-          const scoreLabel = updated?.finalScore != null ? `${updated.finalScore}%` : 'Updated';
-          setGradingCandidate(null);
-          setNotice(`Technical evaluation finalized for ${gradingCandidate.name}! Official Score: ${scoreLabel} · Report unlocked.`);
+      const scoreLabel = updated?.finalScore != null ? `${updated.finalScore}%` : 'Updated';
+      setGradingCandidate(null);
+      setNotice(`Technical evaluation finalized for ${gradingCandidate.name}! Official Score: ${scoreLabel} · Report unlocked.`);
       setTimeout(() => setNotice(''), 6000);
     } catch (err) {
-            console.error('Failed to save evaluation:', err);
-          setNotice(err.response?.data?.message || 'Failed to save candidate evaluation.');
+      console.error('Failed to save evaluation:', err);
+      setNotice(err.response?.data?.message || 'Failed to save candidate evaluation.');
       setTimeout(() => setNotice(''), 4000);
     } finally {
-            setSaving(false);
+      setSaving(false);
     }
   };
 
-          return (
-          <div className="am-tab-panel">
-            {/* ── Analytics Cards ── */}
-            <div className="am-analytics-grid">
-              {STATS.map(({ label, value, icon: Icon, color }) => (
-                <div key={label} className={`am-stat-card am-stat-card--${color}`}>
-                  <div className="am-stat-card__icon"><Icon size={20} /></div>
-                  <div className="am-stat-card__body">
-                    <strong>{value}</strong>
-                    <span>{label}</span>
+  const handleExportResults = () => {
+    const exportTarget = selectedCandidates.length > 0 ? selectedCandidates : filtered;
+    if (exportTarget.length === 0) {
+      setNotice('No candidate results to export.');
+      setTimeout(() => setNotice(''), 3000);
+      return;
+    }
+    const csv = buildCandidateResultsExportCsv(exportTarget);
+    downloadCsvFile('intellihire-candidate-results.csv', csv);
+    const scopeLabel = selectedCandidates.length > 0 ? 'selected ' : '';
+    setNotice(`Exported ${exportTarget.length} ${scopeLabel}candidate result${exportTarget.length === 1 ? '' : 's'} to CSV.`);
+    setTimeout(() => setNotice(''), 4000);
+  };
+
+  return (
+    <div className="am-tab-panel">
+      {/* ── Analytics Cards ── */}
+      <div className="am-analytics-grid">
+        {STATS.map(({ label, value, icon: Icon, color }) => (
+          <div key={label} className={`am-stat-card am-stat-card--${color}`}>
+            <div className="am-stat-card__icon"><Icon size={20} /></div>
+            <div className="am-stat-card__body">
+              <strong>{value}</strong>
+              <span>{label}</span>
+            </div>
+          </div>
+        ))}
+      </div>
+
+      {/* ── Toolbar ── */}
+      <div className="am-toolbar">
+        <label className="am-search">
+          <Search size={16} />
+          <input value={query} onChange={e => setQuery(e.target.value)} placeholder="Search candidates by name or role..." />
+        </label>
+        {selectedCandidates.length > 0 && (
+          <span className="am-selection-pill">
+            {selectedCandidates.length} selected
+            <button
+              type="button"
+              onClick={() => setSelectedCandidateIds([])}
+              aria-label="Clear selected candidates"
+              title="Clear selection"
+            >
+              <X size={12} />
+            </button>
+          </span>
+        )}
+        <button
+          type="button"
+          className={`am-btn ${selectedCandidates.length > 0 ? 'am-btn--primary' : 'am-btn--ghost'}`}
+          onClick={handleExportResults}
+        >
+          <Download size={15} />{' '}
+          {selectedCandidates.length > 0
+            ? `Export Selected (${selectedCandidates.length})`
+            : 'Export Results'}
+        </button>
+        <button className="am-btn am-btn--ghost" onClick={loadSubmissions} disabled={loading}>
+          <RefreshCw size={15} /> {loading ? 'Refreshing...' : 'Refresh'}
+        </button>
+      </div>
+
+      {notice && <div className="am-notice"><CheckCircle2 size={16} /> {notice}<button onClick={() => setNotice('')}><X size={14} /></button></div>}
+
+      {/* ── Submissions Table ── */}
+      <div className="am-table-wrap">
+        <table className="am-table">
+          <thead>
+            <tr>
+              <th className="am-col-check">
+                <input
+                  type="checkbox"
+                  className="am-checkbox"
+                  checked={allVisibleSelected}
+                  disabled={visibleIds.length === 0}
+                  onChange={toggleSelectAllVisible}
+                  aria-label="Select all candidates"
+                />
+              </th>
+              <th style={{ width: '20%' }}>Candidate</th>
+              <th style={{ minWidth: '175px' }}>Applied Role</th>
+              <th style={{ whiteSpace: 'nowrap' }}>Completed</th>
+              <th>Auto Score</th>
+              <th>Review Status</th>
+              <th>Final Score</th>
+              <th>Recommendation</th>
+              <th style={{ textAlign: 'center' }}>Action</th>
+            </tr>
+          </thead>
+          <tbody>
+            {filtered.map(c => (
+              <tr key={c.id} className={selectedIdSet.has(c.id) ? 'is-selected' : ''}>
+                <td className="am-col-check">
+                  <input
+                    type="checkbox"
+                    className="am-checkbox"
+                    checked={selectedIdSet.has(c.id)}
+                    onChange={() => toggleSelectCandidate(c.id)}
+                    aria-label={`Select ${c.name}`}
+                  />
+                </td>
+                <td>
+                  <div className="am-candidate-cell">
+                    <div className="am-avatar">{c.initials}</div>
+                    <div>
+                      <strong>{c.name}</strong>
+                      <small>CV Rank #{c.cvMatchRank}</small>
+                    </div>
+                  </div>
+                </td>
+                <td><span className="am-role-pill">{c.role}</span></td>
+                <td style={{ whiteSpace: 'nowrap' }}><span className="am-a-meta" style={{ fontSize: '0.8rem' }}>{c.completedDate}</span></td>
+                <td><span className="am-score-chip">{c.autoScore != null ? `${c.autoScore}%` : '—'}</span></td>
+                <td>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '4px', alignItems: 'flex-start' }}>
+                    <span className={`am-review-status ${c.manualStatus === 'Graded' ? 'graded' : 'needs-grading'}`}>
+                      {c.manualStatus === 'Graded' ? <CheckCircle2 size={12} /> : <AlertCircle size={12} />}
+                      {c.manualStatus === 'Graded' ? 'Graded' : 'Pending Review'}
+                    </span>
+                    {c.responses.some(r => r.type === 'Coding') && (
+                      <span className="am-coding-flag-pill" title="Contains coding challenges requiring manual evaluation">
+                        <Code2 size={10} /> Coding Assessment
+                      </span>
+                    )}
+                  </div>
+                </td>
+                <td>
+                  {c.finalScore != null
+                    ? <span className={`am-final-score ${c.finalScore >= 70 ? 'pass' : 'fail'}`}>{c.finalScore}%</span>
+                    : <span style={{ color: 'var(--text-muted)' }}>—</span>
+                  }
+                </td>
+                <td><RecommendationBadge rec={c.recommendation} /></td>
+                <td style={{ textAlign: 'center' }}>
+                  <div style={{ display: 'flex', gap: '6px', justifyContent: 'center' }}>
+                    <button className="am-btn am-btn--review" onClick={() => openGrading(c)}>
+                      <Eye size={14} /> {c.manualStatus === 'Graded' ? 'Evaluate' : 'Review & Evaluate'}
+                    </button>
+                    <button
+                      className="am-btn am-btn--ghost"
+                      style={{ padding: '6px 10px', fontSize: '12px' }}
+                      onClick={() => navigate(`/recruiter/assessments/report/${c.id}`)}
+                      title="Open Full Candidate Evaluation Dossier"
+                    >
+                      Dossier
+                    </button>
+                  </div>
+                </td>
+              </tr>
+            ))}
+            {loading && (
+              <tr><td colSpan={9} className="am-table-empty">
+                <Loader2 size={28} className="spin" style={{ margin: '0 auto 8px' }} />
+                <span>Loading candidate submissions...</span>
+              </td></tr>
+            )}
+            {!loading && !filtered.length && (
+              <tr><td colSpan={9} className="am-table-empty">
+                <Users size={32} />
+                <strong>No candidates found</strong>
+                <span>Candidates will appear here once they submit their assessments.</span>
+              </td></tr>
+            )}
+          </tbody>
+        </table>
+      </div>
+      <div className="am-table-footer">
+        <span>Showing <strong>{filtered.length}</strong> of <strong>{candidates.length}</strong> submissions</span>
+        <div className="am-pagination">
+          <button disabled><ChevronLeft size={14} /> Previous</button>
+          <button className="active">1</button>
+          <button>Next <ChevronRight size={14} /></button>
+        </div>
+      </div>
+
+      {/* ── Grading Drawer ── */}
+      {gradingCandidate && (
+        <div className="am-overlay" onMouseDown={e => e.target === e.currentTarget && setGradingCandidate(null)}>
+          <div className="am-grading-drawer">
+            {/* Left Panel */}
+            <aside className="am-grading-left">
+              <header className="am-grading-left__header">
+                <button className="am-icon-btn" onClick={() => setGradingCandidate(null)}><X size={18} /></button>
+                <span>Candidate Evaluation</span>
+              </header>
+              <div className="am-grading-profile">
+                <div className="am-avatar am-avatar--lg">{gradingCandidate.initials}</div>
+                <h3>{gradingCandidate.name}</h3>
+                <p className="am-role-pill" style={{ alignSelf: 'center' }}>{gradingCandidate.role}</p>
+              </div>
+              <div className="am-grading-stats">
+                <div className="am-grading-stat">
+                  <span>CV Match Rank</span>
+                  <strong>#{gradingCandidate.cvMatchRank}</strong>
+                </div>
+                <div className="am-grading-stat">
+                  <span>Auto-Graded Score</span>
+                  <strong className="am-score-chip">{gradingCandidate.autoScore}%</strong>
+                </div>
+                <div className="am-grading-stat">
+                  <span>Completed</span>
+                  <strong>{gradingCandidate.completedDate}</strong>
+                </div>
+                <div className="am-grading-stat">
+                  <span>Manual Review</span>
+                  <span className={`am-review-status ${gradingCandidate.manualStatus === 'Graded' ? 'graded' : 'needs-grading'}`}>
+                    {gradingCandidate.manualStatus}
+                  </span>
+                </div>
+              </div>
+              <div className="am-grading-rec">
+                <label className="am-form-label">Recommendation</label>
+                <div className="am-rec-selector">
+                  {['Shortlist', 'Pending', 'Reject'].map(r => (
+                    <button key={r} className={`am-rec-opt ${recommendation === r ? 'selected' : ''} ${r.toLowerCase()}`} onClick={() => setRecommendation(r)}>
+                      {r === 'Shortlist' && <Star size={14} />}
+                      {r === 'Pending' && <Clock size={14} />}
+                      {r === 'Reject' && <XCircle size={14} />}
+                      {r}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </aside>
+
+            {/* Right Panel */}
+            <main className="am-grading-right">
+              {/* Header with Title and Print/Export Dossier Action */}
+              <div className="am-grading-right__header">
+                <div>
+                  <h3 style={{ margin: 0, fontSize: '1.05rem', color: '#FFFFFF' }}>Response Review</h3>
+                  <span className="am-badge am-badge--neutral" style={{ marginTop: '4px' }}>
+                    {gradingCandidate.responses.length} questions
+                  </span>
+                </div>
+
+                <div style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: '10px' }}>
+                  {gradingCandidate.manualStatus === 'Graded' ? (
+                    <button
+                      type="button"
+                      className="am-btn am-btn--print"
+                      onClick={() => window.print()}
+                      title="Print or Save Official Candidate Report as PDF"
+                    >
+                      <Printer size={15} /> Export PDF / Print Report
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      className="am-btn am-btn--print-locked"
+                      disabled
+                      title="Complete manual grading of all questions below and click 'Save Grades' to unlock official dossier printing"
+                    >
+                      <Lock size={14} /> Report Locked (Grade First)
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {/* Printable Dossier Header (Only renders on @media print) */}
+              <div className="am-print-header">
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', borderBottom: '2px solid #222', paddingBottom: '12px', marginBottom: '16px' }}>
+                  <div>
+                    <h2 style={{ margin: 0, fontSize: '20px', color: '#111827' }}>IntelliHire — Candidate Assessment Dossier</h2>
+                    <span style={{ fontSize: '12px', color: '#6b7280' }}>Confidential Technical Interviewer Dossier &amp; Submission Audit</span>
+                  </div>
+                  <div style={{ textAlign: 'right', fontSize: '12px', color: '#374151' }}>
+                    <div>Candidate: <strong>{gradingCandidate.name}</strong></div>
+                    <div>Applied Role: <strong>{gradingCandidate.role}</strong></div>
+                    <div>Final Score: <strong>{gradingCandidate.finalScore ?? gradingCandidate.autoScore}% ({gradingCandidate.manualStatus})</strong></div>
+                    <div>Completed: <strong>{gradingCandidate.completedDate}</strong></div>
                   </div>
                 </div>
-              ))}
-            </div>
-
-            {/* ── Toolbar ── */}
-            <div className="am-toolbar">
-              <label className="am-search">
-                <Search size={16} />
-                <input value={query} onChange={e => setQuery(e.target.value)} placeholder="Search candidates by name or role..." />
-              </label>
-              <button className="am-btn am-btn--ghost"><Download size={15} /> Export Results</button>
-              <button className="am-btn am-btn--ghost" onClick={loadSubmissions} disabled={loading}>
-                <RefreshCw size={15} /> {loading ? 'Refreshing...' : 'Refresh'}
-              </button>
-            </div>
-
-            {notice && <div className="am-notice"><CheckCircle2 size={16} /> {notice}<button onClick={() => setNotice('')}><X size={14} /></button></div>}
-
-            {/* ── Submissions Table ── */}
-            <div className="am-table-wrap">
-              <table className="am-table">
-                <thead>
-                  <tr>
-                    <th style={{ width: '22%' }}>Candidate</th>
-                    <th>Applied Role</th>
-                    <th>Completed</th>
-                    <th>Auto Score</th>
-                    <th>Review Status</th>
-                    <th>Final Score</th>
-                    <th>Recommendation</th>
-                    <th style={{ textAlign: 'center' }}>Action</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {filtered.map(c => (
-                    <tr key={c.id}>
-                      <td>
-                        <div className="am-candidate-cell">
-                          <div className="am-avatar">{c.initials}</div>
-                          <div>
-                            <strong>{c.name}</strong>
-                            <small>CV Rank #{c.cvMatchRank}</small>
-                          </div>
-                        </div>
-                      </td>
-                      <td><span className="am-role-pill">{c.role}</span></td>
-                      <td><span className="am-a-meta" style={{ fontSize: '0.8rem' }}>{c.completedDate}</span></td>
-                      <td><span className="am-score-chip">{c.autoScore != null ? `${c.autoScore}%` : '—'}</span></td>
-                      <td>
-                        <div style={{ display: 'flex', flexDirection: 'column', gap: '4px', alignItems: 'flex-start' }}>
-                          <span className={`am-review-status ${c.manualStatus === 'Graded' ? 'graded' : 'needs-grading'}`}>
-                            {c.manualStatus === 'Graded' ? <CheckCircle2 size={12} /> : <AlertCircle size={12} />}
-                            {c.manualStatus === 'Graded' ? 'Graded' : 'Pending Review'}
-                          </span>
-                          {c.responses.some(r => r.type === 'Coding') && (
-                            <span className="am-coding-flag-pill" title="Contains coding challenges requiring manual evaluation">
-                              <Code2 size={10} /> Coding Assessment
-                            </span>
-                          )}
-                        </div>
-                      </td>
-                      <td>
-                        {c.finalScore != null
-                          ? <span className={`am-final-score ${c.finalScore >= 70 ? 'pass' : 'fail'}`}>{c.finalScore}%</span>
-                          : <span style={{ color: 'var(--text-muted)' }}>—</span>
-                        }
-                      </td>
-                      <td><RecommendationBadge rec={c.recommendation} /></td>
-                      <td style={{ textAlign: 'center' }}>
-                        <div style={{ display: 'flex', gap: '6px', justifyContent: 'center' }}>
-                          <button className="am-btn am-btn--review" onClick={() => openGrading(c)}>
-                            <Eye size={14} /> {c.manualStatus === 'Graded' ? 'Evaluate' : 'Review & Evaluate'}
-                          </button>
-                          <button
-                            className="am-btn am-btn--ghost"
-                            style={{ padding: '6px 10px', fontSize: '12px' }}
-                            onClick={() => navigate(`/recruiter/assessments/report/${c.id}`)}
-                            title="Open Full Candidate Evaluation Dossier"
-                          >
-                            Dossier
-                          </button>
-                        </div>
-                      </td>
-                    </tr>
-                  ))}
-                  {loading && (
-                    <tr><td colSpan={8} className="am-table-empty">
-                      <Loader2 size={28} className="spin" style={{ margin: '0 auto 8px' }} />
-                      <span>Loading candidate submissions...</span>
-                    </td></tr>
-                  )}
-                  {!loading && !filtered.length && (
-                    <tr><td colSpan={8} className="am-table-empty">
-                      <Users size={32} />
-                      <strong>No candidates found</strong>
-                      <span>Candidates will appear here once they submit their assessments.</span>
-                    </td></tr>
-                  )}
-                </tbody>
-              </table>
-            </div>
-            <div className="am-table-footer">
-              <span>Showing <strong>{filtered.length}</strong> of <strong>{candidates.length}</strong> submissions</span>
-              <div className="am-pagination">
-                <button disabled><ChevronLeft size={14} /> Previous</button>
-                <button className="active">1</button>
-                <button>Next <ChevronRight size={14} /></button>
               </div>
-            </div>
 
-            {/* ── Grading Drawer ── */}
-            {gradingCandidate && (
-              <div className="am-overlay" onMouseDown={e => e.target === e.currentTarget && setGradingCandidate(null)}>
-                <div className="am-grading-drawer">
-                  {/* Left Panel */}
-                  <aside className="am-grading-left">
-                    <header className="am-grading-left__header">
-                      <button className="am-icon-btn" onClick={() => setGradingCandidate(null)}><X size={18} /></button>
-                      <span>Candidate Evaluation</span>
-                    </header>
-                    <div className="am-grading-profile">
-                      <div className="am-avatar am-avatar--lg">{gradingCandidate.initials}</div>
-                      <h3>{gradingCandidate.name}</h3>
-                      <p className="am-role-pill" style={{ alignSelf: 'center' }}>{gradingCandidate.role}</p>
-                    </div>
-                    <div className="am-grading-stats">
-                      <div className="am-grading-stat">
-                        <span>CV Match Rank</span>
-                        <strong>#{gradingCandidate.cvMatchRank}</strong>
-                      </div>
-                      <div className="am-grading-stat">
-                        <span>Auto-Graded Score</span>
-                        <strong className="am-score-chip">{gradingCandidate.autoScore}%</strong>
-                      </div>
-                      <div className="am-grading-stat">
-                        <span>Completed</span>
-                        <strong>{gradingCandidate.completedDate}</strong>
-                      </div>
-                      <div className="am-grading-stat">
-                        <span>Manual Review</span>
-                        <span className={`am-review-status ${gradingCandidate.manualStatus === 'Graded' ? 'graded' : 'needs-grading'}`}>
-                          {gradingCandidate.manualStatus}
+              {/* Mandatory Review Alert Banner */}
+              {gradingCandidate.responses.some(r => r.type === 'Coding') && gradingCandidate.manualStatus !== 'Graded' && (
+                <div className="am-mandatory-alert-card">
+                  <div className="am-mandatory-alert-icon">
+                    <ShieldAlert size={18} />
+                  </div>
+                  <div className="am-mandatory-alert-body">
+                    <strong>Mandatory Technical Interviewer Review Required</strong>
+                    <p>This assessment contains hands-on programming challenges. Final scores, candidate ranking, and printable dossier export remain locked until all coding solutions are manually evaluated.</p>
+                  </div>
+                </div>
+              )}
+
+              <div className="am-responses">
+                {gradingCandidate.responses.map((r, idx) => (
+                  <div key={r.id} className="am-response-card">
+                    <div className="am-response-card__header">
+                      <span className="am-response-num">Q{idx + 1}</span>
+                      <TypeBadge type={r.type} />
+                      <span className="am-response-pts">{r.maxPoints} pts</span>
+                      {r.type === 'MCQ' && (
+                        <span className={`am-mcq-result ${r.correct ? 'correct' : 'incorrect'}`}>
+                          {r.correct ? <CheckCircle2 size={14} /> : <XCircle size={14} />}
+                          {r.correct ? `Correct (+${r.points} pts)` : `Incorrect (0 pts)`}
                         </span>
-                      </div>
+                      )}
                     </div>
-                    <div className="am-grading-rec">
-                      <label className="am-form-label">Recommendation</label>
-                      <div className="am-rec-selector">
-                        {['Shortlist', 'Pending', 'Reject'].map(r => (
-                          <button key={r} className={`am-rec-opt ${recommendation === r ? 'selected' : ''} ${r.toLowerCase()}`} onClick={() => setRecommendation(r)}>
-                            {r === 'Shortlist' && <Star size={14} />}
-                            {r === 'Pending' && <Clock size={14} />}
-                            {r === 'Reject' && <XCircle size={14} />}
-                            {r}
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-                  </aside>
-
-                  {/* Right Panel */}
-                  <main className="am-grading-right">
-                    {/* Header with Title and Print/Export Dossier Action */}
-                    <div className="am-grading-right__header">
-                      <div>
-                        <h3 style={{ margin: 0, fontSize: '1.05rem', color: '#FFFFFF' }}>Response Review</h3>
-                        <span className="am-badge am-badge--neutral" style={{ marginTop: '4px' }}>
-                          {gradingCandidate.responses.length} questions
-                        </span>
-                      </div>
-
-                      <div style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: '10px' }}>
-                        {gradingCandidate.manualStatus === 'Graded' ? (
-                          <button
-                            type="button"
-                            className="am-btn am-btn--print"
-                            onClick={() => window.print()}
-                            title="Print or Save Official Candidate Report as PDF"
-                          >
-                            <Printer size={15} /> Export PDF / Print Report
-                          </button>
-                        ) : (
-                          <button
-                            type="button"
-                            className="am-btn am-btn--print-locked"
-                            disabled
-                            title="Complete manual grading of all questions below and click 'Save Grades' to unlock official dossier printing"
-                          >
-                            <Lock size={14} /> Report Locked (Grade First)
-                          </button>
-                        )}
-                      </div>
-                    </div>
-
-                    {/* Printable Dossier Header (Only renders on @media print) */}
-                    <div className="am-print-header">
-                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', borderBottom: '2px solid #222', paddingBottom: '12px', marginBottom: '16px' }}>
+                    <p className="am-response-question">{r.question}</p>
+                    <div className="am-response-answer">
+                      <label className="am-response-answer__label"><MessageSquare size={12} /> Candidate's Answer</label>
+                      {r.type === 'Coding' ? (
                         <div>
-                          <h2 style={{ margin: 0, fontSize: '20px', color: '#111827' }}>IntelliHire — Candidate Assessment Dossier</h2>
-                          <span style={{ fontSize: '12px', color: '#6b7280' }}>Confidential Technical Interviewer Dossier &amp; Submission Audit</span>
+                          <div className="am-coding-meta-bar">
+                            <span className="am-code-lang-tag"><Braces size={11} /> JavaScript · Algorithm Challenge</span>
+                            <div className={`am-test-runner-pill ${r.answer.includes('Could not complete') ? 'failed' : 'passed'}`}>
+                              {r.answer.includes('Could not complete') ? <XCircle size={12} /> : <CheckCircle2 size={12} />}
+                              <span>{r.answer.includes('Could not complete') ? '0/4 Tests Passed (Incomplete Solution)' : '4/4 Automated Test Cases Passed'}</span>
+                              <small>({r.answer.includes('Could not complete') ? 'DNF' : '28ms · 16.4 MB'})</small>
+                            </div>
+                          </div>
+                          <pre className="am-code-block">{r.answer}</pre>
                         </div>
-                        <div style={{ textAlign: 'right', fontSize: '12px', color: '#374151' }}>
-                          <div>Candidate: <strong>{gradingCandidate.name}</strong></div>
-                          <div>Applied Role: <strong>{gradingCandidate.role}</strong></div>
-                          <div>Final Score: <strong>{gradingCandidate.finalScore ?? gradingCandidate.autoScore}% ({gradingCandidate.manualStatus})</strong></div>
-                          <div>Completed: <strong>{gradingCandidate.completedDate}</strong></div>
-                        </div>
-                      </div>
+                      ) : (
+                        <p className="am-answer-text">{r.answer}</p>
+                      )}
                     </div>
-
-                    {/* Mandatory Review Alert Banner */}
-                    {gradingCandidate.responses.some(r => r.type === 'Coding') && gradingCandidate.manualStatus !== 'Graded' && (
-                      <div className="am-mandatory-alert-card">
-                        <div className="am-mandatory-alert-icon">
-                          <ShieldAlert size={18} />
+                    {r.type !== 'MCQ' && (
+                      <div className="am-manual-grading">
+                        <div className="am-rubric">
+                          <label className="am-response-answer__label"><Eye size={12} /> Scoring Rubric & Benchmark</label>
+                          <p className="am-rubric-text">{r.rubric}</p>
                         </div>
-                        <div className="am-mandatory-alert-body">
-                          <strong>Mandatory Technical Interviewer Review Required</strong>
-                          <p>This assessment contains hands-on programming challenges. Final scores, candidate ranking, and printable dossier export remain locked until all coding solutions are manually evaluated.</p>
+
+                        {/* Interactive Coding Rubrics */}
+                        {r.type === 'Coding' && (
+                          <div className="am-coding-rubrics-card">
+                            <div className="am-coding-rubrics-title">
+                              <span>Technical Evaluation Criteria (1–5 Scale)</span>
+                            </div>
+                            <div className="am-coding-rubric-grid">
+                              <div className="am-rubric-metric">
+                                <span>Code Cleanliness</span>
+                                <div className="am-star-row">
+                                  {[1, 2, 3, 4, 5].map(star => (
+                                    <button
+                                      key={star}
+                                      type="button"
+                                      className={`am-star-btn ${(rubrics[r.id]?.cleanliness || 0) >= star ? 'active' : ''}`}
+                                      onClick={() => setRubrics(prev => ({
+                                        ...prev,
+                                        [r.id]: { ...(prev[r.id] || {}), cleanliness: star }
+                                      }))}
+                                    >
+                                      ★
+                                    </button>
+                                  ))}
+                                </div>
+                              </div>
+
+                              <div className="am-rubric-metric">
+                                <span>Optimization</span>
+                                <div className="am-star-row">
+                                  {[1, 2, 3, 4, 5].map(star => (
+                                    <button
+                                      key={star}
+                                      type="button"
+                                      className={`am-star-btn ${(rubrics[r.id]?.optimization || 0) >= star ? 'active' : ''}`}
+                                      onClick={() => setRubrics(prev => ({
+                                        ...prev,
+                                        [r.id]: { ...(prev[r.id] || {}), optimization: star }
+                                      }))}
+                                    >
+                                      ★
+                                    </button>
+                                  ))}
+                                </div>
+                              </div>
+
+                              <div className="am-rubric-metric">
+                                <span>Readability & Naming</span>
+                                <div className="am-star-row">
+                                  {[1, 2, 3, 4, 5].map(star => (
+                                    <button
+                                      key={star}
+                                      type="button"
+                                      className={`am-star-btn ${(rubrics[r.id]?.readability || 0) >= star ? 'active' : ''}`}
+                                      onClick={() => setRubrics(prev => ({
+                                        ...prev,
+                                        [r.id]: { ...(prev[r.id] || {}), readability: star }
+                                      }))}
+                                    >
+                                      ★
+                                    </button>
+                                  ))}
+                                </div>
+                              </div>
+
+                              <div className="am-rubric-metric">
+                                <span>Edge Cases</span>
+                                <div className="am-star-row">
+                                  {[1, 2, 3, 4, 5].map(star => (
+                                    <button
+                                      key={star}
+                                      type="button"
+                                      className={`am-star-btn ${(rubrics[r.id]?.architecture || 0) >= star ? 'active' : ''}`}
+                                      onClick={() => setRubrics(prev => ({
+                                        ...prev,
+                                        [r.id]: { ...(prev[r.id] || {}), architecture: star }
+                                      }))}
+                                    >
+                                      ★
+                                    </button>
+                                  ))}
+                                </div>
+                              </div>
+                            </div>
+                          </div>
+                        )}
+
+                        <div className="am-score-input-row">
+                          <label className="am-form-label">Score
+                            <div className="am-score-input-wrap">
+                              <input
+                                className="am-form-input am-score-input"
+                                type="number"
+                                min={0}
+                                max={r.maxPoints}
+                                value={manualScores[r.id] ?? ''}
+                                onChange={e => setManualScores({ ...manualScores, [r.id]: e.target.value })}
+                                placeholder="0"
+                              />
+                              <span className="am-score-max">/ {r.maxPoints} pts</span>
+                            </div>
+                          </label>
+                          <label className="am-form-label am-comment-label">Evaluator Comments & Feedback
+                            <textarea
+                              className="am-form-input am-form-textarea"
+                              value={comments[r.id] ?? ''}
+                              onChange={e => setComments({ ...comments, [r.id]: e.target.value })}
+                              placeholder="Add specific feedback or interview notes for this response..."
+                              rows={2}
+                            />
+                          </label>
                         </div>
                       </div>
                     )}
+                  </div>
+                ))}
 
-                    <div className="am-responses">
-                      {gradingCandidate.responses.map((r, idx) => (
-                        <div key={r.id} className="am-response-card">
-                          <div className="am-response-card__header">
-                            <span className="am-response-num">Q{idx + 1}</span>
-                            <TypeBadge type={r.type} />
-                            <span className="am-response-pts">{r.maxPoints} pts</span>
-                            {r.type === 'MCQ' && (
-                              <span className={`am-mcq-result ${r.correct ? 'correct' : 'incorrect'}`}>
-                                {r.correct ? <CheckCircle2 size={14} /> : <XCircle size={14} />}
-                                {r.correct ? `Correct (+${r.points} pts)` : `Incorrect (0 pts)`}
-                              </span>
-                            )}
-                          </div>
-                          <p className="am-response-question">{r.question}</p>
-                          <div className="am-response-answer">
-                            <label className="am-response-answer__label"><MessageSquare size={12} /> Candidate's Answer</label>
-                            {r.type === 'Coding' ? (
-                              <div>
-                                <div className="am-coding-meta-bar">
-                                  <span className="am-code-lang-tag"><Braces size={11} /> JavaScript · Algorithm Challenge</span>
-                                  <div className={`am-test-runner-pill ${r.answer.includes('Could not complete') ? 'failed' : 'passed'}`}>
-                                    {r.answer.includes('Could not complete') ? <XCircle size={12} /> : <CheckCircle2 size={12} />}
-                                    <span>{r.answer.includes('Could not complete') ? '0/4 Tests Passed (Incomplete Solution)' : '4/4 Automated Test Cases Passed'}</span>
-                                    <small>({r.answer.includes('Could not complete') ? 'DNF' : '28ms · 16.4 MB'})</small>
-                                  </div>
-                                </div>
-                                <pre className="am-code-block">{r.answer}</pre>
-                              </div>
-                            ) : (
-                              <p className="am-answer-text">{r.answer}</p>
-                            )}
-                          </div>
-                          {r.type !== 'MCQ' && (
-                            <div className="am-manual-grading">
-                              <div className="am-rubric">
-                                <label className="am-response-answer__label"><Eye size={12} /> Scoring Rubric & Benchmark</label>
-                                <p className="am-rubric-text">{r.rubric}</p>
-                              </div>
-
-                              {/* Interactive Coding Rubrics */}
-                              {r.type === 'Coding' && (
-                                <div className="am-coding-rubrics-card">
-                                  <div className="am-coding-rubrics-title">
-                                    <span>Technical Evaluation Criteria (1–5 Scale)</span>
-                                  </div>
-                                  <div className="am-coding-rubric-grid">
-                                    <div className="am-rubric-metric">
-                                      <span>Code Cleanliness</span>
-                                      <div className="am-star-row">
-                                        {[1, 2, 3, 4, 5].map(star => (
-                                          <button
-                                            key={star}
-                                            type="button"
-                                            className={`am-star-btn ${(rubrics[r.id]?.cleanliness || 0) >= star ? 'active' : ''}`}
-                                            onClick={() => setRubrics(prev => ({
-                                              ...prev,
-                                              [r.id]: { ...(prev[r.id] || {}), cleanliness: star }
-                                            }))}
-                                          >
-                                            ★
-                                          </button>
-                                        ))}
-                                      </div>
-                                    </div>
-
-                                    <div className="am-rubric-metric">
-                                      <span>Optimization</span>
-                                      <div className="am-star-row">
-                                        {[1, 2, 3, 4, 5].map(star => (
-                                          <button
-                                            key={star}
-                                            type="button"
-                                            className={`am-star-btn ${(rubrics[r.id]?.optimization || 0) >= star ? 'active' : ''}`}
-                                            onClick={() => setRubrics(prev => ({
-                                              ...prev,
-                                              [r.id]: { ...(prev[r.id] || {}), optimization: star }
-                                            }))}
-                                          >
-                                            ★
-                                          </button>
-                                        ))}
-                                      </div>
-                                    </div>
-
-                                    <div className="am-rubric-metric">
-                                      <span>Readability & Naming</span>
-                                      <div className="am-star-row">
-                                        {[1, 2, 3, 4, 5].map(star => (
-                                          <button
-                                            key={star}
-                                            type="button"
-                                            className={`am-star-btn ${(rubrics[r.id]?.readability || 0) >= star ? 'active' : ''}`}
-                                            onClick={() => setRubrics(prev => ({
-                                              ...prev,
-                                              [r.id]: { ...(prev[r.id] || {}), readability: star }
-                                            }))}
-                                          >
-                                            ★
-                                          </button>
-                                        ))}
-                                      </div>
-                                    </div>
-
-                                    <div className="am-rubric-metric">
-                                      <span>Edge Cases</span>
-                                      <div className="am-star-row">
-                                        {[1, 2, 3, 4, 5].map(star => (
-                                          <button
-                                            key={star}
-                                            type="button"
-                                            className={`am-star-btn ${(rubrics[r.id]?.architecture || 0) >= star ? 'active' : ''}`}
-                                            onClick={() => setRubrics(prev => ({
-                                              ...prev,
-                                              [r.id]: { ...(prev[r.id] || {}), architecture: star }
-                                            }))}
-                                          >
-                                            ★
-                                          </button>
-                                        ))}
-                                      </div>
-                                    </div>
-                                  </div>
-                                </div>
-                              )}
-
-                              <div className="am-score-input-row">
-                                <label className="am-form-label">Score
-                                  <div className="am-score-input-wrap">
-                                    <input
-                                      className="am-form-input am-score-input"
-                                      type="number"
-                                      min={0}
-                                      max={r.maxPoints}
-                                      value={manualScores[r.id] ?? ''}
-                                      onChange={e => setManualScores({ ...manualScores, [r.id]: e.target.value })}
-                                      placeholder="0"
-                                    />
-                                    <span className="am-score-max">/ {r.maxPoints} pts</span>
-                                  </div>
-                                </label>
-                                <label className="am-form-label am-comment-label">Evaluator Comments & Feedback
-                                  <textarea
-                                    className="am-form-input am-form-textarea"
-                                    value={comments[r.id] ?? ''}
-                                    onChange={e => setComments({ ...comments, [r.id]: e.target.value })}
-                                    placeholder="Add specific feedback or interview notes for this response..."
-                                    rows={2}
-                                  />
-                                </label>
-                              </div>
-                            </div>
-                          )}
-                        </div>
-                      ))}
-
-                      {/* Printable Interviewer Evaluation Scorecard */}
-                      <div className="am-print-scorecard">
-                        <h4 style={{ margin: '0 0 10px 0', fontSize: '14px', color: '#111827' }}>
-                          ✍️ Technical Interviewer Evaluation Scorecard
-                        </h4>
-                        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px', fontSize: '13px', color: '#374151' }}>
-                          <div>Code Cleanliness &amp; Style: [ &nbsp;&nbsp;&nbsp;&nbsp; ] / 10</div>
-                          <div>Algorithmic Optimization: [ &nbsp;&nbsp;&nbsp;&nbsp; ] / 10</div>
-                          <div>System Architecture Knowledge: [ &nbsp;&nbsp;&nbsp;&nbsp; ] / 10</div>
-                          <div>Technical Communication: [ &nbsp;&nbsp;&nbsp;&nbsp; ] / 10</div>
-                        </div>
-                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '16px', paddingTop: '10px', borderTop: '1px solid #d1d5db', fontSize: '12px', color: '#374151' }}>
-                          <div>Interviewer Signature: _______________________</div>
-                          <div>Decision: [ &nbsp;] Strong Hire &nbsp;&nbsp; [ &nbsp;] Hire &nbsp;&nbsp; [ &nbsp;] Hold &nbsp;&nbsp; [ &nbsp;] Reject</div>
-                        </div>
-                      </div>
-                    </div>
-
-                    {/* Bottom Footer Actions */}
-                    <div className="am-grading-footer">
-                      <button className="am-btn am-btn--ghost" onClick={() => setGradingCandidate(null)}>
-                        {gradingCandidate.manualStatus === 'Graded' ? 'Close' : 'Cancel'}
-                      </button>
-
-                      <button className="am-btn am-btn--primary" onClick={saveGrades}>
-                        <CheckCircle2 size={16} /> {gradingCandidate.manualStatus === 'Graded' ? 'Update Evaluation & Grades' : 'Finalize Review & Unlock Report'}
-                      </button>
-                    </div>
-                  </main>
-                </div>
-              </div>
-            )}
-          </div>
-          );
-}
-
-          /* ─────────────────────────────────────────────────────────────────
-             MAIN PAGE
-          ───────────────────────────────────────────────────────────────── */
-
-          const TABS = [
-          {id: 'question-bank', label: 'Question Bank', icon: BookOpen },
-          {id: 'assessments', label: 'Assessments', icon: ClipboardList },
-          {id: 'candidate-results', label: 'Candidate Results', icon: BarChart3 },
-          ];
-
-          function AssessmentsPage({defaultTab = 'question-bank'}) {
-  const location = useLocation();
-          const [sidebarOpen, setSidebarOpen] = useState(false);
-          const [activeTab, setActiveTab] = useState(location.state?.tab || defaultTab);
-
-          return (
-          <div className="am-shell">
-            <RecruiterSidebar isOpen={sidebarOpen} onClose={() => setSidebarOpen(false)} activeItem="Assessments" />
-            <div className="am-shell__main">
-              <TopBar
-                user={{ name: 'Sarah Parker', role: 'Talent Acquisition Partner' }}
-                notificationsCount={3}
-                breadcrumbItems={[
-                  { label: 'Recruiter Dashboard', path: '/recruiter/dashboard' },
-                  { label: 'Assessment Management' },
-                ]}
-                searchPlaceholder="Search assessments..."
-                onHamburgerClick={() => setSidebarOpen(true)}
-              />
-              <div className="am-page">
-                {/* ── Page Header ── */}
-                <div className="am-page__header">
-                  <div>
-                    <h1 className="am-page__title">Assessment Management</h1>
-                    <p className="am-page__subtitle">Build your question bank, configure assessment packages, and evaluate candidate responses all in one place.</p>
+                {/* Printable Interviewer Evaluation Scorecard */}
+                <div className="am-print-scorecard">
+                  <h4 style={{ margin: '0 0 10px 0', fontSize: '14px', color: '#111827' }}>
+                    ✍️ Technical Interviewer Evaluation Scorecard
+                  </h4>
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px', fontSize: '13px', color: '#374151' }}>
+                    <div>Code Cleanliness &amp; Style: [ &nbsp;&nbsp;&nbsp;&nbsp; ] / 10</div>
+                    <div>Algorithmic Optimization: [ &nbsp;&nbsp;&nbsp;&nbsp; ] / 10</div>
+                    <div>System Architecture Knowledge: [ &nbsp;&nbsp;&nbsp;&nbsp; ] / 10</div>
+                    <div>Technical Communication: [ &nbsp;&nbsp;&nbsp;&nbsp; ] / 10</div>
+                  </div>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '16px', paddingTop: '10px', borderTop: '1px solid #d1d5db', fontSize: '12px', color: '#374151' }}>
+                    <div>Interviewer Signature: _______________________</div>
+                    <div>Decision: [ &nbsp;] Strong Hire &nbsp;&nbsp; [ &nbsp;] Hire &nbsp;&nbsp; [ &nbsp;] Hold &nbsp;&nbsp; [ &nbsp;] Reject</div>
                   </div>
                 </div>
-
-                {/* ── Tab Navigation ── */}
-                <nav className="am-tab-nav" role="tablist" aria-label="Assessment sections">
-                  {TABS.map(({ id, label, icon: Icon }) => (
-                    <button
-                      key={id}
-                      role="tab"
-                      aria-selected={activeTab === id}
-                      className={`am-tab-btn ${activeTab === id ? 'active' : ''}`}
-                      onClick={() => setActiveTab(id)}
-                    >
-                      <Icon size={16} />
-                      {label}
-                    </button>
-                  ))}
-                </nav>
-
-                {/* ── Tab Panels ── */}
-                <div className="am-tab-content">
-                  {activeTab === 'question-bank' && <QuestionBankTab />}
-                  {activeTab === 'assessments' && <AssessmentsTab />}
-                  {activeTab === 'candidate-results' && <CandidateResultsTab />}
-                </div>
               </div>
-            </div>
+
+              {/* Bottom Footer Actions */}
+              <div className="am-grading-footer">
+                <button className="am-btn am-btn--ghost" onClick={() => setGradingCandidate(null)}>
+                  {gradingCandidate.manualStatus === 'Graded' ? 'Close' : 'Cancel'}
+                </button>
+
+                <button className="am-btn am-btn--primary" onClick={saveGrades}>
+                  <CheckCircle2 size={16} /> {gradingCandidate.manualStatus === 'Graded' ? 'Update Evaluation & Grades' : 'Finalize Review & Unlock Report'}
+                </button>
+              </div>
+            </main>
           </div>
-          );
+        </div>
+      )}
+    </div>
+  );
 }
 
-          export default AssessmentsPage;
+/* ─────────────────────────────────────────────────────────────────
+   MAIN PAGE
+───────────────────────────────────────────────────────────────── */
+
+const TABS = [
+  { id: 'question-bank', label: 'Question Bank', icon: BookOpen },
+  { id: 'assessments', label: 'Assessments', icon: ClipboardList },
+  { id: 'candidate-results', label: 'Candidate Results', icon: BarChart3 },
+];
+
+function AssessmentsPage({ defaultTab = 'question-bank' }) {
+  const location = useLocation();
+  const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [activeTab, setActiveTab] = useState(location.state?.tab || defaultTab);
+
+  return (
+    <div className="am-shell">
+      <RecruiterSidebar isOpen={sidebarOpen} onClose={() => setSidebarOpen(false)} activeItem="Assessments" />
+      <div className="am-shell__main">
+        <TopBar
+          user={{ name: 'Sarah Parker', role: 'Talent Acquisition Partner' }}
+          notificationsCount={3}
+          breadcrumbItems={[
+            { label: 'Recruiter Dashboard', path: '/recruiter/dashboard' },
+            { label: 'Assessment Management' },
+          ]}
+          searchPlaceholder="Search assessments..."
+          onHamburgerClick={() => setSidebarOpen(true)}
+        />
+        <div className="am-page">
+          {/* ── Page Header ── */}
+          <div className="am-page__header">
+            <div>
+              <h1 className="am-page__title">Assessment Management</h1>
+              <p className="am-page__subtitle">Build your question bank, configure assessment packages, and evaluate candidate responses all in one place.</p>
+            </div>
+          </div>
+
+          {/* ── Tab Navigation ── */}
+          <nav className="am-tab-nav" role="tablist" aria-label="Assessment sections">
+            {TABS.map(({ id, label, icon: Icon }) => (
+              <button
+                key={id}
+                role="tab"
+                aria-selected={activeTab === id}
+                className={`am-tab-btn ${activeTab === id ? 'active' : ''}`}
+                onClick={() => setActiveTab(id)}
+              >
+                <Icon size={16} />
+                {label}
+              </button>
+            ))}
+          </nav>
+
+          {/* ── Tab Panels ── */}
+          <div className="am-tab-content">
+            {activeTab === 'question-bank' && <QuestionBankTab />}
+            {activeTab === 'assessments' && <AssessmentsTab />}
+            {activeTab === 'candidate-results' && <CandidateResultsTab />}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export default AssessmentsPage;
