@@ -1,5 +1,39 @@
 const db = require('../config/db');
 
+const toNumericOrDefault = (val, fallback) => {
+  if (val === undefined || val === null || val === '') return fallback;
+  const num = Number(val);
+  return Number.isFinite(num) ? num : fallback;
+};
+
+const normalizeSkillsInput = (rawSkills) => {
+  if (!Array.isArray(rawSkills)) return [];
+  return rawSkills
+    .map((item) => {
+      if (typeof item === 'string') {
+        const trimmed = item.trim();
+        return trimmed || null;
+      }
+      if (item && typeof item === 'object') {
+        const name = String(item.name || item.skill || item.skill_name || '').trim();
+        if (!name) return null;
+        const rawWeight = Number(item.importance_weight ?? item.weight ?? 3);
+        const importance_weight = Number.isFinite(rawWeight)
+          ? Math.min(5, Math.max(1, Math.round(rawWeight)))
+          : 3;
+        const is_required =
+          item.is_required !== undefined
+            ? Boolean(item.is_required)
+            : item.isRequired !== undefined
+            ? Boolean(item.isRequired)
+            : true;
+        return { name, importance_weight, is_required };
+      }
+      return null;
+    })
+    .filter(Boolean);
+};
+
 /**
  * Formats a raw DB row to camelCase and formats expected by the frontend.
  */
@@ -19,6 +53,18 @@ const formatVacancyRow = (row, user = null, recruiter = null) => {
     : typeof row.qualifications === 'string'
     ? row.qualifications.split('\n').filter(Boolean)
     : [];
+
+  let parsedSkills = [];
+  if (Array.isArray(row.skills)) {
+    parsedSkills = row.skills;
+  } else if (typeof row.skills === 'string' && row.skills.trim()) {
+    try {
+      const json = JSON.parse(row.skills);
+      if (Array.isArray(json)) parsedSkills = json;
+    } catch {
+      parsedSkills = [];
+    }
+  }
 
   const hiringManager =
     row.hiring_manager_name ||
@@ -53,7 +99,16 @@ const formatVacancyRow = (row, user = null, recruiter = null) => {
     requirements,
     qualifications: row.qualifications || [],
     responsibilities: Array.isArray(row.responsibilities) ? row.responsibilities : [],
-    skills: Array.isArray(row.skills) ? row.skills : [],
+    skills: parsedSkills,
+    min_experience_years: toNumericOrDefault(row.min_experience_years, 0),
+    required_education_level: row.required_education_level || 'None',
+    required_education_field: row.required_education_field || '',
+    project_requirements: row.project_requirements || '',
+    certification_requirements: row.certification_requirements || '',
+    skill_weight: toNumericOrDefault(row.skill_weight, 50),
+    education_weight: toNumericOrDefault(row.education_weight, 20),
+    experience_weight: toNumericOrDefault(row.experience_weight, 20),
+    project_weight: toNumericOrDefault(row.project_weight, 10),
     openings: row.openings || 1,
     experienceLevel: row.experience_level || 'senior',
     deadline: row.deadline,
@@ -127,7 +182,28 @@ const createVacancy = async (data, userId = null, recruiterId = null, executor =
   const requireAssessmentTest =
     data.requireAssessmentTest === 'yes' || data.requireAssessmentTest === true;
 
-  const skills = JSON.stringify(data.skills || []);
+  const skills = JSON.stringify(normalizeSkillsInput(data.skills));
+  const minExperienceYears = toNumericOrDefault(
+    data.min_experience_years ?? data.minExperienceYears,
+    0
+  );
+  const requiredEducationLevel = String(
+    data.required_education_level || data.requiredEducationLevel || 'None'
+  ).trim() || 'None';
+  const requiredEducationField = String(
+    data.required_education_field ?? data.requiredEducationField ?? ''
+  ).trim();
+  const projectRequirements = String(
+    data.project_requirements ?? data.projectRequirements ?? ''
+  ).trim();
+  const certificationRequirements = String(
+    data.certification_requirements ?? data.certificationRequirements ?? ''
+  ).trim();
+  const skillWeight = toNumericOrDefault(data.skill_weight ?? data.skillWeight, 50);
+  const educationWeight = toNumericOrDefault(data.education_weight ?? data.educationWeight, 20);
+  const experienceWeight = toNumericOrDefault(data.experience_weight ?? data.experienceWeight, 20);
+  const projectWeight = toNumericOrDefault(data.project_weight ?? data.projectWeight, 10);
+
   const responsibilities = JSON.stringify(
     Array.isArray(data.responsibilities)
       ? data.responsibilities.filter(Boolean)
@@ -187,13 +263,15 @@ const createVacancy = async (data, userId = null, recruiterId = null, executor =
       vacancy_code, user_id, recruiter_id, title, description, department, location,
       work_mode, job_type, experience_level, openings, salary_min, salary_max, salary_range,
       deadline, shortlist_count, require_assessment_test, skills, responsibilities,
-      qualifications, milestones, attendees, panels, admin_reviews, approval_history,
-      activity_log, status, created_at, updated_at
+      qualifications, min_experience_years, required_education_level, required_education_field,
+      project_requirements, certification_requirements, skill_weight, education_weight,
+      experience_weight, project_weight, milestones, attendees, panels, admin_reviews,
+      approval_history, activity_log, status, created_at, updated_at
     )
     VALUES (
       $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14,
       $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26,
-      $27, NOW(), NOW()
+      $27, $28, $29, $30, $31, $32, $33, $34, $35, $36, NOW(), NOW()
     )
     RETURNING *;
   `;
@@ -219,6 +297,15 @@ const createVacancy = async (data, userId = null, recruiterId = null, executor =
     skills,
     responsibilities,
     qualificationsJson,
+    minExperienceYears,
+    requiredEducationLevel,
+    requiredEducationField,
+    projectRequirements,
+    certificationRequirements,
+    skillWeight,
+    educationWeight,
+    experienceWeight,
+    projectWeight,
     milestones,
     attendees,
     panels,
@@ -361,6 +448,34 @@ const updateVacancy = async (identifier, updateData) => {
       updateData.requireAssessmentTest !== undefined
         ? updateData.requireAssessmentTest === 'yes' || updateData.requireAssessmentTest === true
         : undefined,
+    min_experience_years:
+      (updateData.min_experience_years ?? updateData.minExperienceYears) !== undefined
+        ? toNumericOrDefault(updateData.min_experience_years ?? updateData.minExperienceYears, 0)
+        : undefined,
+    required_education_level:
+      updateData.required_education_level ?? updateData.requiredEducationLevel,
+    required_education_field:
+      updateData.required_education_field ?? updateData.requiredEducationField,
+    project_requirements:
+      updateData.project_requirements ?? updateData.projectRequirements,
+    certification_requirements:
+      updateData.certification_requirements ?? updateData.certificationRequirements,
+    skill_weight:
+      (updateData.skill_weight ?? updateData.skillWeight) !== undefined
+        ? toNumericOrDefault(updateData.skill_weight ?? updateData.skillWeight, 50)
+        : undefined,
+    education_weight:
+      (updateData.education_weight ?? updateData.educationWeight) !== undefined
+        ? toNumericOrDefault(updateData.education_weight ?? updateData.educationWeight, 20)
+        : undefined,
+    experience_weight:
+      (updateData.experience_weight ?? updateData.experienceWeight) !== undefined
+        ? toNumericOrDefault(updateData.experience_weight ?? updateData.experienceWeight, 20)
+        : undefined,
+    project_weight:
+      (updateData.project_weight ?? updateData.projectWeight) !== undefined
+        ? toNumericOrDefault(updateData.project_weight ?? updateData.projectWeight, 10)
+        : undefined,
     status: updateData.status,
   };
 
@@ -371,8 +486,8 @@ const updateVacancy = async (identifier, updateData) => {
     }
   });
 
-  if (updateData.skills) {
-    values.push(JSON.stringify(updateData.skills));
+  if (updateData.skills !== undefined) {
+    values.push(JSON.stringify(normalizeSkillsInput(updateData.skills)));
     fields.push(`skills = $${values.length}`);
   }
 

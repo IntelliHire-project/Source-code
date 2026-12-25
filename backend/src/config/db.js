@@ -265,6 +265,15 @@ const initializeDatabase = async () => {
         skills JSONB DEFAULT '[]'::jsonb,
         responsibilities JSONB DEFAULT '[]'::jsonb,
         qualifications JSONB DEFAULT '[]'::jsonb,
+        min_experience_years NUMERIC(4,1) NOT NULL DEFAULT 0,
+        required_education_level TEXT NOT NULL DEFAULT 'None',
+        required_education_field TEXT NOT NULL DEFAULT '',
+        project_requirements TEXT NOT NULL DEFAULT '',
+        certification_requirements TEXT NOT NULL DEFAULT '',
+        skill_weight NUMERIC(5,2) NOT NULL DEFAULT 50,
+        education_weight NUMERIC(5,2) NOT NULL DEFAULT 20,
+        experience_weight NUMERIC(5,2) NOT NULL DEFAULT 20,
+        project_weight NUMERIC(5,2) NOT NULL DEFAULT 10,
         milestones JSONB DEFAULT '[]'::jsonb,
         attendees JSONB DEFAULT '[]'::jsonb,
         panels JSONB DEFAULT '[]'::jsonb,
@@ -276,6 +285,19 @@ const initializeDatabase = async () => {
         created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
         updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
       );
+    `);
+
+    await client.query(`
+      ALTER TABLE vacancies
+        ADD COLUMN IF NOT EXISTS min_experience_years NUMERIC(4,1) NOT NULL DEFAULT 0,
+        ADD COLUMN IF NOT EXISTS required_education_level TEXT NOT NULL DEFAULT 'None',
+        ADD COLUMN IF NOT EXISTS required_education_field TEXT NOT NULL DEFAULT '',
+        ADD COLUMN IF NOT EXISTS project_requirements TEXT NOT NULL DEFAULT '',
+        ADD COLUMN IF NOT EXISTS certification_requirements TEXT NOT NULL DEFAULT '',
+        ADD COLUMN IF NOT EXISTS skill_weight NUMERIC(5,2) NOT NULL DEFAULT 50,
+        ADD COLUMN IF NOT EXISTS education_weight NUMERIC(5,2) NOT NULL DEFAULT 20,
+        ADD COLUMN IF NOT EXISTS experience_weight NUMERIC(5,2) NOT NULL DEFAULT 20,
+        ADD COLUMN IF NOT EXISTS project_weight NUMERIC(5,2) NOT NULL DEFAULT 10;
     `);
 
     await client.query(`
