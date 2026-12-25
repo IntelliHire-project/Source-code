@@ -53,6 +53,7 @@ describe('applicationController Unit Tests', () => {
     findVacancyByIdOrCode.mockResolvedValueOnce({
       id: 'VAC-001',
       numericId: 1,
+      status: 'published',
       title: 'Frontend Engineer',
       skill_weight: 50,
       education_weight: 20,
@@ -103,6 +104,70 @@ describe('applicationController Unit Tests', () => {
       }),
       201
     );
+  });
+
+  // Different CV contents make it possible to detect accidental use of the active profile.
+  test('uses the selected CV rather than the active CV profile', async () => {
+    findVacancyByIdOrCode.mockResolvedValue({
+      numericId: 1, status: 'published', skills: ['Python', 'React.js'],
+    });
+    candidateModel.findCandidateByUserId.mockResolvedValue({
+      id: 99,
+      skills: ['React.js'],
+      activeCv: { id: 7, raw_text: 'React.js' },
+      cvs: [{ id: 8, cv_name: 'Other.pdf', raw_text: 'Skills\nPython' }],
+    });
+    applicationModel.upsertApplicationWithScore.mockResolvedValue({ id: 501 });
+    req.body.cvId = 8;
+
+    await applyToVacancyHandler(req, res);
+    expect(applicationModel.upsertApplicationWithScore).toHaveBeenCalledWith(
+      expect.objectContaining({
+        cv_id: 8,
+        matched_skills: ['Python'],
+        missing_required_skills: ['React.js'],
+      })
+    );
+  });
+
+  // Draft jobs and missing or unowned CVs must not reach the application insert.
+  test('requires a valid owned CV and rejects unavailable jobs', async () => {
+    findVacancyByIdOrCode.mockResolvedValueOnce({ numericId: 1, status: 'draft' })
+      .mockResolvedValue({ numericId: 1, status: 'published' });
+    await applyToVacancyHandler(req, res);
+    expect(errorResponse).toHaveBeenCalledWith(res, 'Vacancy not found.', 404);
+    candidateModel.findCandidateByUserId.mockResolvedValue({ id: 99, cvs: [], activeCv: null });
+    await applyToVacancyHandler(req, res);
+    expect(errorResponse).toHaveBeenCalledWith(res, 'Select a CV before applying.', 400);
+    req.body.cvId = 8;
+    await applyToVacancyHandler(req, res);
+    expect(errorResponse).toHaveBeenCalledWith(res, 'Selected CV was not found for your account.', 404);
+    expect(applicationModel.upsertApplicationWithScore).not.toHaveBeenCalled();
+  });
+
+  // A failed insert for a still-published job is reported as an existing application.
+  test('rejects duplicate submissions', async () => {
+    findVacancyByIdOrCode.mockResolvedValue({ numericId: 1, status: 'published' });
+    candidateModel.findCandidateByUserId.mockResolvedValue({
+      id: 99, activeCv: { id: 7, raw_text: '' }, cvs: [{ id: 7, raw_text: '' }],
+    });
+    applicationModel.upsertApplicationWithScore.mockResolvedValue(null);
+    await applyToVacancyHandler(req, res);
+    expect(errorResponse).toHaveBeenCalledWith(res, 'You have already applied for this job.', 409);
+  });
+
+  // Missing archived-CV text must not silently fall back to another CV's profile.
+  test('does not score a different CV using the active profile when its text is missing', async () => {
+    findVacancyByIdOrCode.mockResolvedValue({ numericId: 1, status: 'published' });
+    candidateModel.findCandidateByUserId.mockResolvedValue({
+      id: 99, activeCv: { id: 7 }, cvs: [{ id: 8, raw_text: '' }],
+    });
+    req.body.cvId = 8;
+    await applyToVacancyHandler(req, res);
+    expect(errorResponse).toHaveBeenCalledWith(
+      res, 'This CV has no extracted text. Please upload it again before applying.', 400
+    );
+    expect(applicationModel.upsertApplicationWithScore).not.toHaveBeenCalled();
   });
 
   test('getVacancyRankingsHandler returns 404 when vacancy missing and 200 with rankings when found', async () => {

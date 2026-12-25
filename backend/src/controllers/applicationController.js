@@ -6,6 +6,7 @@ const {
   findApplicationsByCandidateId,
 } = require('../models/applicationModel');
 const { evaluateCandidateMatch } = require('../services/matching/matchingEngine');
+const { localExtractFallback } = require('../services/nlpService');
 const { successResponse, errorResponse } = require('../utils/response');
 
 /**
@@ -16,41 +17,48 @@ const applyToVacancyHandler = async (req, res) => {
   try {
     const { id } = req.params;
     const vacancy = await findVacancyByIdOrCode(id);
-    if (!vacancy) {
+    // A direct API request must not apply to a draft or closed vacancy.
+    if (!vacancy || vacancy.status?.toLowerCase() !== 'published') {
       return errorResponse(res, 'Vacancy not found.', 404);
     }
 
-    let candidate = await candidateModel.findCandidateByUserId(req.user.id);
+    const candidate = await candidateModel.findCandidateByUserId(req.user.id);
     if (!candidate) {
-      candidate = await candidateModel.createCandidate(req.user.id);
-      candidate.cvs = [];
-      candidate.activeCv = null;
+      return errorResponse(res, 'Upload a CV before applying.', 400);
     }
 
-    const requestedCvId = req.body.cvId ? parseInt(req.body.cvId, 10) : null;
-    let selectedCv = candidate.activeCv || null;
-    if (requestedCvId && Array.isArray(candidate.cvs)) {
-      const found = candidate.cvs.find((cv) => cv.id === requestedCvId);
-      if (!found) {
-        return errorResponse(res, 'Selected CV was not found for your account.', 404);
-      }
-      selectedCv = found;
+    // Resolve only the candidate's own CVs; omit cvId to use their active CV.
+    const requestedCvId = req.body?.cvId;
+    if (requestedCvId != null && (!/^\d+$/.test(String(requestedCvId)) || Number(requestedCvId) < 1)) {
+      return errorResponse(res, 'Invalid CV ID.', 400);
+    }
+    const selectedCv = requestedCvId != null
+      ? candidate.cvs?.find((cv) => String(cv.id) === String(requestedCvId))
+      : candidate.activeCv;
+    if (!selectedCv) {
+      return errorResponse(res, requestedCvId != null
+        ? 'Selected CV was not found for your account.'
+        : 'Select a CV before applying.', requestedCvId != null ? 404 : 400);
     }
 
-    const extractedInput = req.body.extractedData || {};
+    // Another CV needs saved text because the candidate profile describes the active one.
+    const isActiveCv = String(candidate.activeCv?.id) === String(selectedCv.id);
+    if (!isActiveCv && !selectedCv.raw_text?.trim()) {
+      return errorResponse(res, 'This CV has no extracted text. Please upload it again before applying.', 400);
+    }
+    // The candidate profile reflects the active CV, not an archived CV selected for one application.
+    const extractedInput = isActiveCv
+      ? candidate
+      : localExtractFallback(selectedCv.raw_text, selectedCv.cv_name);
+
     const candidateData = {
-      skills: Array.isArray(extractedInput.skills) ? extractedInput.skills : candidate.skills || [],
-      education: Array.isArray(extractedInput.education)
-        ? extractedInput.education
-        : candidate.education || [],
-      experience: Array.isArray(extractedInput.experience)
-        ? extractedInput.experience
-        : candidate.experience || [],
+      skills: extractedInput.skills || [],
+      education: extractedInput.education || [],
+      experience: extractedInput.experience || [],
       projects: extractedInput.projects || [],
       certifications: extractedInput.certifications || [],
-      bio: candidate.bio || '',
-      rawText: extractedInput.rawText || selectedCv?.raw_text || '',
-      totalExperienceYears: extractedInput.totalExperienceYears,
+      bio: extractedInput.bio || '',
+      rawText: selectedCv.raw_text || '',
     };
 
     const matchResult = evaluateCandidateMatch(vacancy, candidateData);
@@ -58,9 +66,9 @@ const applyToVacancyHandler = async (req, res) => {
     const application = await upsertApplicationWithScore({
       vacancy_id: vacancy.numericId,
       candidate_id: candidate.id,
-      cv_id: selectedCv ? selectedCv.id : null,
+      cv_id: selectedCv.id,
       candidate_name: candidate.name || req.user.fullName || 'Candidate',
-      cv_url: selectedCv ? selectedCv.cv_url : null,
+      cv_url: selectedCv.cv_url,
       raw_text: candidateData.rawText,
       extracted_data: candidateData,
       overall_score: matchResult.overallScore,
@@ -75,6 +83,15 @@ const applyToVacancyHandler = async (req, res) => {
       matching_explanation: matchResult.explanation,
       status: 'applied',
     });
+
+    // The atomic insert can reject a duplicate or a vacancy unpublished during the request.
+    if (!application) {
+      const currentVacancy = await findVacancyByIdOrCode(id);
+      if (!currentVacancy || currentVacancy.status?.toLowerCase() !== 'published') {
+        return errorResponse(res, 'Vacancy not found.', 404);
+      }
+      return errorResponse(res, 'You have already applied for this job.', 409);
+    }
 
     return successResponse(
       res,
@@ -136,8 +153,24 @@ const getMyApplicationsHandler = async (req, res) => {
   }
 };
 
+// Look up details through the signed-in candidate so another user's application stays inaccessible.
+const getMyApplicationHandler = async (req, res) => {
+  try {
+    const candidate = await candidateModel.findCandidateByUserId(req.user.id);
+    const applications = candidate
+      ? await findApplicationsByCandidateId(candidate.id, req.params.id)
+      : [];
+    if (!applications.length) return errorResponse(res, 'Application not found.', 404);
+    return successResponse(res, 'Application retrieved successfully.', { application: applications[0] });
+  } catch (error) {
+    console.error('Error fetching candidate application:', error);
+    return errorResponse(res, 'Failed to retrieve application.', 500);
+  }
+};
+
 module.exports = {
   applyToVacancyHandler,
   getVacancyRankingsHandler,
   getMyApplicationsHandler,
+  getMyApplicationHandler,
 };

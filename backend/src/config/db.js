@@ -313,32 +313,37 @@ const initializeDatabase = async () => {
         ADD COLUMN IF NOT EXISTS project_weight NUMERIC(5,2) NOT NULL DEFAULT 10;
     `);
 
-    // Create applications table with matching scores
+    // Both branches created applications with different columns; add the missing scoring fields
+    // and copy the existing timestamp into the other name before making both mandatory.
+    // IF NOT EXISTS and the null-only update keep this upgrade safe to repeat on startup.
     await client.query(`
-      CREATE TABLE IF NOT EXISTS applications (
-        id SERIAL PRIMARY KEY,
-        vacancy_id INTEGER NOT NULL REFERENCES vacancies(id) ON DELETE CASCADE,
-        candidate_id INTEGER NOT NULL REFERENCES candidates(id) ON DELETE CASCADE,
-        cv_id INTEGER REFERENCES candidate_cvs(id) ON DELETE SET NULL,
-        candidate_name TEXT,
-        cv_url TEXT,
-        raw_text TEXT,
-        extracted_data JSONB DEFAULT '{}'::jsonb,
-        overall_score NUMERIC(5,2) NOT NULL DEFAULT 0,
-        skills_score NUMERIC(5,2) NOT NULL DEFAULT 0,
-        education_score NUMERIC(5,2) NOT NULL DEFAULT 0,
-        experience_score NUMERIC(5,2) NOT NULL DEFAULT 0,
-        projects_score NUMERIC(5,2) NOT NULL DEFAULT 0,
-        matched_skills JSONB DEFAULT '[]'::jsonb,
-        missing_required_skills JSONB DEFAULT '[]'::jsonb,
-        missing_preferred_skills JSONB DEFAULT '[]'::jsonb,
-        score_breakdown JSONB DEFAULT '{}'::jsonb,
-        matching_explanation TEXT,
-        status TEXT NOT NULL DEFAULT 'applied',
-        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-        UNIQUE (vacancy_id, candidate_id)
-      );
+      ALTER TABLE applications
+        ADD COLUMN IF NOT EXISTS cv_id INTEGER REFERENCES candidate_cvs(id) ON DELETE SET NULL,
+        ADD COLUMN IF NOT EXISTS candidate_name TEXT,
+        ADD COLUMN IF NOT EXISTS cv_url TEXT,
+        ADD COLUMN IF NOT EXISTS raw_text TEXT,
+        ADD COLUMN IF NOT EXISTS extracted_data JSONB DEFAULT '{}'::jsonb,
+        ADD COLUMN IF NOT EXISTS overall_score NUMERIC(5,2) NOT NULL DEFAULT 0,
+        ADD COLUMN IF NOT EXISTS skills_score NUMERIC(5,2) NOT NULL DEFAULT 0,
+        ADD COLUMN IF NOT EXISTS education_score NUMERIC(5,2) NOT NULL DEFAULT 0,
+        ADD COLUMN IF NOT EXISTS experience_score NUMERIC(5,2) NOT NULL DEFAULT 0,
+        ADD COLUMN IF NOT EXISTS projects_score NUMERIC(5,2) NOT NULL DEFAULT 0,
+        ADD COLUMN IF NOT EXISTS matched_skills JSONB DEFAULT '[]'::jsonb,
+        ADD COLUMN IF NOT EXISTS missing_required_skills JSONB DEFAULT '[]'::jsonb,
+        ADD COLUMN IF NOT EXISTS missing_preferred_skills JSONB DEFAULT '[]'::jsonb,
+        ADD COLUMN IF NOT EXISTS score_breakdown JSONB DEFAULT '{}'::jsonb,
+        ADD COLUMN IF NOT EXISTS matching_explanation TEXT,
+        ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ,
+        ADD COLUMN IF NOT EXISTS applied_at TIMESTAMPTZ;
+      UPDATE applications
+        SET created_at = COALESCE(created_at, applied_at, NOW()),
+            applied_at = COALESCE(applied_at, created_at, NOW())
+        WHERE created_at IS NULL OR applied_at IS NULL;
+      ALTER TABLE applications
+        ALTER COLUMN created_at SET DEFAULT NOW(),
+        ALTER COLUMN created_at SET NOT NULL,
+        ALTER COLUMN applied_at SET DEFAULT NOW(),
+        ALTER COLUMN applied_at SET NOT NULL;
     `);
 
     await client.query(`
