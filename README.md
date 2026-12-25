@@ -284,7 +284,10 @@ npm start
 - **Published job board:** `GET /api/vacancies/published` (supports `search`, `jobType`, `experienceLevel`, `location`, `page`, and `limit`), `GET /api/vacancies/published/:id`. Only published vacancies appear; pending payments must be approved first.
 - **Recruiter Approvals & Admin:** `GET /api/admin/recruiters/pending`, `POST /api/admin/recruiters/:id/approve`, `GET /api/admin/metrics`
 
-The candidate job board uses the published endpoints for both search results and job details. These endpoints omit recruiter-only workflow data; job applications are not submitted by the current candidate interface.
+<!-- The candidate flow uses the scoring API while retaining separate active-CV settings. -->
+The candidate job board uses the published endpoints for search and details. Candidates can apply with an uploaded CV using `POST /api/vacancies/:id/apply`; the active CV is selected by default, and choosing another CV does not change it. Applications are available at `GET /api/applications/my` and `GET /api/applications/:id`. Repeat applications are rejected.
+The Apply dialog also accepts a new PDF (up to 5 MB), saves it in CV Management without changing the active CV, and selects it for the current application.
+For a non-active CV, matching uses locally extracted data from its saved text rather than the active CV's profile; this heuristic may differ from the full CV extraction pipeline. A non-active CV without extracted text must be uploaded again.
 The "Top Jobs For You" panel contains sample recommendations and scores; it is not connected to CV matching or live vacancies.
 
 ### NLP Microservice Endpoints (`:5001`)
