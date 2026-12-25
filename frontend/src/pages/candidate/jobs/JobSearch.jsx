@@ -37,7 +37,11 @@ function JobCard({ job, onViewDetails }) {
       </div>
       {job.skills?.length > 0 && (
         <div className="job-card__skills">
-          {job.skills.map((skill) => <span key={skill} className="job-card__skill-tag">{skill}</span>)}
+          {/* Published vacancies can contain either skill names or weighted skill objects. */}
+          {job.skills.map((skill) => {
+            const name = typeof skill === 'string' ? skill : skill?.name || skill?.skill || skill?.skill_name;
+            return name && <span key={name} className="job-card__skill-tag">{name}</span>;
+          })}
         </div>
       )}
       <div className="job-card__footer">

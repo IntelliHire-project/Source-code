@@ -1,17 +1,17 @@
 import React, { useContext, useEffect, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
-import { ArrowLeft, Calendar, Clock, MapPin } from 'lucide-react';
+import { ArrowLeft, Calendar, Clock, MapPin, Briefcase, Check, ClipboardCheck, FileText, Video, CalendarClock, ChevronRight } from 'lucide-react';
 import { getApplication } from '../../../api/applicationApi';
 import { formatApplicationStatus } from '../../../utils/applicationFormatting';
 import { CandidatePageContext } from '../CandidateDashboard/CandidateDashboard';
-import { WithdrawConfirmModal } from '../MyApplications/MyApplications';
 import { fetchMyInvitations } from '../../../api/assessmentApi';
 import { getToken } from '../../../services/storage';
 import { matchInvitationForApplication } from '../../../utils/assessmentInviteUtils';
+import { formatJobDate } from '../jobs/jobFormatting';
 import '../MyApplications/applications.css';
 import './ApplicationDetails.css';
 
-/* ── Mock Data ── */
+/* ── Application status ── */
 
 const STATUS_STEPS = ['Applied', 'Under Review', 'Assessment', 'Interview', 'Decision'];
 
@@ -26,143 +26,6 @@ const STATUS_STEP_INDEX = {
   'Offer Received': 4,
   'Accepted': 3,
 };
-
-const MOCK_DETAILS = {
-  1: {
-    title: 'Senior Frontend Engineer',
-    company: 'TechFlow Systems',
-    location: 'Remote (NYC Based)',
-    appliedDate: 'Oct 28, 2024',
-    applicationId: 'APP-99281-X',
-    status: 'Assessment Invited',
-    about:
-      'Submitted application with CV and cover letter highlighting React and TypeScript expertise. Shortlisted and invited to complete an assessment before the first interview.',
-    nextStep: 'Your recruiter has sent an optional assessment invite with a secure link and deadline.',
-    timeline: { submitted: 'Oct 28, 2024', reviewed: 'Oct 30, 2024', assessment: 'Nov 1, 2024' },
-    assessment: {
-      name: 'Technical Skills Assessment',
-      score: 78,
-      maxScore: 100,
-      passed: true,
-      completedDate: 'Oct 29, 2024',
-      sections: [
-        { label: 'Coding Challenge', score: 82 },
-        { label: 'Frontend Fundamentals', score: 76 },
-        { label: 'Problem Solving', score: 74 },
-      ],
-    },
-    interviews: {
-      total: 3,
-      currentRound: 0,
-      rounds: ['Assessment Review', 'Technical Round', 'HR & Culture'],
-    },
-    upcomingInterviews: [],
-  },
-  2: {
-    title: 'Product Designer',
-    company: 'Nexus Creative',
-    location: 'San Francisco, CA',
-    appliedDate: 'Oct 20, 2024',
-    applicationId: 'APP-88214-B',
-    status: 'Interview Scheduled',
-    about:
-      'Portfolio and resume submitted. Shortlisted after initial screening round and technical assessment.',
-    nextStep: 'Technical interview scheduled. Prepare design challenge.',
-    timeline: { submitted: 'Oct 20, 2024', reviewed: 'Oct 24, 2024', interview: 'Oct 28, 2024' },
-    assessment: {
-      name: 'Design Skills Assessment',
-      score: 92,
-      maxScore: 100,
-      passed: true,
-      completedDate: 'Oct 25, 2024',
-    },
-    interviews: {
-      total: 3,
-      currentRound: 2,
-      rounds: ['Portfolio Review', 'Design Challenge', 'Culture Fit'],
-    },
-    upcomingInterviews: [
-      {
-        round: 'Round 2 — Design Challenge',
-        date: 'Nov 8, 2024',
-        time: '10:00 AM',
-        format: 'Video Call',
-        interviewer: 'Sarah Kim',
-        link: '#',
-      },
-      {
-        round: 'Round 3 — Culture Fit',
-        date: 'Nov 15, 2024',
-        time: '2:30 PM',
-        format: 'In-Person',
-        interviewer: 'James O\'Brien',
-        link: '#',
-      },
-    ],
-  },
-  3: {
-    title: 'Full Stack Developer',
-    company: 'Financier AI',
-    location: 'London, UK',
-    appliedDate: 'Oct 10, 2024',
-    applicationId: 'APP-77102-C',
-    status: 'Rejected',
-    about:
-      'Completed technical assessment but did not meet experience requirements for senior-level role.',
-    nextStep: 'Consider reapplying for mid-level roles in the future.',
-    timeline: { submitted: 'Oct 10, 2024', reviewed: 'Oct 16, 2024' },
-    assessment: {
-      name: 'Full Stack Technical Assessment',
-      score: 54,
-      maxScore: 100,
-      passed: false,
-      completedDate: 'Oct 14, 2024',
-    },
-    interviews: {
-      total: 0,
-      currentRound: 0,
-      rounds: [],
-    },
-    upcomingInterviews: [],
-  },
-  4: {
-    title: 'Cloud Architect',
-    company: 'SkyScale Solutions',
-    location: 'Austin, TX',
-    appliedDate: 'Oct 5, 2024',
-    applicationId: 'APP-65390-D',
-    status: 'Withdrawn',
-    about: 'Application withdrawn after accepting another position.',
-    nextStep: '',
-    timeline: { submitted: 'Oct 5, 2024' },
-    assessment: null,
-    interviews: {
-      total: 0,
-      currentRound: 0,
-      rounds: [],
-    },
-    upcomingInterviews: [],
-  },
-};
-
-/* ── Helpers ── */
-
-function getStatusBadgeClass(status) {
-  switch (status) {
-    case 'Under Review':
-      return 'app-card__status-badge--under-review';
-    case 'Interview Scheduled':
-      return 'app-card__status-badge--interview';
-    case 'Rejected':
-      return 'app-card__status-badge--rejected';
-    case 'Withdrawn':
-      return 'app-card__status-badge--withdrawn';
-    case 'Offer Received':
-      return 'app-card__status-badge--offer';
-    default:
-      return '';
-  }
-}
 
 function getCurrentStep(status) {
   return STATUS_STEP_INDEX[status] ?? 0;
@@ -420,33 +283,58 @@ function getCurrentStep(status) {
     const navigate = useNavigate();
     const { applicationId } = useParams();
     const { setPageLabel } = useContext(CandidatePageContext);
-    const [detail, setDetail] = useState(
-      () => MOCK_DETAILS[applicationId] || MOCK_DETAILS[1]
-    );
-    const [showWithdrawModal, setShowWithdrawModal] = useState(false);
-
-    const currentStep = getCurrentStep(detail.status);
-    const canWithdraw =
-      detail.status !== 'Rejected' &&
-      detail.status !== 'Withdrawn' &&
-      detail.status !== 'Accepted' &&
-      detail.status !== 'Offer Received';
+    // Keep the server record separate from display fields and any matched invitation.
+    const [application, setApplication] = useState(null);
+    const [detail, setDetail] = useState(null);
+    const [loading, setLoading] = useState(true);
+    const [error, setError] = useState('');
+    const [inviteError, setInviteError] = useState('');
+    const [retry, setRetry] = useState(0);
 
     useEffect(() => {
       setPageLabel('APPLICATION DETAILS');
     }, [setPageLabel]);
 
+    // Load the requested application rather than showing mock details for unknown IDs.
     useEffect(() => {
+      let active = true;
+      setApplication(null);
+      setDetail(null);
+      setLoading(true);
+      setError('');
+      getApplication(applicationId)
+        .then((response) => {
+          if (!active) return;
+          setApplication(response.application);
+          setDetail({
+            ...response.application,
+            status: formatApplicationStatus(response.application.status),
+            appliedDate: formatJobDate(response.application.appliedAt),
+            applicationId: response.application.id,
+          });
+        })
+        .catch((err) => {
+          if (!active) return;
+          console.error('Failed to load application:', err);
+          setError(err.response?.status === 404 ? 'Application not found.' : 'Unable to load this application. Please try again.');
+        })
+        .finally(() => { if (active) setLoading(false); });
+      return () => { active = false; };
+    }, [applicationId, retry]);
+
+    // Match invitations against the loaded application, and ignore results after navigation.
+    useEffect(() => {
+      if (!application) return undefined;
       if (!getToken()) return undefined;
       let isMounted = true;
+      setInviteError('');
 
       const loadMatchingInvitation = async () => {
         try {
           const res = await fetchMyInvitations();
           if (!isMounted) return;
           const invitations = res?.invitations || res?.data?.invitations || [];
-          const baseDetail = MOCK_DETAILS[applicationId] || MOCK_DETAILS[1];
-          const matched = matchInvitationForApplication(invitations, baseDetail);
+          const matched = matchInvitationForApplication(invitations, application);
           if (!matched) return;
 
           const targetCode = matched.assessmentCode || matched.assessmentId;
@@ -500,8 +388,10 @@ function getCurrentStep(status) {
               },
             };
           });
-        } catch {
-          // Non-fatal fallback to application mock details
+        } catch (err) {
+          if (!isMounted) return;
+          console.error('Failed to load assessment invitations:', err);
+          setInviteError('Unable to load assessment invitations.');
         }
       };
 
@@ -510,12 +400,13 @@ function getCurrentStep(status) {
       return () => {
         isMounted = false;
       };
-    }, [applicationId]);
+    }, [application]);
 
-    function confirmWithdraw() {
-      setDetail((prev) => ({ ...prev, status: 'Withdrawn' }));
-      setShowWithdrawModal(false);
-    }
+    // Do not display another application's details while loading or after an error.
+    if (loading) return <p role="status">Loading application...</p>;
+    if (error) return <div role="alert">{error} <button type="button" onClick={() => setRetry((value) => value + 1)}>Retry</button></div>;
+    if (!detail) return null;
+    const currentStep = getCurrentStep(detail.status);
 
     return (
       <div className="application-detail">
@@ -606,35 +497,17 @@ function getCurrentStep(status) {
             <ApplicationSummaryCard detail={detail} />
           </div>
           <div className="application-detail__column">
-            <AssessmentCard assessment={detail.assessment} onNavigate={navigate} />
+            {/* An invitation failure is not the same as having no assessment. */}
+            {inviteError ? <p role="alert">{inviteError}</p> : <AssessmentCard assessment={detail.assessment} onNavigate={navigate} />}
           </div>
         </div>
 
-        <InterviewPhaseCard
+        {/* Interview data is not supplied by this application endpoint; do not invent it. */}
+        {detail.interviews && <InterviewPhaseCard
           interviews={detail.interviews}
           upcoming={detail.upcomingInterviews}
-        />
-
-        {canWithdraw && (
-          <div className="application-detail__withdraw-row">
-            <button
-              type="button"
-              className="application-detail__withdraw-btn"
-              onClick={() => setShowWithdrawModal(true)}
-            >
-              Withdraw Application
-            </button>
-          </div>
-        )}
-
-        {/* Withdraw Modal */}
-        {showWithdrawModal && (
-          <WithdrawConfirmModal
-            application={detail}
-            onConfirm={confirmWithdraw}
-            onCancel={() => setShowWithdrawModal(false)}
-          />
-        )}
+        />}
+        {/* Withdrawal was mock-only, so it is hidden until a persistent action exists. */}
       </div>
     );
   }

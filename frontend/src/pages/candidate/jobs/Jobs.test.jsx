@@ -3,6 +3,7 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { fetchPublishedVacancies, getPublishedVacancyById } from '../../../api/vacancyApi';
 import { submitApplication } from '../../../api/applicationApi';
+import { getCandidateCVs, uploadCandidateCV } from '../../../api/authApi';
 import { CandidatePageContext } from '../CandidateDashboard/CandidateDashboard';
 import JobSearch from './JobSearch';
 import JobDetail from './JobDetail';
@@ -13,6 +14,7 @@ jest.mock('../../../api/vacancyApi', () => ({
   getPublishedVacancyById: jest.fn(),
 }));
 jest.mock('../../../api/applicationApi', () => ({ submitApplication: jest.fn() }));
+jest.mock('../../../api/authApi', () => ({ getCandidateCVs: jest.fn(), uploadCandidateCV: jest.fn() }));
 jest.mock('../CandidateDashboard/CandidateDashboard', () => ({
   CandidatePageContext: require('react').createContext(),
 }));
@@ -45,6 +47,11 @@ function renderJobs(path = '/candidate/jobs') {
 
 beforeEach(() => {
   jest.clearAllMocks();
+  // Supply an active and an alternative CV so tests exercise the real selection defaults.
+  getCandidateCVs.mockResolvedValue({ cvs: [
+    { id: 7, cv_name: 'Active.pdf', is_active: true },
+    { id: 8, cv_name: 'Other.pdf', is_active: false },
+  ] });
 });
 
 test('loads published jobs, requests filters, and opens the selected job details', async () => {
@@ -84,12 +91,103 @@ test('applies from the job detail page and shows the selected job in confirmatio
   renderJobs('/candidate/jobs/VAC-123');
 
   fireEvent.click(await screen.findByRole('button', { name: 'Apply' }));
+  expect(submitApplication).not.toHaveBeenCalled();
+  expect(await screen.findByRole('radio', { name: /Active.pdf/i })).toBeChecked();
+  fireEvent.click(screen.getByRole('button', { name: 'Submit application' }));
 
   expect(await screen.findByText('Application Received!')).toBeInTheDocument();
   expect(screen.getByText('Platform Engineer')).toBeInTheDocument();
   expect(screen.getByText('Acme')).toBeInTheDocument();
   expect(screen.getByText('8')).toBeInTheDocument();
-  expect(submitApplication).toHaveBeenCalledWith('VAC-123');
+  expect(submitApplication).toHaveBeenCalledWith('VAC-123', 7);
+});
+
+// Choosing an alternative CV sends its ID with the application.
+test('allows another CV to be selected for this application', async () => {
+  getPublishedVacancyById.mockResolvedValue({ vacancy: job });
+  submitApplication.mockResolvedValue({ application });
+  renderJobs('/candidate/jobs/VAC-123');
+  fireEvent.click(await screen.findByRole('button', { name: 'Apply' }));
+  fireEvent.click(await screen.findByRole('radio', { name: 'Other.pdf' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Submit application' }));
+  await waitFor(() => expect(submitApplication).toHaveBeenCalledWith('VAC-123', 8));
+});
+
+// Without a CV, the candidate can upload one but cannot submit yet.
+test('requires a CV before applying', async () => {
+  getPublishedVacancyById.mockResolvedValue({ vacancy: job });
+  getCandidateCVs.mockResolvedValue({ cvs: [] });
+  renderJobs('/candidate/jobs/VAC-123');
+  fireEvent.click(await screen.findByRole('button', { name: 'Apply' }));
+  expect(await screen.findByText('Upload a CV to continue.')).toBeInTheDocument();
+  expect(screen.getByLabelText('Upload a new CV')).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Submit application' })).toBeDisabled();
+});
+
+test('uploads a new CV without changing the active CV and selects it for this application', async () => {
+  getPublishedVacancyById.mockResolvedValue({ vacancy: job });
+  uploadCandidateCV.mockResolvedValue({ cv: { id: 9, cv_name: 'New.pdf', is_active: false } });
+  submitApplication.mockResolvedValue({ application });
+  renderJobs('/candidate/jobs/VAC-123');
+  fireEvent.click(await screen.findByRole('button', { name: 'Apply' }));
+  const file = new File(['PDF'], 'New.pdf', { type: 'application/pdf' });
+  fireEvent.change(await screen.findByLabelText('Upload a new CV'), { target: { files: [file] } });
+  expect(await screen.findByRole('radio', { name: 'New.pdf' })).toBeChecked();
+  expect(uploadCandidateCV).toHaveBeenCalledWith(file, false);
+  fireEvent.click(screen.getByRole('button', { name: 'Submit application' }));
+  await waitFor(() => expect(submitApplication).toHaveBeenCalledWith('VAC-123', 9));
+});
+
+test('rejects invalid CV uploads without submitting', async () => {
+  getPublishedVacancyById.mockResolvedValue({ vacancy: job });
+  renderJobs('/candidate/jobs/VAC-123');
+  fireEvent.click(await screen.findByRole('button', { name: 'Apply' }));
+  const file = new File(['invalid'], 'resume.txt', { type: 'text/plain' });
+  fireEvent.change(await screen.findByLabelText('Upload a new CV'), { target: { files: [file] } });
+  expect(screen.getByRole('alert')).toHaveTextContent('Only PDF files are allowed.');
+  expect(uploadCandidateCV).not.toHaveBeenCalled();
+  expect(submitApplication).not.toHaveBeenCalled();
+});
+
+test('reports CV upload failures without submitting an application', async () => {
+  getPublishedVacancyById.mockResolvedValue({ vacancy: job });
+  uploadCandidateCV.mockRejectedValue({ response: { data: { message: 'Upload failed.' } } });
+  const log = jest.spyOn(console, 'error').mockImplementation(() => {});
+  renderJobs('/candidate/jobs/VAC-123');
+  fireEvent.click(await screen.findByRole('button', { name: 'Apply' }));
+  const file = new File(['PDF'], 'New.pdf', { type: 'application/pdf' });
+  fireEvent.change(await screen.findByLabelText('Upload a new CV'), { target: { files: [file] } });
+  expect(await screen.findByRole('alert')).toHaveTextContent('Upload failed.');
+  expect(submitApplication).not.toHaveBeenCalled();
+  expect(screen.getByRole('radio', { name: /Active.pdf/i })).toBeChecked();
+  log.mockRestore();
+});
+
+test('prevents submission and closing while a CV upload is in progress', async () => {
+  getPublishedVacancyById.mockResolvedValue({ vacancy: job });
+  uploadCandidateCV.mockReturnValue(new Promise(() => {}));
+  renderJobs('/candidate/jobs/VAC-123');
+  fireEvent.click(await screen.findByRole('button', { name: 'Apply' }));
+  const file = new File(['PDF'], 'New.pdf', { type: 'application/pdf' });
+  fireEvent.change(await screen.findByLabelText('Upload a new CV'), { target: { files: [file] } });
+  expect(screen.getByText('Uploading CV...')).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Submit application' })).toBeDisabled();
+  expect(screen.getByRole('button', { name: 'Cancel' })).toBeDisabled();
+  fireEvent.keyDown(document, { key: 'Escape' });
+  expect(screen.getByRole('dialog')).toBeInTheDocument();
+  expect(submitApplication).not.toHaveBeenCalled();
+});
+
+test('can close the CV dialog without submitting', async () => {
+  getPublishedVacancyById.mockResolvedValue({ vacancy: job });
+  renderJobs('/candidate/jobs/VAC-123');
+  const apply = await screen.findByRole('button', { name: 'Apply' });
+  fireEvent.click(apply);
+  expect(await screen.findByRole('dialog', { name: 'Choose your CV' })).toBeInTheDocument();
+  fireEvent.keyDown(document, { key: 'Escape' });
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  expect(apply).toHaveFocus();
+  expect(submitApplication).not.toHaveBeenCalled();
 });
 
 test('shows submission errors without confirming an application', async () => {
@@ -99,9 +197,11 @@ test('shows submission errors without confirming an application', async () => {
   renderJobs('/candidate/jobs/VAC-123');
 
   fireEvent.click(await screen.findByRole('button', { name: 'Apply' }));
+  await screen.findByRole('radio', { name: /Active.pdf/i });
+  fireEvent.click(screen.getByRole('button', { name: 'Submit application' }));
   expect(await screen.findByRole('alert')).toHaveTextContent('already applied');
   expect(screen.queryByText('Application Received!')).not.toBeInTheDocument();
-  expect(screen.getByRole('button', { name: 'Apply' })).toBeEnabled();
+  expect(screen.getByRole('button', { name: 'Submit application' })).toBeEnabled();
   log.mockRestore();
 });
 
@@ -110,8 +210,10 @@ test('prevents repeated clicks while submission is pending', async () => {
   submitApplication.mockReturnValue(new Promise(() => {}));
   renderJobs('/candidate/jobs/VAC-123');
   fireEvent.click(await screen.findByRole('button', { name: 'Apply' }));
+  await screen.findByRole('radio', { name: /Active.pdf/i });
+  fireEvent.click(screen.getByRole('button', { name: 'Submit application' }));
   expect(screen.getByRole('button', { name: 'Applying...' })).toBeDisabled();
-  expect(screen.getByText('Applying records your interest. A CV is not attached.')).toBeInTheDocument();
+  expect(screen.getByRole('radio', { name: /Active.pdf/i })).toBeChecked();
   expect(submitApplication).toHaveBeenCalledTimes(1);
 });
 

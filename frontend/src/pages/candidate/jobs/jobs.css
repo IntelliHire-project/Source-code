@@ -808,6 +808,7 @@
   opacity: 0.8;
 }
 
+/* Layout for choosing or uploading a CV inside the application prompt. */
 .job-detail__cv-list {
   display: flex;
   flex-direction: column;
@@ -1158,6 +1159,45 @@
   letter-spacing: 0.06em;
   text-transform: uppercase;
   flex-shrink: 0;
+}
+
+.job-detail__cv-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  border: 0;
+  margin: 20px 0 0;
+  padding: 0;
+}
+
+.job-detail__cv-list legend {
+  margin-bottom: 8px;
+}
+
+.job-detail__cv-radio {
+  accent-color: var(--accent);
+  flex-shrink: 0;
+}
+
+.job-detail__cv-upload {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 20px;
+  color: var(--text-on-dark-muted);
+  font-size: 0.8rem;
+}
+
+.job-detail__cv-upload input {
+  max-width: 100%;
+}
+
+.job-detail__cv-actions {
+  display: flex;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 20px;
 }
 
 /* ============================================================
