@@ -9,6 +9,10 @@ const {
   updateVacancyHandler,
   closeVacancyHandler,
 } = require('../controllers/vacancyController');
+const {
+  applyToVacancyHandler,
+  getVacancyRankingsHandler,
+} = require('../controllers/applicationController');
 
 const router = express.Router();
 
@@ -49,5 +53,11 @@ router.put('/:id', authMiddleware, roleMiddleware('recruiter', 'admin'), updateV
 
 // Close an active vacancy
 router.patch('/:id/close', authMiddleware, roleMiddleware('recruiter', 'admin'), closeVacancyHandler);
+
+// Candidate application with deterministic CV matching & scoring
+router.post('/:id/apply', authMiddleware, roleMiddleware('candidate'), applyToVacancyHandler);
+
+// Recruiter dynamically ranked applicants using PostgreSQL DENSE_RANK()
+router.get('/:id/rankings', authMiddleware, roleMiddleware('recruiter', 'admin'), getVacancyRankingsHandler);
 
 module.exports = router;

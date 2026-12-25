@@ -8,6 +8,7 @@ const valuesRoutes = require("./routes/valuesRoutes");
 const cvRoutes = require("./routes/cvRoutes");
 const candidateRoutes = require("./routes/candidateRoutes");
 const vacancyRoutes = require("./routes/vacancyRoutes");
+const applicationRoutes = require("./routes/applicationRoutes");
 const paymentRoutes = require("./routes/paymentRoutes");
 const questionRoutes = require("./routes/questionRoutes");
 const assessmentRoutes = require("./routes/assessmentRoutes");
@@ -31,6 +32,8 @@ app.use("/", adminRoutes);
 app.use("/cv", cvRoutes);
 app.use("/candidate", candidateRoutes);
 app.use("/vacancies", vacancyRoutes);
+app.use("/applications", applicationRoutes);
+app.use("/api/applications", applicationRoutes);
 app.use("/payments", paymentRoutes);
 app.use("/questions", questionRoutes);
 

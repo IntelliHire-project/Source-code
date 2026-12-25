@@ -300,6 +300,34 @@ const initializeDatabase = async () => {
         ADD COLUMN IF NOT EXISTS project_weight NUMERIC(5,2) NOT NULL DEFAULT 10;
     `);
 
+    // Create applications table with matching scores
+    await client.query(`
+      CREATE TABLE IF NOT EXISTS applications (
+        id SERIAL PRIMARY KEY,
+        vacancy_id INTEGER NOT NULL REFERENCES vacancies(id) ON DELETE CASCADE,
+        candidate_id INTEGER NOT NULL REFERENCES candidates(id) ON DELETE CASCADE,
+        cv_id INTEGER REFERENCES candidate_cvs(id) ON DELETE SET NULL,
+        candidate_name TEXT,
+        cv_url TEXT,
+        raw_text TEXT,
+        extracted_data JSONB DEFAULT '{}'::jsonb,
+        overall_score NUMERIC(5,2) NOT NULL DEFAULT 0,
+        skills_score NUMERIC(5,2) NOT NULL DEFAULT 0,
+        education_score NUMERIC(5,2) NOT NULL DEFAULT 0,
+        experience_score NUMERIC(5,2) NOT NULL DEFAULT 0,
+        projects_score NUMERIC(5,2) NOT NULL DEFAULT 0,
+        matched_skills JSONB DEFAULT '[]'::jsonb,
+        missing_required_skills JSONB DEFAULT '[]'::jsonb,
+        missing_preferred_skills JSONB DEFAULT '[]'::jsonb,
+        score_breakdown JSONB DEFAULT '{}'::jsonb,
+        matching_explanation TEXT,
+        status TEXT NOT NULL DEFAULT 'applied',
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        UNIQUE (vacancy_id, candidate_id)
+      );
+    `);
+
     await client.query(`
       CREATE TABLE IF NOT EXISTS payment_transactions (
         id SERIAL PRIMARY KEY,
@@ -719,6 +747,8 @@ const initializeDatabase = async () => {
       CREATE INDEX IF NOT EXISTS idx_vacancies_user_id ON vacancies(user_id);
       CREATE INDEX IF NOT EXISTS idx_vacancies_recruiter_id ON vacancies(recruiter_id);
       CREATE INDEX IF NOT EXISTS idx_vacancies_status ON vacancies(status);
+      CREATE INDEX IF NOT EXISTS idx_intellihire_ranking ON applications(vacancy_id, overall_score DESC, created_at ASC);
+      CREATE INDEX IF NOT EXISTS idx_applications_candidate_id ON applications(candidate_id);
       CREATE INDEX IF NOT EXISTS idx_payment_transactions_user_id ON payment_transactions(user_id);
       CREATE INDEX IF NOT EXISTS idx_payment_transactions_status ON payment_transactions(status);
       CREATE INDEX IF NOT EXISTS idx_questions_question_code ON questions(question_code);
