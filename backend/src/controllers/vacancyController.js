@@ -8,14 +8,131 @@ const {
 const { findRecruiterByUserId } = require('../models/recruiterModel');
 const { successResponse, errorResponse } = require('../utils/response');
 
+const ALLOWED_EDUCATION_LEVELS = new Set(['Bachelor', 'Master', 'PhD', 'Diploma', 'None']);
+
+/**
+ * Validates vacancy creation and update payloads while keeping draft saves backward-compatible.
+ */
+const validateVacancyPayload = (body = {}, { isCreate = true, existing = null } = {}) => {
+  const rawTitle = body.jobTitle !== undefined ? body.jobTitle : body.title;
+  if (isCreate && (!rawTitle || !String(rawTitle).trim())) {
+    return 'Job title is required.';
+  }
+  if (!isCreate && rawTitle !== undefined && !String(rawTitle).trim()) {
+    return 'Job title cannot be empty.';
+  }
+
+  const targetStatus = body.status || (existing ? existing.status : 'draft');
+
+  if (body.skills !== undefined) {
+    if (!Array.isArray(body.skills)) {
+      return 'Skills must be provided as an array.';
+    }
+    const seen = new Set();
+    for (const item of body.skills) {
+      let skillName = '';
+      if (typeof item === 'string') {
+        skillName = item.trim();
+        if (!skillName) {
+          return 'Skill name cannot be empty.';
+        }
+      } else if (item && typeof item === 'object') {
+        skillName = String(item.name || item.skill || item.skill_name || '').trim();
+        if (!skillName) {
+          return 'Each skill must include a non-empty name.';
+        }
+        const rawWeight = item.importance_weight ?? item.weight;
+        if (rawWeight !== undefined && rawWeight !== null && rawWeight !== '') {
+          const weight = Number(rawWeight);
+          if (!Number.isFinite(weight) || weight < 1 || weight > 5) {
+            return `Skill "${skillName}" importance weight must be between 1 and 5.`;
+          }
+        }
+        if (item.is_required !== undefined && typeof item.is_required !== 'boolean') {
+          return `Skill "${skillName}" is_required must be a boolean.`;
+        }
+      } else {
+        return 'Invalid skill item format.';
+      }
+
+      const lower = skillName.toLowerCase();
+      if (seen.has(lower)) {
+        return `Duplicate skill detected: "${skillName}".`;
+      }
+      seen.add(lower);
+    }
+  }
+
+  const rawMinExp = body.min_experience_years ?? body.minExperienceYears;
+  if (rawMinExp !== undefined && rawMinExp !== null && rawMinExp !== '') {
+    const minExp = Number(rawMinExp);
+    if (!Number.isFinite(minExp) || minExp < 0) {
+      return 'Minimum experience years must be 0 or greater.';
+    }
+  }
+
+  const rawEduLevel = body.required_education_level ?? body.requiredEducationLevel;
+  if (rawEduLevel !== undefined && rawEduLevel !== null && String(rawEduLevel).trim() !== '') {
+    if (!ALLOWED_EDUCATION_LEVELS.has(String(rawEduLevel).trim())) {
+      return 'Required education level must be one of: Bachelor, Master, PhD, Diploma, None.';
+    }
+  }
+
+  const rawSkillWeight = body.skill_weight ?? body.skillWeight;
+  const rawEduWeight = body.education_weight ?? body.educationWeight;
+  const rawExpWeight = body.experience_weight ?? body.experienceWeight;
+  const rawProjWeight = body.project_weight ?? body.projectWeight;
+
+  const hasAnyWeight =
+    rawSkillWeight !== undefined ||
+    rawEduWeight !== undefined ||
+    rawExpWeight !== undefined ||
+    rawProjWeight !== undefined;
+
+  if (hasAnyWeight || targetStatus !== 'draft') {
+    const sw = rawSkillWeight !== undefined ? Number(rawSkillWeight) : Number(existing?.skill_weight ?? 50);
+    const ew = rawEduWeight !== undefined ? Number(rawEduWeight) : Number(existing?.education_weight ?? 20);
+    const xw = rawExpWeight !== undefined ? Number(rawExpWeight) : Number(existing?.experience_weight ?? 20);
+    const pw = rawProjWeight !== undefined ? Number(rawProjWeight) : Number(existing?.project_weight ?? 10);
+
+    const weights = [sw, ew, xw, pw];
+    if (weights.some((w) => !Number.isFinite(w) || w < 0 || w > 100)) {
+      return 'Each criterion scoring weight must be a number between 0 and 100.';
+    }
+    const totalWeight = sw + ew + xw + pw;
+    if (Math.abs(totalWeight - 100) >= 0.01) {
+      return 'Criterion scoring weights must sum to exactly 100%.';
+    }
+  }
+
+  if (targetStatus !== 'draft') {
+    const rawDesc =
+      body.jobDescription !== undefined
+        ? body.jobDescription
+        : body.description !== undefined
+        ? body.description
+        : existing?.description;
+    if (!rawDesc || !String(rawDesc).trim()) {
+      return 'Job description is required.';
+    }
+
+    const skillsToCheck = body.skills !== undefined ? body.skills : existing?.skills;
+    if (!Array.isArray(skillsToCheck) || skillsToCheck.length === 0) {
+      return 'At least one skill requirement is required.';
+    }
+  }
+
+  return null;
+};
+
 /**
  * Creates a new vacancy.
  */
 const createVacancyHandler = async (req, res) => {
   try {
-    const { jobTitle, title } = req.body;
-    if (!jobTitle && !title) {
-      return errorResponse(res, 'Job title is required.', 400);
+    const validationError = validateVacancyPayload(req.body, { isCreate: true });
+    if (validationError) {
+      return errorResponse(res, validationError, 400);
     }
 
     const userId = req.user ? req.user.id : null;
@@ -121,6 +238,14 @@ const updateVacancyHandler = async (req, res) => {
     const existing = await findVacancyByIdOrCode(id);
     if (!existing) {
       return errorResponse(res, 'Vacancy not found.', 404);
+    }
+
+    const validationError = validateVacancyPayload(req.body, {
+      isCreate: false,
+      existing,
+    });
+    if (validationError) {
+      return errorResponse(res, validationError, 400);
     }
 
     const updated = await updateVacancy(id, req.body);
