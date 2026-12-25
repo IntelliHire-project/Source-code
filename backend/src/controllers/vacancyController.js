@@ -8,6 +8,65 @@ const {
 const { findRecruiterByUserId } = require('../models/recruiterModel');
 const { successResponse, errorResponse } = require('../utils/response');
 
+// Candidate responses use an explicit field list so recruiter workflow data stays private.
+const publicVacancy = (vacancy) => {
+  const {
+    id, title, company, location, workMode, jobType, salaryRange, createdAt,
+    description, requirements, responsibilities, skills, experienceLevel, deadline,
+  } = vacancy;
+  return {
+    id, title, company, location, workMode, jobType, salaryRange, createdAt,
+    description, requirements, responsibilities, skills, experienceLevel, deadline,
+  };
+};
+
+// The job board only lists published vacancies and paginates after applying its filters.
+const getPublishedVacanciesHandler = async (req, res) => {
+  try {
+    const { search = '', jobType, experienceLevel, location, page = 1, limit = 20 } = req.query;
+    const pageNum = Math.max(1, parseInt(page, 10) || 1);
+    const limitNum = Math.max(1, Math.min(100, parseInt(limit, 10) || 20));
+    if ([search, jobType, experienceLevel, location].some((value) => value !== undefined && typeof value !== 'string')) {
+      return errorResponse(res, 'Invalid vacancy filters.', 400);
+    }
+    // Hide jobs already applied to before pagination, without requiring guests to sign in.
+    const result = await findAllVacancies({
+      status: 'published',
+      search,
+      jobType,
+      experienceLevel,
+      location,
+      searchCompanyAndSkills: true,
+      excludeAppliedByUserId: req.user?.role === 'candidate' ? req.user.id : null,
+      limit: limitNum,
+      offset: (pageNum - 1) * limitNum,
+    });
+    return successResponse(res, 'Vacancies retrieved successfully.', {
+      vacancies: result.vacancies.map(publicVacancy),
+      total: result.total,
+      page: pageNum,
+      totalPages: Math.ceil(result.total / limitNum),
+    });
+  } catch (error) {
+    console.error('Error fetching published vacancies:', error);
+    return errorResponse(res, 'Failed to retrieve vacancies.', 500);
+  }
+};
+
+// Treat unpublished vacancies like missing ones so their details are not exposed.
+const getPublishedVacancyHandler = async (req, res) => {
+  try {
+    const vacancy = await findVacancyByIdOrCode(req.params.id);
+    if (!vacancy || vacancy.status?.toLowerCase() !== 'published') {
+      return errorResponse(res, 'Vacancy not found.', 404);
+    }
+    return successResponse(res, 'Vacancy retrieved successfully.', { vacancy: publicVacancy(vacancy) });
+  } catch (error) {
+    console.error('Error fetching published vacancy:', error);
+    return errorResponse(res, 'Failed to retrieve vacancy.', 500);
+  }
+};
+
 const ALLOWED_EDUCATION_LEVELS = new Set(['Bachelor', 'Master', 'PhD', 'Diploma', 'None']);
 
 /**
