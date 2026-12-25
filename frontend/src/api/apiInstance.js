@@ -1,5 +1,6 @@
 import axios from 'axios';
 import { getToken, clearAuthSession } from '../services/storage';
+import { buildSignInUrl } from '../utils/roleRoutes';
 
 const apiInstance = axios.create({
   baseURL: '/api',
@@ -32,7 +33,11 @@ apiInstance.interceptors.response.use(
         clearAuthSession();
 
         if (typeof window !== 'undefined' && window.location.pathname !== '/signin') {
-          window.location.href = '/signin?session_expired=true';
+          const currentPath = `${window.location.pathname}${window.location.search || ''}`;
+          window.location.href = buildSignInUrl({
+            sessionExpired: true,
+            redirect: currentPath,
+          });
         }
       }
     }

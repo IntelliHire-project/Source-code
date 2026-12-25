@@ -1095,6 +1095,57 @@ const customRescheduleSlot = async (requestId, customSlotData, notes = '') => {
 };
 
 /**
+ * Validates reschedule policy and minimum notice hours before applying direct rescheduling.
+ */
+const validateDirectReschedulePolicy = ({
+  allowDirectReschedule = true,
+  rescheduleNoticeHours = '24',
+  currentDate,
+  currentTime,
+  referenceDate = new Date(),
+} = {}) => {
+  if (allowDirectReschedule === false) {
+    const err = new Error('Direct rescheduling is locked by the initial scheduling policy for this session.');
+    err.statusCode = 400;
+    throw err;
+  }
+
+  const requiredHours = Number(rescheduleNoticeHours);
+  if (!currentDate || !Number.isFinite(requiredHours) || requiredHours <= 0) return;
+
+  const iso = toIsoDateString(currentDate);
+  const [y, m, d] = iso.split('-').map(Number);
+  if (!y || !m || !d) return;
+
+  const scheduled = new Date(y, m - 1, d, 9, 0, 0, 0);
+  if (currentTime) {
+    const startPart = String(currentTime).split(/[–-]/)[0].trim();
+    const match = startPart.match(/(\d{1,2}):(\d{2})\s*(AM|PM)?/i);
+    if (match) {
+      let hrs = parseInt(match[1], 10);
+      const mins = parseInt(match[2], 10);
+      const ampm = match[3] ? match[3].toUpperCase() : '';
+      if (ampm === 'PM' && hrs < 12) hrs += 12;
+      if (ampm === 'AM' && hrs === 12) hrs = 0;
+      scheduled.setHours(hrs, mins, 0, 0);
+    }
+  }
+
+  const diffMs = scheduled.getTime() - referenceDate.getTime();
+  if (diffMs > 0) {
+    const hoursRemaining = diffMs / (1000 * 60 * 60);
+    if (hoursRemaining < requiredHours) {
+      const roundedRemaining = Math.max(0, Math.floor(hoursRemaining));
+      const err = new Error(
+        `Cannot reschedule: Minimum ${requiredHours}h notice window required (only ${roundedRemaining}h remaining before scheduled interview).`
+      );
+      err.statusCode = 400;
+      throw err;
+    }
+  }
+};
+
+/**
  * Direct system reschedule for a slot/candidate without requiring a prior pending request
  */
 const directRescheduleInterview = async (payload = {}) => {
@@ -1113,7 +1164,20 @@ const directRescheduleInterview = async (payload = {}) => {
     round = 'Technical Interview',
     meetingLocation = 'https://meet.google.com/new',
     reason = 'Rescheduled directly through IntelliHire',
+    allowDirectReschedule = true,
+    rescheduleNoticeHours = '24',
+    currentDate,
+    currentTime,
+    referenceDate,
   } = payload;
+
+  validateDirectReschedulePolicy({
+    allowDirectReschedule,
+    rescheduleNoticeHours,
+    currentDate,
+    currentTime,
+    referenceDate,
+  });
 
   const cleanCurrentId = slotId ? parseInt(String(slotId).replace('SLOT-', ''), 10) : null;
   const cleanTargetId = targetSlotId ? parseInt(String(targetSlotId).replace('SLOT-', ''), 10) : null;

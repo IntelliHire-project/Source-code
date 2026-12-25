@@ -286,7 +286,11 @@ const directRescheduleHandler = async (req, res) => {
     return successResponse(res, result.message, result);
   } catch (error) {
     console.error('Error in direct reschedule:', error);
-    return errorResponse(res, error.message || 'Failed to directly reschedule interview.', 500);
+    return errorResponse(
+      res,
+      error.message || 'Failed to directly reschedule interview.',
+      error.statusCode || 500
+    );
   }
 };
 

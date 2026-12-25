@@ -42,6 +42,7 @@ import {
   getRescheduleRequests,
   getEndTime,
   checkPanelMemberAvailability,
+  checkRescheduleNoticeWindow,
   DEFAULT_PANEL_MEMBERS,
   checkUpcomingInterviewReminders,
   sendInterviewReminder,
@@ -1470,6 +1471,16 @@ export const mergeWithInitialAllocations = (incomingList) => {
         return;
       }
 
+      const noticeCheck = checkRescheduleNoticeWindow({
+        scheduledDate: item.assignedDate || item.interviewDate,
+        scheduledTime: item.assignedTime || item.startTime,
+        noticeHours: item.rescheduleNoticeHours || 24,
+      });
+      if (!noticeCheck.allowed) {
+        showToast(noticeCheck.message, 'error');
+        return;
+      }
+
       const todayIso = toLocalIsoDate(new Date());
       const defaultNextWeekday = getUpcomingWeekdayDate(1).dateKey;
       const parsedObj = parseLocalDateSafe(item.assignedDate || item.interviewDate);
@@ -1576,6 +1587,10 @@ export const mergeWithInitialAllocations = (incomingList) => {
           round: built.interviewRound,
           meetingLocation: built.meetingLocation,
           reason: rescheduleReason,
+          allowDirectReschedule: reschedulingAllocation.allowDirectReschedule !== false,
+          rescheduleNoticeHours: reschedulingAllocation.rescheduleNoticeHours || '24',
+          currentDate: reschedulingAllocation.assignedDate || reschedulingAllocation.interviewDate,
+          currentTime: reschedulingAllocation.assignedTime || reschedulingAllocation.startTime,
         }).catch(() => {});
       } else {
         // Custom direct date/time mode
@@ -1648,6 +1663,10 @@ export const mergeWithInitialAllocations = (incomingList) => {
           candidateName: reschedulingAllocation.candidateName,
           newDate: rescheduleCustomDate,
           newStartTime: start12,
+          allowDirectReschedule: reschedulingAllocation.allowDirectReschedule !== false,
+          rescheduleNoticeHours: reschedulingAllocation.rescheduleNoticeHours || '24',
+          currentDate: reschedulingAllocation.assignedDate || reschedulingAllocation.interviewDate,
+          currentTime: reschedulingAllocation.assignedTime || reschedulingAllocation.startTime,
           newEndTime: end12,
           panelName: reschedulingAllocation.panelName || 'Panel A (Technical Leads)',
           interviewType: reschedulingAllocation.interviewType || 'Online',

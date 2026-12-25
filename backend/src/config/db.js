@@ -265,6 +265,15 @@ const initializeDatabase = async () => {
         skills JSONB DEFAULT '[]'::jsonb,
         responsibilities JSONB DEFAULT '[]'::jsonb,
         qualifications JSONB DEFAULT '[]'::jsonb,
+        min_experience_years NUMERIC(4,1) NOT NULL DEFAULT 0,
+        required_education_level TEXT NOT NULL DEFAULT 'None',
+        required_education_field TEXT NOT NULL DEFAULT '',
+        project_requirements TEXT NOT NULL DEFAULT '',
+        certification_requirements TEXT NOT NULL DEFAULT '',
+        skill_weight NUMERIC(5,2) NOT NULL DEFAULT 50,
+        education_weight NUMERIC(5,2) NOT NULL DEFAULT 20,
+        experience_weight NUMERIC(5,2) NOT NULL DEFAULT 20,
+        project_weight NUMERIC(5,2) NOT NULL DEFAULT 10,
         milestones JSONB DEFAULT '[]'::jsonb,
         attendees JSONB DEFAULT '[]'::jsonb,
         panels JSONB DEFAULT '[]'::jsonb,
@@ -288,6 +297,47 @@ const initializeDatabase = async () => {
         applied_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
         updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
         UNIQUE (candidate_id, vacancy_id)
+      );
+    `);
+
+    await client.query(`
+      ALTER TABLE vacancies
+        ADD COLUMN IF NOT EXISTS min_experience_years NUMERIC(4,1) NOT NULL DEFAULT 0,
+        ADD COLUMN IF NOT EXISTS required_education_level TEXT NOT NULL DEFAULT 'None',
+        ADD COLUMN IF NOT EXISTS required_education_field TEXT NOT NULL DEFAULT '',
+        ADD COLUMN IF NOT EXISTS project_requirements TEXT NOT NULL DEFAULT '',
+        ADD COLUMN IF NOT EXISTS certification_requirements TEXT NOT NULL DEFAULT '',
+        ADD COLUMN IF NOT EXISTS skill_weight NUMERIC(5,2) NOT NULL DEFAULT 50,
+        ADD COLUMN IF NOT EXISTS education_weight NUMERIC(5,2) NOT NULL DEFAULT 20,
+        ADD COLUMN IF NOT EXISTS experience_weight NUMERIC(5,2) NOT NULL DEFAULT 20,
+        ADD COLUMN IF NOT EXISTS project_weight NUMERIC(5,2) NOT NULL DEFAULT 10;
+    `);
+
+    // Create applications table with matching scores
+    await client.query(`
+      CREATE TABLE IF NOT EXISTS applications (
+        id SERIAL PRIMARY KEY,
+        vacancy_id INTEGER NOT NULL REFERENCES vacancies(id) ON DELETE CASCADE,
+        candidate_id INTEGER NOT NULL REFERENCES candidates(id) ON DELETE CASCADE,
+        cv_id INTEGER REFERENCES candidate_cvs(id) ON DELETE SET NULL,
+        candidate_name TEXT,
+        cv_url TEXT,
+        raw_text TEXT,
+        extracted_data JSONB DEFAULT '{}'::jsonb,
+        overall_score NUMERIC(5,2) NOT NULL DEFAULT 0,
+        skills_score NUMERIC(5,2) NOT NULL DEFAULT 0,
+        education_score NUMERIC(5,2) NOT NULL DEFAULT 0,
+        experience_score NUMERIC(5,2) NOT NULL DEFAULT 0,
+        projects_score NUMERIC(5,2) NOT NULL DEFAULT 0,
+        matched_skills JSONB DEFAULT '[]'::jsonb,
+        missing_required_skills JSONB DEFAULT '[]'::jsonb,
+        missing_preferred_skills JSONB DEFAULT '[]'::jsonb,
+        score_breakdown JSONB DEFAULT '{}'::jsonb,
+        matching_explanation TEXT,
+        status TEXT NOT NULL DEFAULT 'applied',
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        UNIQUE (vacancy_id, candidate_id)
       );
     `);
 
@@ -710,7 +760,8 @@ const initializeDatabase = async () => {
       CREATE INDEX IF NOT EXISTS idx_vacancies_user_id ON vacancies(user_id);
       CREATE INDEX IF NOT EXISTS idx_vacancies_recruiter_id ON vacancies(recruiter_id);
       CREATE INDEX IF NOT EXISTS idx_vacancies_status ON vacancies(status);
-      CREATE INDEX IF NOT EXISTS idx_applications_vacancy_id ON applications(vacancy_id);
+      CREATE INDEX IF NOT EXISTS idx_intellihire_ranking ON applications(vacancy_id, overall_score DESC, created_at ASC);
+      CREATE INDEX IF NOT EXISTS idx_applications_candidate_id ON applications(candidate_id);
       CREATE INDEX IF NOT EXISTS idx_payment_transactions_user_id ON payment_transactions(user_id);
       CREATE INDEX IF NOT EXISTS idx_payment_transactions_status ON payment_transactions(status);
       CREATE INDEX IF NOT EXISTS idx_questions_question_code ON questions(question_code);

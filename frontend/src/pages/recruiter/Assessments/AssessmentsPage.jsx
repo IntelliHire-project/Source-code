@@ -16,6 +16,13 @@ import {
   buildInvitePayload,
 } from '../../../utils/assessmentInviteUtils';
 import {
+  buildQuestionCsvTemplate,
+  parseQuestionSpreadsheetFile,
+  downloadCsvFile,
+  buildAssessmentsExportCsv,
+  buildCandidateResultsExportCsv,
+} from '../../../utils/questionImportUtils';
+import {
   AlertCircle,
   Award,
   BarChart3,
@@ -232,12 +239,308 @@ function ConfirmDeleteModal({
   );
 }
 
+function ImportQuestionsModal({ isOpen, onClose, onImportSuccess }) {
+  const fileInputRef = React.useRef(null);
+  const [dragActive, setDragActive] = useState(false);
+  const [fileName, setFileName] = useState('');
+  const [parsedRows, setParsedRows] = useState([]);
+  const [validCount, setValidCount] = useState(0);
+  const [invalidCount, setInvalidCount] = useState(0);
+  const [parseError, setParseError] = useState('');
+  const [parsing, setParsing] = useState(false);
+  const [importing, setImporting] = useState(false);
+  const [progress, setProgress] = useState({ done: 0, total: 0 });
+  const [importResult, setImportResult] = useState(null);
+
+  useEffect(() => {
+    if (!isOpen) {
+      setDragActive(false);
+      setFileName('');
+      setParsedRows([]);
+      setValidCount(0);
+      setInvalidCount(0);
+      setParseError('');
+      setParsing(false);
+      setImporting(false);
+      setProgress({ done: 0, total: 0 });
+      setImportResult(null);
+    }
+  }, [isOpen]);
+
+  if (!isOpen) return null;
+
+  const handleSelectedFile = async (file) => {
+    if (!file) return;
+    setParseError('');
+    setImportResult(null);
+    setParsing(true);
+    setFileName(file.name);
+
+    try {
+      const result = await parseQuestionSpreadsheetFile(file);
+      if (!result.parsedRows || result.parsedRows.length === 0) {
+        setParsedRows([]);
+        setValidCount(0);
+        setInvalidCount(0);
+        setParseError('No question rows found. Download the CSV template to check expected columns.');
+        return;
+      }
+      setParsedRows(result.parsedRows);
+      setValidCount(result.validCount);
+      setInvalidCount(result.invalidCount);
+    } catch (err) {
+      setParsedRows([]);
+      setValidCount(0);
+      setInvalidCount(0);
+      setParseError(err.message || 'Could not parse the selected file.');
+    } finally {
+      setParsing(false);
+      if (fileInputRef.current) {
+        fileInputRef.current.value = '';
+      }
+    }
+  };
+
+  const handleDownloadTemplate = () => {
+    downloadCsvFile('intellihire-questions-template.csv', buildQuestionCsvTemplate());
+  };
+
+  const handleImportSubmit = async () => {
+    const validRows = parsedRows.filter((row) => row.valid && row.payload);
+    if (validRows.length === 0 || importing) return;
+
+    setImporting(true);
+    setParseError('');
+    setImportResult(null);
+    setProgress({ done: 0, total: validRows.length });
+
+    const created = [];
+    const failedRows = [];
+
+    for (let i = 0; i < validRows.length; i += 1) {
+      const row = validRows[i];
+      try {
+        const res = await createQuestion(row.payload);
+        if (res?.question) {
+          created.push(res.question);
+        }
+      } catch (err) {
+        failedRows.push({
+          rowNumber: row.rowNumber,
+          snippet: row.preview.snippet,
+          message: err.response?.data?.message || err.message || 'Failed to save question.',
+        });
+      }
+      setProgress({ done: i + 1, total: validRows.length });
+    }
+
+    setImporting(false);
+    if (created.length > 0 && onImportSuccess) {
+      onImportSuccess(created, failedRows);
+    }
+
+    if (failedRows.length > 0) {
+      setImportResult({ importedCount: created.length, failedRows });
+    } else if (created.length === 0) {
+      setParseError('No questions could be imported. Please check your connection and try again.');
+    } else {
+      onClose();
+    }
+  };
+
+  return (
+    <div
+      className="am-overlay"
+      onMouseDown={(e) => e.target === e.currentTarget && !importing && onClose()}
+    >
+      <div className="am-modal am-modal--wide" role="dialog" aria-modal="true" aria-label="Import Questions from CSV or Excel">
+        <header className="am-modal__header">
+          <div>
+            <span className="am-modal__eyebrow">Question Bank · Bulk Import</span>
+            <h2>Import Questions (CSV / Excel)</h2>
+            <p>Upload a <code>.csv</code> or <code>.xlsx</code> sheet matching the Question Bank columns.</p>
+          </div>
+          <button
+            type="button"
+            className="am-drawer__close"
+            disabled={importing}
+            onClick={onClose}
+            aria-label="Close import modal"
+          >
+            <X size={20} />
+          </button>
+        </header>
+
+        <div className="am-modal__body">
+          <div className="am-import-toolbar">
+            <div className="am-import-columns-hint">
+              Columns: <strong>Prompt</strong>, <strong>Type</strong> (MCQ / Short Answer / Coding),{' '}
+              <strong>Section</strong>, <strong>Job Role</strong>, <strong>Difficulty</strong>,{' '}
+              <strong>Points</strong>, <strong>Skills</strong>, <strong>Option A–D</strong>,{' '}
+              <strong>Correct Answer</strong>
+            </div>
+            <button
+              type="button"
+              className="am-btn am-btn--ghost am-btn--sm"
+              onClick={handleDownloadTemplate}
+              disabled={importing}
+            >
+              <Download size={14} /> Download CSV Template
+            </button>
+          </div>
+
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept=".csv,.xlsx,.xls,.tsv,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+            style={{ display: 'none' }}
+            data-testid="question-import-file-input"
+            onChange={(e) => handleSelectedFile(e.target.files?.[0])}
+          />
+
+          <div
+            className={`am-import-dropzone ${dragActive ? 'is-drag' : ''}`}
+            onClick={() => !importing && fileInputRef.current?.click()}
+            onDragOver={(e) => {
+              e.preventDefault();
+              if (!importing) setDragActive(true);
+            }}
+            onDragLeave={() => setDragActive(false)}
+            onDrop={(e) => {
+              e.preventDefault();
+              setDragActive(false);
+              if (!importing && e.dataTransfer?.files?.[0]) {
+                handleSelectedFile(e.dataTransfer.files[0]);
+              }
+            }}
+          >
+            {parsing ? (
+              <Loader2 size={24} className="spin" />
+            ) : (
+              <Upload size={24} />
+            )}
+            <strong>
+              {fileName ? `Selected: ${fileName}` : 'Click to browse or drag and drop a .csv / .xlsx file'}
+            </strong>
+            <span>Supports Excel (.xlsx) workbooks and UTF-8 CSV files up to 10 MB</span>
+          </div>
+
+          {parseError && (
+            <div className="am-invite-banner am-invite-banner--error" role="alert">
+              <div className="am-invite-banner__lead">
+                <AlertCircle size={16} />
+                <span>{parseError}</span>
+              </div>
+            </div>
+          )}
+
+          {importResult && (
+            <div className="am-invite-banner am-invite-banner--warn" role="alert">
+              <div className="am-invite-banner__lead">
+                <AlertCircle size={16} />
+                <span>
+                  Imported {importResult.importedCount} question(s), but {importResult.failedRows.length} row(s) failed to save:
+                </span>
+              </div>
+              <ul className="am-import-error-list">
+                {importResult.failedRows.map((fail) => (
+                  <li key={fail.rowNumber}>
+                    Row {fail.rowNumber}: {fail.message}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+
+          {parsedRows.length > 0 && (
+            <div className="am-import-preview">
+              <div className="am-import-summary">
+                <span className="am-import-pill am-import-pill--valid">
+                  <CheckCircle2 size={14} /> {validCount} Ready to import
+                </span>
+                {invalidCount > 0 && (
+                  <span className="am-import-pill am-import-pill--invalid">
+                    <XCircle size={14} /> {invalidCount} Need fixes (skipped)
+                  </span>
+                )}
+              </div>
+
+              <div className="am-import-table-wrap">
+                <table className="am-import-table">
+                  <thead>
+                    <tr>
+                      <th>Row</th>
+                      <th>Question</th>
+                      <th>Type</th>
+                      <th>Points</th>
+                      <th>Status</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {parsedRows.map((row) => (
+                      <tr key={row.rowNumber} className={row.valid ? '' : 'is-invalid'}>
+                        <td>#{row.rowNumber}</td>
+                        <td className="am-import-snippet" title={row.preview.snippet}>
+                          {row.preview.snippet.length > 72
+                            ? `${row.preview.snippet.slice(0, 72)}…`
+                            : row.preview.snippet}
+                        </td>
+                        <td>{row.preview.type}</td>
+                        <td>{row.preview.points}</td>
+                        <td>
+                          {row.valid ? (
+                            <span className="am-import-status--valid">Ready</span>
+                          ) : (
+                            <span className="am-import-status--invalid">{row.errors[0]}</span>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+        </div>
+
+        <footer className="am-modal__footer">
+          <button
+            type="button"
+            className="am-btn am-btn--ghost"
+            disabled={importing}
+            onClick={onClose}
+          >
+            Cancel
+          </button>
+          <button
+            type="button"
+            className="am-btn am-btn--primary"
+            disabled={validCount === 0 || importing || parsing}
+            onClick={handleImportSubmit}
+          >
+            {importing ? (
+              <>
+                <Loader2 size={15} className="spin" /> Importing {progress.done}/{progress.total}...
+              </>
+            ) : (
+              <>
+                <Upload size={15} /> Import {validCount} Question{validCount === 1 ? '' : 's'}
+              </>
+            )}
+          </button>
+        </footer>
+      </div>
+    </div>
+  );
+}
+
 /* ─────────────────────────────────────────────────────────────────
    TAB 1 — QUESTION BANK
 ───────────────────────────────────────────────────────────────── */
 
 function QuestionBankTab() {
   const navigate = useNavigate();
+  const location = useLocation();
   const [questions, setQuestions] = useState(QUESTIONS);
   const [loading, setLoading] = useState(true);
   const [query, setQuery] = useState('');
@@ -252,6 +555,8 @@ function QuestionBankTab() {
   const [notice, setNotice] = useState('');
   const [questionToDelete, setQuestionToDelete] = useState(null);
   const [isDeleting, setIsDeleting] = useState(false);
+  const [importOpen, setImportOpen] = useState(false);
+  const [hasServerQuestions, setHasServerQuestions] = useState(false);
 
   const normalizeQuestion = (q) => ({
     id: q.id || q.questionCode,
@@ -259,6 +564,7 @@ function QuestionBankTab() {
     snippet: q.prompt || q.questionText || q.title || q.snippet,
     title: q.title || q.prompt || q.snippet,
     prompt: q.prompt || q.questionText || q.snippet,
+    category: q.category || 'General',
     role: q.role || q.jobRole || 'Software Engineer',
     skills: Array.isArray(q.skills) ? q.skills : [],
     type: q.type === 'Multiple Choice' ? 'MCQ' : (q.type === 'Open Ended' ? 'Short Answer' : (q.type || 'MCQ')),
@@ -278,12 +584,15 @@ function QuestionBankTab() {
       const data = await fetchQuestions();
       if (data && Array.isArray(data.questions) && data.questions.length > 0) {
         setQuestions(data.questions.map(normalizeQuestion));
+        setHasServerQuestions(true);
       } else {
         setQuestions(QUESTIONS);
+        setHasServerQuestions(false);
       }
     } catch (err) {
       console.warn('Backend questions API unavailable, showing fallback questions:', err.message);
       setQuestions(QUESTIONS);
+      setHasServerQuestions(false);
     } finally {
       setLoading(false);
     }
@@ -292,6 +601,19 @@ function QuestionBankTab() {
   useEffect(() => {
     loadQuestions();
   }, [loadQuestions]);
+
+  useEffect(() => {
+    if (location.state?.notice) {
+      setNotice(location.state.notice);
+      navigate(location.pathname, { replace: true, state: { tab: 'question-bank' } });
+    }
+  }, [location.state?.notice, location.pathname, navigate]);
+
+  useEffect(() => {
+    if (!notice) return;
+    const timer = setTimeout(() => setNotice(''), 5000);
+    return () => clearTimeout(timer);
+  }, [notice]);
 
   const SECTION_TABS = [
     { id: 'All', label: 'All Sections' },
@@ -320,7 +642,7 @@ function QuestionBankTab() {
 
   const filtered = useMemo(() => questions.filter(q => {
     const skillsText = Array.isArray(q.skills) ? q.skills.join(' ') : (q.skills || '');
-    const text = `${q.snippet} ${q.title || ''} ${q.role} ${skillsText} ${q.type} ${q.difficulty} ${q.evalMode} ${q.section || ''} ${q.id || ''}`.toLowerCase();
+    const text = `${q.snippet} ${q.title || ''} ${q.category || ''} ${q.role} ${skillsText} ${q.type} ${q.difficulty} ${q.evalMode} ${q.section || ''} ${q.id || ''}`.toLowerCase();
     return text.includes(query.toLowerCase())
       && (sectionFilter === 'All' || q.section === sectionFilter)
       && (roleFilter === 'All' || q.role === roleFilter)
@@ -464,7 +786,9 @@ function QuestionBankTab() {
             </div>
           )}
         </div>
-        <button className="am-btn am-btn--ghost"><Upload size={15} /> Import CSV/Excel</button>
+        <button type="button" className="am-btn am-btn--ghost" onClick={() => setImportOpen(true)}>
+          <Upload size={15} /> Import CSV/Excel
+        </button>
         <button className="am-btn am-btn--primary" onClick={openCreate}><Plus size={16} /> Add New Question</button>
       </div>
 
@@ -564,7 +888,7 @@ function QuestionBankTab() {
           <div className="am-modal">
             <header className="am-modal__header">
               <div>
-                <span className="am-modal__eyebrow">{previewQ.id} · {previewQ.role}</span>
+                <span className="am-modal__eyebrow">{previewQ.id} · {previewQ.role}{previewQ.category ? ` · ${previewQ.category}` : ''}</span>
                 <h2>Question Preview</h2>
               </div>
               <button className="am-drawer__close" onClick={() => setPreviewQ(null)}><X size={20} /></button>
@@ -615,6 +939,20 @@ function QuestionBankTab() {
         onConfirm={confirmDeleteQuestion}
         onClose={() => !isDeleting && setQuestionToDelete(null)}
       />
+      <ImportQuestionsModal
+        isOpen={importOpen}
+        onClose={() => setImportOpen(false)}
+        onImportSuccess={(createdQuestions, failedRows) => {
+          const normalizedImported = createdQuestions.map(normalizeQuestion);
+          setQuestions((prev) => (hasServerQuestions ? [...normalizedImported, ...prev] : normalizedImported));
+          setHasServerQuestions(true);
+          if (failedRows.length === 0) {
+            setNotice(`Imported ${normalizedImported.length} question${normalizedImported.length === 1 ? '' : 's'} into Question Bank.`);
+          } else {
+            setNotice(`Imported ${normalizedImported.length} question(s); ${failedRows.length} failed.`);
+          }
+        }}
+      />
     </div>
   );
 }
@@ -646,6 +984,7 @@ function AssessmentsTab() {
   const [inviteLinkCopied, setInviteLinkCopied] = useState(false);
 
   const [customVacancy, setCustomVacancy] = useState('');
+  const [wizardErrors, setWizardErrors] = useState({});
 
   const [form, setForm] = useState({
     title: '', vacancy: '', duration: 90, passing: 70,
@@ -779,6 +1118,7 @@ function AssessmentsTab() {
   const openWizard = () => {
     setWizardStep(1);
     setCustomVacancy('');
+    setWizardErrors({});
     setForm({
       title: '', vacancy: '', duration: 90, passing: 70,
       autoSend: false, randomize: false, blockCopyPaste: false,
@@ -790,6 +1130,48 @@ function AssessmentsTab() {
     });
     setSelectedQs([]);
     setWizardOpen(true);
+  };
+
+  const clearWizardError = (field) => {
+    setWizardErrors(prev => {
+      if (!prev[field]) return prev;
+      const next = { ...prev };
+      delete next[field];
+      return next;
+    });
+  };
+
+  const validateWizardStep1 = () => {
+    const nextErrors = {};
+    if (!form.vacancy || !String(form.vacancy).trim()) {
+      nextErrors.vacancy = 'Please select a target job vacancy.';
+    } else if (form.vacancy === 'Other' && !customVacancy.trim()) {
+      nextErrors.customVacancy = 'Please enter a custom vacancy or role name.';
+    }
+
+    if (!form.title.trim()) {
+      nextErrors.title = 'Please enter an assessment title.';
+    }
+
+    const durationNum = Number(form.duration);
+    if (form.duration === '' || form.duration == null || Number.isNaN(durationNum) || durationNum < 10 || durationNum > 300) {
+      nextErrors.duration = 'Time limit must be between 10 and 300 minutes.';
+    }
+
+    const passingNum = Number(form.passing);
+    if (form.passing === '' || form.passing == null || Number.isNaN(passingNum) || passingNum < 1 || passingNum > 100) {
+      nextErrors.passing = 'Passing threshold must be between 1% and 100%.';
+    }
+
+    setWizardErrors(nextErrors);
+    return Object.keys(nextErrors).length === 0;
+  };
+
+  const handleWizardNextStep = () => {
+    if (wizardStep === 1 && !validateWizardStep1()) {
+      return;
+    }
+    setWizardStep(prev => prev + 1);
   };
 
   const publishAssessment = async () => {
@@ -827,6 +1209,18 @@ function AssessmentsTab() {
     }
   };
 
+  const handleExportAssessments = () => {
+    if (filtered.length === 0) {
+      setNotice('No assessments to export.');
+      setTimeout(() => setNotice(''), 3000);
+      return;
+    }
+    const csv = buildAssessmentsExportCsv(filtered);
+    downloadCsvFile('intellihire-assessments.csv', csv);
+    setNotice(`Exported ${filtered.length} assessment${filtered.length === 1 ? '' : 's'} to CSV.`);
+    setTimeout(() => setNotice(''), 4000);
+  };
+
   return (
     <div className="am-tab-panel">
       {/* ── Toolbar ── */}
@@ -835,7 +1229,9 @@ function AssessmentsTab() {
           <Search size={16} />
           <input value={query} onChange={e => setQuery(e.target.value)} placeholder="Search assessments by name, vacancy, or status..." />
         </label>
-        <button className="am-btn am-btn--ghost"><Download size={15} /> Export</button>
+        <button type="button" className="am-btn am-btn--ghost" onClick={handleExportAssessments}>
+          <Download size={15} /> Export
+        </button>
         <button className="am-btn am-btn--primary" onClick={openWizard}><Plus size={16} /> Create New Assessment</button>
       </div>
 
@@ -935,9 +1331,17 @@ function AssessmentsTab() {
             <div className="am-modal__body">
               {wizardStep === 1 && (
                 <div className="am-form-grid am-form-grid--wide">
-                  <label className="am-form-label" style={{ gridColumn: '1/-1' }}>Target Job Vacancy
+                  {Object.keys(wizardErrors).length > 0 && (
+                    <div className="am-wizard-error-banner" role="alert" style={{ gridColumn: '1/-1' }}>
+                      <AlertCircle size={15} />
+                      <span>Please fill in all required fields before proceeding to Step 2.</span>
+                    </div>
+                  )}
+
+                  <label className="am-form-label" style={{ gridColumn: '1/-1' }}>
+                    <span>Target Job Vacancy <span className="am-required">*</span></span>
                     <select
-                      className="am-form-input"
+                      className={`am-form-input ${wizardErrors.vacancy ? 'is-error' : ''}`}
                       value={form.vacancy}
                       onChange={e => {
                         const val = e.target.value;
@@ -945,6 +1349,10 @@ function AssessmentsTab() {
                           ...prev,
                           vacancy: val,
                         }));
+                        clearWizardError('vacancy');
+                        if (val !== 'Other') {
+                          clearWizardError('customVacancy');
+                        }
                       }}
                     >
                       <option value="">— Select a published vacancy —</option>
@@ -955,24 +1363,35 @@ function AssessmentsTab() {
                       <option>Java Backend Developer</option>
                       <option value="Other">Other (Custom vacancy / role...)</option>
                     </select>
+                    {wizardErrors.vacancy && (
+                      <span className="am-field-error"><AlertCircle size={12} /> {wizardErrors.vacancy}</span>
+                    )}
                   </label>
 
                   {form.vacancy === 'Other' && (
                     <label className="am-form-label" style={{ gridColumn: '1/-1' }}>
-                      Custom Vacancy / Role Name *
+                      <span>Custom Vacancy / Role Name <span className="am-required">*</span></span>
                       <input
-                        className="am-form-input"
+                        className={`am-form-input ${wizardErrors.customVacancy ? 'is-error' : ''}`}
                         value={customVacancy}
-                        onChange={e => setCustomVacancy(e.target.value)}
+                        onChange={e => {
+                          setCustomVacancy(e.target.value);
+                          clearWizardError('customVacancy');
+                        }}
                         placeholder="Type custom role or vacancy (e.g. Lead Mobile Developer)..."
                         autoFocus
                       />
+                      {wizardErrors.customVacancy && (
+                        <span className="am-field-error"><AlertCircle size={12} /> {wizardErrors.customVacancy}</span>
+                      )}
                     </label>
                   )}
 
-                  <label className="am-form-label" style={{ gridColumn: '1/-1' }}>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '6px' }}>
-                      <span>Assessment Title *</span>
+                  <div className="am-form-label" style={{ gridColumn: '1/-1' }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '2px' }}>
+                      <label htmlFor="am-wizard-title">
+                        Assessment Title <span className="am-required">*</span>
+                      </label>
                       <button
                         type="button"
                         className="am-auto-gen-btn"
@@ -983,6 +1402,7 @@ function AssessmentsTab() {
                           } else {
                             setForm(prev => ({ ...prev, title: 'Technical Assessment' }));
                           }
+                          clearWizardError('title');
                         }}
                         title="Auto-generate title based on selected vacancy"
                       >
@@ -990,29 +1410,45 @@ function AssessmentsTab() {
                       </button>
                     </div>
                     <input
-                      className="am-form-input"
+                      id="am-wizard-title"
+                      className={`am-form-input ${wizardErrors.title ? 'is-error' : ''}`}
                       value={form.title}
-                      onChange={e => setForm({ ...form, title: e.target.value })}
+                      onChange={e => {
+                        setForm({ ...form, title: e.target.value });
+                        clearWizardError('title');
+                      }}
                       placeholder="e.g., Senior Software Engineer — React Assessment"
                     />
-                  </label>
-                  <label className="am-form-label">Time Limit (minutes)
+                    {wizardErrors.title && (
+                      <span className="am-field-error"><AlertCircle size={12} /> {wizardErrors.title}</span>
+                    )}
+                  </div>
+
+                  <label className="am-form-label">
+                    <span>Time Limit (minutes) <span className="am-required">*</span></span>
                     <div className="am-stepper-wrap">
                       <Clock3 size={15} className="am-stepper-icon" />
                       <input
-                        className="am-form-input am-stepper-input"
+                        className={`am-form-input am-stepper-input ${wizardErrors.duration ? 'is-error' : ''}`}
                         type="number"
                         min={10}
                         max={300}
                         value={form.duration}
-                        onChange={e => setForm({ ...form, duration: Math.max(0, +e.target.value) })}
+                        onChange={e => {
+                          const raw = e.target.value;
+                          setForm({ ...form, duration: raw === '' ? '' : Math.max(0, +raw) });
+                          clearWizardError('duration');
+                        }}
                       />
                       <div className="am-stepper-controls">
                         <button
                           type="button"
                           className="am-stepper-btn"
                           tabIndex={-1}
-                          onClick={() => setForm(f => ({ ...f, duration: Math.min(300, (Number(f.duration) || 0) + 5) }))}
+                          onClick={() => {
+                            setForm(f => ({ ...f, duration: Math.min(300, Math.max(10, (Number(f.duration) || 0) + 5)) }));
+                            clearWizardError('duration');
+                          }}
                           aria-label="Increase time limit"
                         >
                           <ChevronUp size={12} />
@@ -1021,31 +1457,46 @@ function AssessmentsTab() {
                           type="button"
                           className="am-stepper-btn"
                           tabIndex={-1}
-                          onClick={() => setForm(f => ({ ...f, duration: Math.max(10, (Number(f.duration) || 0) - 5) }))}
+                          onClick={() => {
+                            setForm(f => ({ ...f, duration: Math.max(10, (Number(f.duration) || 10) - 5) }));
+                            clearWizardError('duration');
+                          }}
                           aria-label="Decrease time limit"
                         >
                           <ChevronDown size={12} />
                         </button>
                       </div>
                     </div>
+                    {wizardErrors.duration && (
+                      <span className="am-field-error"><AlertCircle size={12} /> {wizardErrors.duration}</span>
+                    )}
                   </label>
-                  <label className="am-form-label">Passing Threshold (%)
+
+                  <label className="am-form-label">
+                    <span>Passing Threshold (%) <span className="am-required">*</span></span>
                     <div className="am-stepper-wrap">
                       <TrendingUp size={15} className="am-stepper-icon" />
                       <input
-                        className="am-form-input am-stepper-input"
+                        className={`am-form-input am-stepper-input ${wizardErrors.passing ? 'is-error' : ''}`}
                         type="number"
                         min={1}
                         max={100}
                         value={form.passing}
-                        onChange={e => setForm({ ...form, passing: Math.max(0, Math.min(100, +e.target.value)) })}
+                        onChange={e => {
+                          const raw = e.target.value;
+                          setForm({ ...form, passing: raw === '' ? '' : Math.max(0, Math.min(100, +raw)) });
+                          clearWizardError('passing');
+                        }}
                       />
                       <div className="am-stepper-controls">
                         <button
                           type="button"
                           className="am-stepper-btn"
                           tabIndex={-1}
-                          onClick={() => setForm(f => ({ ...f, passing: Math.min(100, (Number(f.passing) || 0) + 5) }))}
+                          onClick={() => {
+                            setForm(f => ({ ...f, passing: Math.min(100, Math.max(1, (Number(f.passing) || 0) + 5)) }));
+                            clearWizardError('passing');
+                          }}
                           aria-label="Increase passing threshold"
                         >
                           <ChevronUp size={12} />
@@ -1054,13 +1505,19 @@ function AssessmentsTab() {
                           type="button"
                           className="am-stepper-btn"
                           tabIndex={-1}
-                          onClick={() => setForm(f => ({ ...f, passing: Math.max(1, (Number(f.passing) || 0) - 5) }))}
+                          onClick={() => {
+                            setForm(f => ({ ...f, passing: Math.max(1, (Number(f.passing) || 1) - 5) }));
+                            clearWizardError('passing');
+                          }}
                           aria-label="Decrease passing threshold"
                         >
                           <ChevronDown size={12} />
                         </button>
                       </div>
                     </div>
+                    {wizardErrors.passing && (
+                      <span className="am-field-error"><AlertCircle size={12} /> {wizardErrors.passing}</span>
+                    )}
                   </label>
                 </div>
               )}
@@ -1178,14 +1635,14 @@ function AssessmentsTab() {
             </div>
 
             <footer className="am-modal__footer">
-              <button className="am-btn am-btn--ghost" onClick={() => wizardStep === 1 ? setWizardOpen(false) : setWizardStep(wizardStep - 1)}>
+              <button type="button" className="am-btn am-btn--ghost" onClick={() => wizardStep === 1 ? setWizardOpen(false) : setWizardStep(wizardStep - 1)}>
                 {wizardStep === 1 ? 'Cancel' : <><ChevronLeft size={14} /> Back</>}
               </button>
               <div style={{ display: 'flex', gap: 10 }}>
-                {wizardStep === 3 && <button className="am-btn am-btn--ghost" onClick={publishAssessment}>Save as Draft</button>}
+                {wizardStep === 3 && <button type="button" className="am-btn am-btn--ghost" onClick={publishAssessment}>Save as Draft</button>}
                 {wizardStep < 3
-                  ? <button className="am-btn am-btn--primary" onClick={() => setWizardStep(wizardStep + 1)}>Next Step <ChevronRight size={14} /></button>
-                  : <button className="am-btn am-btn--primary" onClick={publishAssessment}><CheckCircle2 size={16} /> Publish Assessment</button>
+                  ? <button type="button" className="am-btn am-btn--primary" onClick={handleWizardNextStep}>Next Step <ChevronRight size={14} /></button>
+                  : <button type="button" className="am-btn am-btn--primary" onClick={publishAssessment}><CheckCircle2 size={16} /> Publish Assessment</button>
                 }
               </div>
             </footer>
@@ -1491,6 +1948,7 @@ function CandidateResultsTab() {
   const [comments, setComments] = useState({});
   const [recommendation, setRecommendation] = useState('');
   const [notice, setNotice] = useState('');
+  const [selectedCandidateIds, setSelectedCandidateIds] = useState([]);
 
   const normalizeSubmission = useCallback((sub, idx) => {
     const rawResponses = Array.isArray(sub.questionResults)
@@ -1542,7 +2000,10 @@ function CandidateResultsTab() {
       setLoading(true);
       const res = await fetchAssessmentSubmissions();
       const rawSubs = res?.submissions || res?.data?.submissions || [];
-      setCandidates(rawSubs.map(normalizeSubmission));
+      const mapped = rawSubs.map(normalizeSubmission);
+      setCandidates(mapped);
+      const validIds = new Set(mapped.map(item => item.id));
+      setSelectedCandidateIds(prev => prev.filter(id => validIds.has(id)));
     } catch (err) {
       console.error('Failed to load candidate submissions:', err);
       setNotice(err.response?.data?.message || 'Failed to load candidate submissions.');
@@ -1557,6 +2018,31 @@ function CandidateResultsTab() {
   }, [loadSubmissions]);
 
   const filtered = candidates.filter(c => `${c.name} ${c.role} ${c.assessmentTitle || ''}`.toLowerCase().includes(query.toLowerCase()));
+  const selectedIdSet = useMemo(() => new Set(selectedCandidateIds), [selectedCandidateIds]);
+  const visibleIds = filtered.map(c => c.id);
+  const allVisibleSelected = visibleIds.length > 0 && visibleIds.every(id => selectedIdSet.has(id));
+  const selectedCandidates = candidates.filter(c => selectedIdSet.has(c.id));
+
+  const toggleSelectCandidate = (candidateId) => {
+    setSelectedCandidateIds(prev =>
+      prev.includes(candidateId)
+        ? prev.filter(id => id !== candidateId)
+        : [...prev, candidateId]
+    );
+  };
+
+  const toggleSelectAllVisible = () => {
+    if (visibleIds.length === 0) return;
+    setSelectedCandidateIds(prev => {
+      const next = new Set(prev);
+      if (allVisibleSelected) {
+        visibleIds.forEach(id => next.delete(id));
+      } else {
+        visibleIds.forEach(id => next.add(id));
+      }
+      return Array.from(next);
+    });
+  };
 
   const totalInvited = candidates.length;
   const completed = candidates.filter(c => c.manualStatus === 'Graded' || c.autoScore != null).length;
@@ -1628,6 +2114,20 @@ function CandidateResultsTab() {
     }
   };
 
+  const handleExportResults = () => {
+    const exportTarget = selectedCandidates.length > 0 ? selectedCandidates : filtered;
+    if (exportTarget.length === 0) {
+      setNotice('No candidate results to export.');
+      setTimeout(() => setNotice(''), 3000);
+      return;
+    }
+    const csv = buildCandidateResultsExportCsv(exportTarget);
+    downloadCsvFile('intellihire-candidate-results.csv', csv);
+    const scopeLabel = selectedCandidates.length > 0 ? 'selected ' : '';
+    setNotice(`Exported ${exportTarget.length} ${scopeLabel}candidate result${exportTarget.length === 1 ? '' : 's'} to CSV.`);
+    setTimeout(() => setNotice(''), 4000);
+  };
+
   return (
     <div className="am-tab-panel">
       {/* ── Analytics Cards ── */}
@@ -1649,7 +2149,29 @@ function CandidateResultsTab() {
           <Search size={16} />
           <input value={query} onChange={e => setQuery(e.target.value)} placeholder="Search candidates by name or role..." />
         </label>
-        <button className="am-btn am-btn--ghost"><Download size={15} /> Export Results</button>
+        {selectedCandidates.length > 0 && (
+          <span className="am-selection-pill">
+            {selectedCandidates.length} selected
+            <button
+              type="button"
+              onClick={() => setSelectedCandidateIds([])}
+              aria-label="Clear selected candidates"
+              title="Clear selection"
+            >
+              <X size={12} />
+            </button>
+          </span>
+        )}
+        <button
+          type="button"
+          className={`am-btn ${selectedCandidates.length > 0 ? 'am-btn--primary' : 'am-btn--ghost'}`}
+          onClick={handleExportResults}
+        >
+          <Download size={15} />{' '}
+          {selectedCandidates.length > 0
+            ? `Export Selected (${selectedCandidates.length})`
+            : 'Export Results'}
+        </button>
         <button className="am-btn am-btn--ghost" onClick={loadSubmissions} disabled={loading}>
           <RefreshCw size={15} /> {loading ? 'Refreshing...' : 'Refresh'}
         </button>
@@ -1662,9 +2184,19 @@ function CandidateResultsTab() {
         <table className="am-table">
           <thead>
             <tr>
-              <th style={{ width: '22%' }}>Candidate</th>
-              <th>Applied Role</th>
-              <th>Completed</th>
+              <th className="am-col-check">
+                <input
+                  type="checkbox"
+                  className="am-checkbox"
+                  checked={allVisibleSelected}
+                  disabled={visibleIds.length === 0}
+                  onChange={toggleSelectAllVisible}
+                  aria-label="Select all candidates"
+                />
+              </th>
+              <th style={{ width: '20%' }}>Candidate</th>
+              <th style={{ minWidth: '175px' }}>Applied Role</th>
+              <th style={{ whiteSpace: 'nowrap' }}>Completed</th>
               <th>Auto Score</th>
               <th>Review Status</th>
               <th>Final Score</th>
@@ -1674,7 +2206,16 @@ function CandidateResultsTab() {
           </thead>
           <tbody>
             {filtered.map(c => (
-              <tr key={c.id}>
+              <tr key={c.id} className={selectedIdSet.has(c.id) ? 'is-selected' : ''}>
+                <td className="am-col-check">
+                  <input
+                    type="checkbox"
+                    className="am-checkbox"
+                    checked={selectedIdSet.has(c.id)}
+                    onChange={() => toggleSelectCandidate(c.id)}
+                    aria-label={`Select ${c.name}`}
+                  />
+                </td>
                 <td>
                   <div className="am-candidate-cell">
                     <div className="am-avatar">{c.initials}</div>
@@ -1685,7 +2226,7 @@ function CandidateResultsTab() {
                   </div>
                 </td>
                 <td><span className="am-role-pill">{c.role}</span></td>
-                <td><span className="am-a-meta" style={{ fontSize: '0.8rem' }}>{c.completedDate}</span></td>
+                <td style={{ whiteSpace: 'nowrap' }}><span className="am-a-meta" style={{ fontSize: '0.8rem' }}>{c.completedDate}</span></td>
                 <td><span className="am-score-chip">{c.autoScore != null ? `${c.autoScore}%` : '—'}</span></td>
                 <td>
                   <div style={{ display: 'flex', flexDirection: 'column', gap: '4px', alignItems: 'flex-start' }}>
@@ -1725,13 +2266,13 @@ function CandidateResultsTab() {
               </tr>
             ))}
             {loading && (
-              <tr><td colSpan={8} className="am-table-empty">
+              <tr><td colSpan={9} className="am-table-empty">
                 <Loader2 size={28} className="spin" style={{ margin: '0 auto 8px' }} />
                 <span>Loading candidate submissions...</span>
               </td></tr>
             )}
             {!loading && !filtered.length && (
-              <tr><td colSpan={8} className="am-table-empty">
+              <tr><td colSpan={9} className="am-table-empty">
                 <Users size={32} />
                 <strong>No candidates found</strong>
                 <span>Candidates will appear here once they submit their assessments.</span>

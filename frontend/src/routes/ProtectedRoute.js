@@ -1,7 +1,7 @@
 import React from 'react';
-import { Navigate } from 'react-router-dom';
+import { Navigate, useLocation } from 'react-router-dom';
 import useAuth from '../hooks/useAuth';
-import { roleHomePath } from '../utils/roleRoutes';
+import { roleHomePath, buildSignInUrl } from '../utils/roleRoutes';
 
 /**
  * Route guard component ensuring authenticated session context exists.
@@ -9,13 +9,15 @@ import { roleHomePath } from '../utils/roleRoutes';
  */
 function ProtectedRoute({ children, allowedRoles }) {
   const { user, loading } = useAuth();
+  const location = useLocation();
 
   if (loading) {
     return <div style={{ color: '#fff', textAlign: 'center', padding: '50px' }}>Loading session...</div>;
   }
 
   if (!user) {
-    return <Navigate to="/signin" replace />;
+    const currentPath = `${location.pathname}${location.search || ''}`;
+    return <Navigate to={buildSignInUrl({ redirect: currentPath })} replace />;
   }
 
   if (allowedRoles && !allowedRoles.includes(user.role)) {

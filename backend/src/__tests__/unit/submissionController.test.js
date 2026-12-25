@@ -98,7 +98,7 @@ describe('submissionController Unit Tests (Step 2.4)', () => {
       candidateUserId: 42,
       candidateEmail: 'alex@example.com',
       status: 'Started',
-      expiresAt: '2026-12-20T00:00:00.000Z',
+      expiresAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString(),
     });
     findCandidateByUserId.mockResolvedValueOnce({ id: 9 });
     upsertAssessmentSubmission.mockResolvedValueOnce({
@@ -132,7 +132,7 @@ describe('submissionController Unit Tests (Step 2.4)', () => {
       candidateUserId: 42,
       candidateEmail: 'alex@example.com',
       status: 'Opened',
-      expiresAt: '2026-12-20T00:00:00.000Z',
+      expiresAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString(),
     });
 
     await submitAssessmentHandler(req, res);
@@ -147,7 +147,7 @@ describe('submissionController Unit Tests (Step 2.4)', () => {
       candidateUserId: 42,
       candidateEmail: 'alex@example.com',
       status: 'Completed',
-      expiresAt: '2026-12-20T00:00:00.000Z',
+      expiresAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString(),
     });
 
     await submitAssessmentHandler(req, res);

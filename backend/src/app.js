@@ -33,6 +33,7 @@ app.use("/cv", cvRoutes);
 app.use("/candidate", candidateRoutes);
 app.use("/vacancies", vacancyRoutes);
 app.use("/applications", applicationRoutes);
+app.use("/api/applications", applicationRoutes);
 app.use("/payments", paymentRoutes);
 app.use("/questions", questionRoutes);
 

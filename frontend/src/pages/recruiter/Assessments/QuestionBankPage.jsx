@@ -201,10 +201,23 @@ function QuestionBankPage() {
   const [activeSection, setActiveSection] = useState('All');
   const [statusFilter, setStatusFilter] = useState('All');
   const [notice, setNotice] = useState('');
-  
+
   // Quick View / Sandbox Drawer State
   const [selectedQuestion, setSelectedQuestion] = useState(null);
   const [drawerOpen, setDrawerOpen] = useState(false);
+
+  const categoryOptions = useMemo(() => {
+    const knownIds = new Set(CATEGORY_OPTIONS.map(c => c.id.toLowerCase()));
+    const customOptions = [];
+    questions.forEach(q => {
+      const cat = (q.category || '').trim();
+      if (cat && cat.toLowerCase() !== 'all' && !knownIds.has(cat.toLowerCase())) {
+        knownIds.add(cat.toLowerCase());
+        customOptions.push({ id: cat, label: cat, icon: Sparkles });
+      }
+    });
+    return [...CATEGORY_OPTIONS, ...customOptions];
+  }, [questions]);
 
   const visible = useMemo(() => questions.filter((q) => {
     const matchesQuery = `${q.title} ${q.category} ${q.type} ${q.status} ${q.section || ''}`.toLowerCase().includes(query.toLowerCase());
@@ -283,34 +296,36 @@ function QuestionBankPage() {
 
         {/* ── Category Filter Pills Bar ── */}
         <div style={{ display: 'flex', gap: '8px', overflowX: 'auto', paddingBottom: '8px', marginBottom: '16px' }}>
-          {CATEGORY_OPTIONS.map((cat) => {
-            const Icon = cat.icon || Filter;
-            const isActive = activeCategory === cat.id;
-            return (
-              <button
-                key={cat.id}
-                onClick={() => setActiveCategory(cat.id)}
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: '6px',
-                  padding: '8px 16px',
-                  borderRadius: '20px',
-                  fontSize: '13px',
-                  fontWeight: '600',
-                  border: isActive ? '1px solid #6366f1' : '1px solid rgba(255,255,255,0.1)',
-                  background: isActive ? 'rgba(99, 102, 241, 0.2)' : 'rgba(30, 41, 59, 0.5)',
-                  color: isActive ? '#818cf8' : '#cbd5e1',
-                  cursor: 'pointer',
-                  whiteSpace: 'nowrap',
-                  transition: 'all 0.2s'
-                }}
-              >
-                {cat.icon && <Icon size={14} />}
-                {cat.label}
-              </button>
-            );
-          })}
+            {
+              categoryOptions.map((cat) => {
+                const Icon = cat.icon || Filter;
+                const isActive = activeCategory === cat.id;
+                return (
+                  <button
+                    key={cat.id}
+                    onClick={() => setActiveCategory(cat.id)}
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: '6px',
+                      padding: '8px 16px',
+                      borderRadius: '20px',
+                      fontSize: '13px',
+                      fontWeight: '600',
+                      border: isActive ? '1px solid #6366f1' : '1px solid rgba(255,255,255,0.1)',
+                      background: isActive ? 'rgba(99, 102, 241, 0.2)' : 'rgba(30, 41, 59, 0.5)',
+                      color: isActive ? '#818cf8' : '#cbd5e1',
+                      cursor: 'pointer',
+                      whiteSpace: 'nowrap',
+                      transition: 'all 0.2s'
+                    }}
+                  >
+                    {cat.icon && <Icon size={14} />}
+                    {cat.label}
+                  </button>
+                );
+              })
+            }
         </div>
 
         {/* Toolbar */}

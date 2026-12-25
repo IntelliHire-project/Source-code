@@ -106,7 +106,7 @@ const createQuestion = async (data, userId = null, recruiterId = null, executor 
 
   const title = (data.title || data.questionText || 'Untitled Question').trim();
   const prompt = (data.prompt || data.questionText || title).trim();
-  const category = data.category || 'General';
+  const category = (data.category && String(data.category).trim()) || 'General';
   const section = data.section || 'Section 2: Technical Concepts';
   const jobRole = data.jobRole || data.role || null;
   const difficulty = data.difficulty || 'Medium';
@@ -352,7 +352,7 @@ const updateQuestion = async (identifier, data, executor = db) => {
 
   const title = (data.title || data.questionText || existing.title).trim();
   const prompt = (data.prompt || data.questionText || existing.prompt).trim();
-  const category = data.category || existing.category;
+  const category = (data.category && String(data.category).trim()) || existing.category;
   const section = data.section || existing.section;
   const jobRole = data.jobRole !== undefined ? data.jobRole : (data.role !== undefined ? data.role : existing.jobRole);
   const difficulty = data.difficulty || existing.difficulty;

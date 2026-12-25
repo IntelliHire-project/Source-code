@@ -1,9 +1,10 @@
-import React, { useState, useRef } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import React, { useState, useRef, useMemo } from 'react';
+import { Link, useNavigate, useLocation } from 'react-router-dom';
 import { Eye, EyeOff } from 'lucide-react';
 import useAuth from '../../../hooks/useAuth';
 import Layout from '../../../components/common/Layout';
 import { CLOUDINARY_ASSETS } from '../../../constants/assets';
+import { buildSignInUrl, resolveSafeRedirectPath } from '../../../utils/roleRoutes';
 import '../../../App.css';
 
 /**
@@ -11,9 +12,17 @@ import '../../../App.css';
  * and visual standards in system_design.md.
  */
 function SignupPage() {
+  const location = useLocation();
+  const searchParams = useMemo(() => new URLSearchParams(location.search), [location.search]);
+  const safeRedirect = useMemo(
+    () => resolveSafeRedirectPath(searchParams.get('redirect') || location.state?.redirect || ''),
+    [searchParams, location.state?.redirect]
+  );
+  const prefilledEmail = searchParams.get('email') || location.state?.email || '';
+
   const [formData, setFormData] = useState({
     fullName: '',
-    email: '',
+    email: prefilledEmail,
     phone: '',
     password: '',
     confirmPassword: '',
@@ -145,7 +154,7 @@ function SignupPage() {
     }
 
     try {
-      const data = await signup({
+      await signup({
         fullName: formData.fullName,
         email: formData.email,
         phone: formData.phone,
@@ -172,8 +181,12 @@ function SignupPage() {
 
       // Redirect to the candidate login page after successful registration
       setTimeout(() => {
-        navigate('/signin', {
-          state: { email: registeredEmail, message: 'Account created successfully! Please sign in.' },
+        navigate(buildSignInUrl({ redirect: safeRedirect }), {
+          state: {
+            email: registeredEmail,
+            redirect: safeRedirect,
+            message: 'Account created successfully! Please sign in.',
+          },
         });
       }, 1500);
     } catch (error) {
@@ -591,7 +604,13 @@ function SignupPage() {
 
               {/* Switch to login */}
               <p className="auth-switch" style={{ marginTop: '24px' }}>
-                Already have an account? <Link to="/signin" className="auth-link">Log in here</Link>
+                Already have an account?{' '}
+                <Link
+                  to={buildSignInUrl({ redirect: safeRedirect, email: formData.email || prefilledEmail })}
+                  className="auth-link"
+                >
+                  Log in here
+                </Link>
               </p>
 
             </form>
