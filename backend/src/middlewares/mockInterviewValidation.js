@@ -1177,6 +1177,36 @@ const validateUploadAudio = (req, res, next) => {
   return next();
 };
 
+/**
+ * Validates multipart metadata for transcribing a mock interview audio recording.
+ * Must run after Multer (`uploadInterviewAudio`) so `req.file` and `req.body` are parsed.
+ */
+const validateTranscribeAudio = (req, res, next) => {
+  if (!req.file || !req.file.buffer || req.file.buffer.length === 0) {
+    return errorResponse(res, 'An audio file (field "audio") is required.', 400);
+  }
+
+  const rawIndex =
+    req.params?.questionIndex !== undefined
+      ? req.params.questionIndex
+      : req.body?.questionIndex;
+
+  if (rawIndex !== undefined && rawIndex !== null && String(rawIndex).trim() !== '') {
+    const idx = Number(rawIndex);
+    if (!Number.isInteger(idx) || idx < 0) {
+      return errorResponse(res, 'questionIndex must be a non-negative integer.', 400);
+    }
+  }
+
+  if (req.body?.language !== undefined && req.body.language !== null) {
+    if (typeof req.body.language !== 'string' || req.body.language.trim().length > 20) {
+      return errorResponse(res, 'language must be a valid short language code.', 400);
+    }
+  }
+
+  return next();
+};
+
 module.exports = {
   ALLOWED_CATEGORIES,
   validateCreateRole,
@@ -1197,5 +1227,6 @@ module.exports = {
   validateSessionTimer,
   validateLoadSessionJdQuestions,
   validateUploadAudio,
+  validateTranscribeAudio,
 };
 

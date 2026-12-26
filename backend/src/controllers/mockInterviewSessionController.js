@@ -25,6 +25,9 @@ const {
   deleteInterviewAudio,
 } = require('../services/mockInterviewAudioService');
 const {
+  transcribeInterviewAudio,
+} = require('../services/mockInterviewSpeechToTextService');
+const {
   findJobDescriptionById,
   findLatestJobDescription,
 } = require('../models/mockInterviewJobDescriptionModel');
@@ -1183,6 +1186,31 @@ const uploadSessionAudioHandler = async (req, res) => {
     const rawDurationMs =
       req.body?.durationMs !== undefined ? req.body.durationMs : req.body?.audioDurationMs;
 
+    let resolvedTranscriptText =
+      req.body?.transcriptText !== undefined
+        ? req.body.transcriptText
+        : req.body?.answerText;
+
+    let transcriptionResult = null;
+    const shouldAutoTranscribe =
+      req.body?.transcribe === true || req.body?.transcribe === 'true';
+
+    if (shouldAutoTranscribe && !String(resolvedTranscriptText || '').trim()) {
+      const targetQuestion = Array.isArray(existing.questions)
+        ? existing.questions[targetQuestionIndex]
+        : null;
+      transcriptionResult = await transcribeInterviewAudio({
+        buffer: req.file.buffer,
+        mimeType: req.file.mimetype,
+        language: req.body?.language || 'en',
+        questionText: targetQuestion?.description || targetQuestion?.question || '',
+        roleTitle: existing.roleTitle || '',
+      });
+      if (transcriptionResult.transcript) {
+        resolvedTranscriptText = transcriptionResult.transcript;
+      }
+    }
+
     const audioMeta = await storeInterviewAudio({
       file: req.file,
       sessionId: existing.id,
@@ -1197,10 +1225,7 @@ const uploadSessionAudioHandler = async (req, res) => {
         targetQuestionIndex,
         audioMeta,
         {
-          transcriptText:
-            req.body?.transcriptText !== undefined
-              ? req.body.transcriptText
-              : req.body?.answerText,
+          transcriptText: resolvedTranscriptText,
           captureAction: req.body?.captureAction,
           timeSpentSeconds: req.body?.timeSpentSeconds,
           durationSeconds: req.body?.durationSeconds,
@@ -1230,6 +1255,7 @@ const uploadSessionAudioHandler = async (req, res) => {
       'Interview audio uploaded successfully.',
       {
         audio: audioMeta,
+        ...(transcriptionResult ? { transcription: transcriptionResult, transcript: transcriptionResult.transcript } : {}),
         session: result.session,
         capturedRecord: result.capturedRecord,
         responseSummary: result.responseSummary || result.session?.responseSummary || null,
@@ -1341,6 +1367,117 @@ const deleteSessionAudioHandler = async (req, res) => {
 };
 
 /**
+ * Transcribes spoken audio into text via the Speech-to-Text API (Gemini multimodal audio).
+ * Optionally saves the transcript to the specified session question when `saveToResponse` is true.
+ * POST /api/mock-interviews/speech-to-text
+ * POST /api/mock-interviews/transcribe
+ * POST /api/mock-interviews/sessions/:id/transcribe
+ * POST /api/mock-interviews/sessions/:id/responses/:questionIndex/transcribe
+ */
+const transcribeAudioHandler = async (req, res) => {
+  try {
+    const sessionIdParam = req.params?.id;
+    const rawQuestionIndex =
+      req.params?.questionIndex !== undefined
+        ? req.params.questionIndex
+        : req.body?.questionIndex;
+    const hasQuestionIndex =
+      rawQuestionIndex !== undefined &&
+      rawQuestionIndex !== null &&
+      String(rawQuestionIndex).trim() !== '';
+    const targetQuestionIndex = hasQuestionIndex ? Number(rawQuestionIndex) : null;
+
+    let session = null;
+    let questionText = req.body?.questionText || '';
+    let roleTitle = req.body?.roleTitle || '';
+
+    if (sessionIdParam) {
+      session = await findInterviewSessionById(sessionIdParam);
+      assertSessionAccess(session, req.user, 'update');
+
+      if (session.status !== 'in_progress') {
+        return errorResponse(
+          res,
+          `Cannot transcribe audio for a session with status '${session.status}'.`,
+          400
+        );
+      }
+
+      const totalQuestions = Array.isArray(session.questions) ? session.questions.length : 0;
+      if (hasQuestionIndex) {
+        if (
+          !Number.isInteger(targetQuestionIndex) ||
+          targetQuestionIndex < 0 ||
+          (totalQuestions > 0 && targetQuestionIndex >= totalQuestions)
+        ) {
+          return errorResponse(
+            res,
+            `Invalid questionIndex ${targetQuestionIndex}. Session has ${totalQuestions} questions.`,
+            400
+          );
+        }
+        const targetQuestion = session.questions?.[targetQuestionIndex];
+        if (!questionText && targetQuestion) {
+          questionText = targetQuestion.description || targetQuestion.question || '';
+        }
+      }
+      if (!roleTitle && session.roleTitle) {
+        roleTitle = session.roleTitle;
+      }
+    }
+
+    const transcription = await transcribeInterviewAudio({
+      buffer: req.file.buffer,
+      mimeType: req.file.mimetype,
+      language: req.body?.language || 'en',
+      questionText,
+      roleTitle,
+    });
+
+    let captureResult = null;
+    const shouldSaveToResponse =
+      session &&
+      hasQuestionIndex &&
+      (req.body?.saveToResponse === true || req.body?.saveToResponse === 'true') &&
+      Boolean(transcription.transcript);
+
+    if (shouldSaveToResponse) {
+      captureResult = await captureSessionResponse(
+        session.id,
+        {
+          questionIndex: targetQuestionIndex,
+          answerText: transcription.transcript,
+          captureAction: req.body?.captureAction || 'draft',
+          inputMode: 'voice',
+          timeSpentSeconds: req.body?.timeSpentSeconds,
+          durationSeconds: req.body?.durationSeconds,
+        },
+        req.user
+      );
+    }
+
+    return successResponse(res, 'Audio transcribed successfully.', {
+      transcript: transcription.transcript,
+      wordCount: transcription.wordCount,
+      characterCount: transcription.characterCount,
+      mimeType: transcription.mimeType,
+      provider: transcription.provider,
+      transcribedAt: transcription.transcribedAt,
+      ...(captureResult
+        ? {
+            session: captureResult.session,
+            capturedRecord: captureResult.capturedRecord,
+            responseSummary:
+              captureResult.responseSummary || captureResult.session?.responseSummary || null,
+          }
+        : {}),
+    });
+  } catch (error) {
+    return handleSessionError(res, error, 'Failed to transcribe interview audio');
+  }
+};
+
+/**
  * Deletes a mock interview session.
  * DELETE /api/mock-interviews/sessions/:id
  */
@@ -1366,6 +1503,7 @@ module.exports = {
   uploadSessionAudioHandler,
   getSessionAudioHandler,
   deleteSessionAudioHandler,
+  transcribeAudioHandler,
   getSessionTimerHandler,
   updateSessionTimerHandler,
   submitSessionTurnHandler,

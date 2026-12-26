@@ -1783,3 +1783,28 @@
 .delete-audio-btn:hover {
   background-color: color-mix(in srgb, var(--crisis) 14%, transparent);
 }
+
+.transcribe-audio-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 14px;
+  border-radius: var(--radius-full);
+  background-color: transparent;
+  border: 1px solid color-mix(in srgb, var(--accent, #6366f1) 50%, transparent);
+  color: var(--accent, #a5b4fc);
+  font-size: 0.78rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.2s ease;
+}
+
+.transcribe-audio-btn:hover:not(:disabled) {
+  background-color: color-mix(in srgb, var(--accent, #6366f1) 16%, transparent);
+}
+
+.transcribe-audio-btn:disabled,
+.delete-audio-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
