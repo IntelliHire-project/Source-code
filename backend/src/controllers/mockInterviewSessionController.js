@@ -26,6 +26,7 @@ const {
 } = require('../services/mockInterviewAudioService');
 const {
   transcribeInterviewAudio,
+  transcribeStoredInterviewAudio,
 } = require('../services/mockInterviewSpeechToTextService');
 const {
   findJobDescriptionById,
@@ -1426,13 +1427,34 @@ const transcribeAudioHandler = async (req, res) => {
       }
     }
 
-    const transcription = await transcribeInterviewAudio({
-      buffer: req.file.buffer,
-      mimeType: req.file.mimetype,
-      language: req.body?.language || 'en',
-      questionText,
-      roleTitle,
-    });
+    let transcription;
+    if (req.file && req.file.buffer) {
+      transcription = await transcribeInterviewAudio({
+        buffer: req.file.buffer,
+        mimeType: req.file.mimetype,
+        language: req.body?.language || 'en',
+        questionText,
+        roleTitle,
+        durationMs: req.body?.durationMs ?? null,
+      });
+    } else if (session && hasQuestionIndex) {
+      const storedAudioMeta = session.responseRecords?.[String(targetQuestionIndex)]?.audio;
+      if (!storedAudioMeta) {
+        return errorResponse(
+          res,
+          'No uploaded audio file provided and no stored audio recording found for this question.',
+          404
+        );
+      }
+      transcription = await transcribeStoredInterviewAudio({
+        audioMeta: storedAudioMeta,
+        language: req.body?.language || 'en',
+        questionText,
+        roleTitle,
+      });
+    } else {
+      return errorResponse(res, 'An audio file (field "audio") is required.', 400);
+    }
 
     let captureResult = null;
     const shouldSaveToResponse =

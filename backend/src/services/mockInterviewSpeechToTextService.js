@@ -1,31 +1,13 @@
-const { transcribeAudioWithGemini } = require('./geminiService');
-const { hasValidAudioBuffer, normalizeBaseMimeType } = require('./mockInterviewAudioService');
-const { sanitizeTextResponse, analyzeResponseText } = require('./mockInterviewResponseCaptureService');
+const {
+  resolveTranscriptionMimeType,
+  transcribeAudioBuffer,
+  transcribeStoredInterviewAudio,
+} = require('./audioTranscriptionService');
 
-const GEMINI_AUDIO_MIME_MAP = Object.freeze({
-  'audio/webm': 'audio/webm',
-  'video/webm': 'audio/webm',
-  'audio/ogg': 'audio/ogg',
-  'application/ogg': 'audio/ogg',
-  'audio/opus': 'audio/ogg',
-  'audio/mp4': 'audio/mp4',
-  'audio/m4a': 'audio/mp4',
-  'audio/x-m4a': 'audio/mp4',
-  'audio/mpeg': 'audio/mpeg',
-  'audio/mp3': 'audio/mpeg',
-  'audio/wav': 'audio/wav',
-  'audio/x-wav': 'audio/wav',
-  'audio/wave': 'audio/wav',
-  'audio/aac': 'audio/aac',
-});
-
-const resolveGeminiAudioMimeType = (mimeType = '') => {
-  const normalized = normalizeBaseMimeType(mimeType);
-  return GEMINI_AUDIO_MIME_MAP[normalized] || 'audio/webm';
-};
+const resolveGeminiAudioMimeType = (mimeType = '') => resolveTranscriptionMimeType(mimeType);
 
 /**
- * Transcribes a mock interview audio buffer into clean plain text via Gemini Speech-to-Text.
+ * Transcribes a mock interview audio buffer into clean plain text via the Audio Transcription Service.
  *
  * @param {object} params
  * @param {Buffer} params.buffer
@@ -33,6 +15,7 @@ const resolveGeminiAudioMimeType = (mimeType = '') => {
  * @param {string} [params.language='en']
  * @param {string} [params.questionText='']
  * @param {string} [params.roleTitle='']
+ * @param {number|null} [params.durationMs=null]
  * @returns {Promise<object>}
  */
 const transcribeInterviewAudio = async ({
@@ -41,36 +24,19 @@ const transcribeInterviewAudio = async ({
   language = 'en',
   questionText = '',
   roleTitle = '',
-} = {}) => {
-  if (!hasValidAudioBuffer(buffer, mimeType)) {
-    const error = new Error('Uploaded file is empty or not a valid audio recording.');
-    error.statusCode = 400;
-    throw error;
-  }
-
-  const resolvedMimeType = resolveGeminiAudioMimeType(mimeType);
-  const { transcript: rawTranscript } = await transcribeAudioWithGemini({
+  durationMs = null,
+} = {}) =>
+  transcribeAudioBuffer({
     buffer,
-    mimeType: resolvedMimeType,
-    language: language || 'en',
+    mimeType,
+    language,
     questionText,
     roleTitle,
+    durationMs,
   });
-
-  const transcript = sanitizeTextResponse(rawTranscript || '').trim();
-  const metrics = analyzeResponseText(transcript);
-
-  return {
-    transcript,
-    wordCount: metrics.wordCount,
-    characterCount: metrics.characterCount,
-    mimeType: resolvedMimeType,
-    provider: 'gemini-stt',
-    transcribedAt: new Date().toISOString(),
-  };
-};
 
 module.exports = {
   resolveGeminiAudioMimeType,
   transcribeInterviewAudio,
+  transcribeStoredInterviewAudio,
 };

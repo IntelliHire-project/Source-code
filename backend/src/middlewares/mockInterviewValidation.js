@@ -1182,14 +1182,20 @@ const validateUploadAudio = (req, res, next) => {
  * Must run after Multer (`uploadInterviewAudio`) so `req.file` and `req.body` are parsed.
  */
 const validateTranscribeAudio = (req, res, next) => {
-  if (!req.file || !req.file.buffer || req.file.buffer.length === 0) {
-    return errorResponse(res, 'An audio file (field "audio") is required.', 400);
-  }
-
   const rawIndex =
     req.params?.questionIndex !== undefined
       ? req.params.questionIndex
       : req.body?.questionIndex;
+
+  const hasSessionQuestionTarget =
+    Boolean(req.params?.id) &&
+    rawIndex !== undefined &&
+    rawIndex !== null &&
+    String(rawIndex).trim() !== '';
+
+  if ((!req.file || !req.file.buffer || req.file.buffer.length === 0) && !hasSessionQuestionTarget) {
+    return errorResponse(res, 'An audio file (field "audio") is required.', 400);
+  }
 
   if (rawIndex !== undefined && rawIndex !== null && String(rawIndex).trim() !== '') {
     const idx = Number(rawIndex);
