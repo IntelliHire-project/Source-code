@@ -73,6 +73,54 @@ test('loads published jobs, requests filters, and opens the selected job details
   expect(screen.getByRole('button', { name: 'Apply' })).toBeInTheDocument();
 });
 
+test('copies the selected job description and its available requirements and skills', async () => {
+  const clipboardDescriptor = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
+  const writeText = jest.fn().mockResolvedValue();
+  Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
+  try {
+    fetchPublishedVacancies.mockResolvedValue({
+      vacancies: [job, { ...job, id: 'VAC-124', title: 'Designer', description: 'Design products', skills: [{ name: 'Figma' }] }],
+      totalPages: 1,
+    });
+    renderJobs();
+    const buttons = await screen.findAllByRole('button', { name: 'Copy job description' });
+    fireEvent.click(buttons[1]);
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith(
+      'Job: Designer\n\nDescription:\nDesign products\n\nResponsibilities:\n- Write code\n\nRequirements:\n- Experience with React\n\nSkills:\nFigma'
+    ));
+    expect(await screen.findByRole('status')).toHaveTextContent('Paste them into CV Insights');
+  } finally {
+    if (clipboardDescriptor) Object.defineProperty(navigator, 'clipboard', clipboardDescriptor);
+    else delete navigator.clipboard;
+  }
+});
+
+test('reports clipboard failures and allows manual copying from job details', async () => {
+  const clipboardDescriptor = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
+  Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: jest.fn().mockRejectedValue(new Error('Denied')) } });
+  const log = jest.spyOn(console, 'error').mockImplementation(() => {});
+  try {
+    fetchPublishedVacancies.mockResolvedValue({ vacancies: [job], totalPages: 1 });
+    renderJobs();
+    fireEvent.click(await screen.findByRole('button', { name: 'Copy job description' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Open View Details and copy them manually');
+    expect(screen.getByRole('button', { name: 'Copy job description' })).toBeEnabled();
+  } finally {
+    log.mockRestore();
+    if (clipboardDescriptor) Object.defineProperty(navigator, 'clipboard', clipboardDescriptor);
+    else delete navigator.clipboard;
+  }
+});
+
+test('disables copying when a job has no description or other details', async () => {
+  fetchPublishedVacancies.mockResolvedValue({
+    vacancies: [{ ...job, description: ' ', requirements: [], responsibilities: [], skills: [] }],
+    totalPages: 1,
+  });
+  renderJobs();
+  expect(await screen.findByRole('button', { name: 'Copy job description' })).toBeDisabled();
+});
+
 test('shows ten clearly labeled sample recommendations separately from live jobs', async () => {
   fetchPublishedVacancies.mockResolvedValue({ vacancies: [job], totalPages: 1 });
   renderJobs();
