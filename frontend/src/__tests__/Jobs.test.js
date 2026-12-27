@@ -1,21 +1,21 @@
 import React from 'react';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
-import { fetchPublishedVacancies, getPublishedVacancyById } from '../../../api/vacancyApi';
-import { submitApplication } from '../../../api/applicationApi';
-import { getCandidateCVs, uploadCandidateCV } from '../../../api/authApi';
-import { CandidatePageContext } from '../CandidateDashboard/CandidateDashboard';
-import JobSearch from './JobSearch';
-import JobDetail from './JobDetail';
-import ApplicationConfirmation from './ApplicationConfirmation';
+import { fetchPublishedVacancies, getPublishedVacancyById } from '../api/vacancyApi';
+import { submitApplication } from '../api/applicationApi';
+import { getCandidateCVs, uploadCandidateCV } from '../api/authApi';
+import { CandidatePageContext } from '../pages/candidate/CandidateDashboard/CandidateDashboard';
+import JobSearch from '../pages/candidate/jobs/JobSearch';
+import JobDetail from '../pages/candidate/jobs/JobDetail';
+import ApplicationConfirmation from '../pages/candidate/jobs/ApplicationConfirmation';
 
-jest.mock('../../../api/vacancyApi', () => ({
+jest.mock('../api/vacancyApi', () => ({
   fetchPublishedVacancies: jest.fn(),
   getPublishedVacancyById: jest.fn(),
 }));
-jest.mock('../../../api/applicationApi', () => ({ submitApplication: jest.fn() }));
-jest.mock('../../../api/authApi', () => ({ getCandidateCVs: jest.fn(), uploadCandidateCV: jest.fn() }));
-jest.mock('../CandidateDashboard/CandidateDashboard', () => ({
+jest.mock('../api/applicationApi', () => ({ submitApplication: jest.fn() }));
+jest.mock('../api/authApi', () => ({ getCandidateCVs: jest.fn(), uploadCandidateCV: jest.fn() }));
+jest.mock('../pages/candidate/CandidateDashboard/CandidateDashboard', () => ({
   CandidatePageContext: require('react').createContext(),
 }));
 
