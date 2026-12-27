@@ -20,19 +20,27 @@ const escapeHtml = (value) =>
     .replace(/'/g, "&#39;");
 
 /**
+ * Trims and normalizes SMTP settings from environment keys.
+ */
+const readMailConfig = () => {
+  const host = String(keys.smtpHost || "").trim();
+  const port = Number(String(keys.smtpPort || "").trim()) || 587;
+  const user = String(keys.smtpUser || "").trim();
+  const pass = String(keys.smtpPass || "").trim();
+  const mailFrom = String(keys.mailFrom || "").trim();
+  return { host, port, user, pass, mailFrom };
+};
+
+/**
  * Creates a configured nodemailer transporter from environment settings.
  */
-const createMailTransporter = () => {
-  const port = Number(keys.smtpPort) || 587;
-  return nodemailer.createTransport({
-    host: keys.smtpHost,
-    port,
-    secure: port === 465,
-    auth: keys.smtpUser
-      ? { user: keys.smtpUser, pass: keys.smtpPass }
-      : undefined,
+const createMailTransporter = (config = readMailConfig()) =>
+  nodemailer.createTransport({
+    host: config.host,
+    port: config.port,
+    secure: config.port === 465,
+    auth: config.user ? { user: config.user, pass: config.pass } : undefined,
   });
-};
 
 /**
  * Builds the public verification URL used in verification emails.
@@ -59,16 +67,17 @@ const buildResetUrl = (token) => `${keys.appUrl}/reset-password?token=${token}`;
  */
 const sendVerificationEmail = async ({ to, fullName, token }) => {
   const verificationUrl = buildVerificationUrl(token);
+  const mailConfig = readMailConfig();
 
-  if (!keys.smtpHost) {
+  if (!mailConfig.host) {
     console.log(`[dev-mail] Verification email for ${to}: ${verificationUrl}`);
     return { delivered: false, verificationUrl };
   }
 
-  const transporter = createMailTransporter();
+  const transporter = createMailTransporter(mailConfig);
 
   await transporter.sendMail({
-    from: keys.mailFrom,
+    from: mailConfig.mailFrom || mailConfig.user || "no-reply@intellihire.local",
     to,
     subject: "Verify your IntelliHire account",
     text: `Hi ${fullName},\n\nPlease verify your email address by clicking the link below:\n${verificationUrl}\n\nThe link expires in 24 hours.\n\nIf you did not create an IntelliHire account, you can ignore this email.`,
@@ -80,16 +89,17 @@ const sendVerificationEmail = async ({ to, fullName, token }) => {
 
 const sendPasswordResetEmail = async ({ to, fullName, token }) => {
   const resetUrl = buildResetUrl(token);
+  const mailConfig = readMailConfig();
 
-  if (!keys.smtpHost) {
+  if (!mailConfig.host) {
     console.log(`[dev-mail] Password reset email for ${to}: ${resetUrl}`);
     return { delivered: false, resetUrl };
   }
 
-  const transporter = createMailTransporter();
+  const transporter = createMailTransporter(mailConfig);
 
   await transporter.sendMail({
-    from: keys.mailFrom,
+    from: mailConfig.mailFrom || mailConfig.user || "no-reply@intellihire.local",
     to,
     subject: "Reset your IntelliHire password",
     text: `Hi ${fullName},\n\nPlease reset your password by clicking the link below:\n${resetUrl}\n\nThe link expires in 1 hour.\n\nIf you did not request a password reset, you can safely ignore this email.`,
@@ -154,10 +164,10 @@ const sendAssessmentInviteEmail = async ({
   const expiryText =
     parsedExpiry && !Number.isNaN(parsedExpiry.getTime())
       ? `${parsedExpiry.toLocaleString("en-US", {
-          dateStyle: "medium",
-          timeStyle: "short",
-          timeZone: "UTC",
-        })} UTC`
+        dateStyle: "medium",
+        timeStyle: "short",
+        timeZone: "UTC",
+      })} UTC`
       : "72 hours";
 
   const subject = `Assessment Invitation: ${resolvedTitle} (${resolvedCompany})`;
@@ -204,14 +214,15 @@ const sendAssessmentInviteEmail = async ({
     </div>
   `;
 
-  if (!keys.smtpHost) {
+  const mailConfig = readMailConfig();
+  if (!mailConfig.host) {
     console.log(`[dev-mail] Assessment invite email for ${recipientEmail} (${assessmentCode}): ${inviteUrl}`);
     return { delivered: false, inviteUrl };
   }
 
-  const transporter = createMailTransporter();
+  const transporter = createMailTransporter(mailConfig);
   await transporter.sendMail({
-    from: keys.mailFrom || keys.smtpUser || "no-reply@intellihire.local",
+    from: mailConfig.mailFrom || mailConfig.user || "no-reply@intellihire.local",
     to: recipientEmail,
     subject,
     text,

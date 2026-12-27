@@ -361,3 +361,72 @@ export const matchInvitationForApplication = (invitations = [], application = nu
     }) || null
   );
 };
+
+const PENDING_INVITE_STATUSES = new Set(['Sent', 'Opened', 'Started']);
+
+/**
+ * Returns active pending invitations (Sent, Opened, or Started), sorted newest-first.
+ * @param {Array} [invitations=[]]
+ * @returns {Array}
+ */
+export const filterPendingAssessmentInvites = (invitations = []) => {
+  if (!Array.isArray(invitations)) return [];
+  return [...invitations]
+    .filter((inv) => inv && PENDING_INVITE_STATUSES.has(inv.status))
+    .sort((a, b) => new Date(b.sentAt || b.createdAt || 0) - new Date(a.sentAt || a.createdAt || 0));
+};
+
+/**
+ * Maps assessment invitations into notification items for the TopBar bell dropdown and Notifications page.
+ * @param {Array} [invitations=[]]
+ * @returns {Array}
+ */
+export const buildAssessmentNotifications = (invitations = []) => {
+  if (!Array.isArray(invitations)) return [];
+
+  return invitations
+    .filter((inv) => inv && inv.status !== 'Skipped')
+    .sort((a, b) => new Date(b.sentAt || b.createdAt || 0) - new Date(a.sentAt || a.createdAt || 0))
+    .map((inv) => {
+      const status = inv.status || 'Sent';
+      const isPending = PENDING_INVITE_STATUSES.has(status);
+      const code = inv.assessmentCode || (inv.assessmentId != null ? String(inv.assessmentId) : '');
+      const dueText = formatShortDate(inv.expiresAt);
+      const sentText = formatShortDate(inv.sentAt || inv.createdAt);
+      const completedText = formatShortDate(inv.completedAt);
+
+      let message = 'Assessment invitation sent to your email and candidate portal.';
+      let actionLabel = 'Start Assessment';
+      if (status === 'Opened') {
+        message = 'You opened this invitation — start whenever you are ready.';
+      } else if (status === 'Started') {
+        message = 'Assessment in progress — continue and submit before the deadline.';
+        actionLabel = 'Continue Assessment';
+      } else if (status === 'Completed') {
+        message = 'Completed and submitted for recruiter evaluation.';
+        actionLabel = 'View Assessments';
+      } else if (status === 'Expired') {
+        message = 'This invitation link has expired — ask the recruiter to resend.';
+        actionLabel = 'Expired';
+      }
+
+      return {
+        id: inv.id || String(inv.numericId || code),
+        assessmentCode: code,
+        title: inv.assessmentTitle || 'Technical Assessment',
+        company: inv.company || 'IntelliHire',
+        jobRole: inv.jobRole || 'Software Engineering',
+        mode: inv.inviteMode || 'Optional',
+        duration: inv.duration || 60,
+        status,
+        isPending,
+        isUnread: isPending,
+        dueText,
+        sentText,
+        completedText,
+        message,
+        actionLabel,
+        targetPath: isPending && code ? `/a/${code}` : '/candidate/assessments',
+      };
+    });
+};

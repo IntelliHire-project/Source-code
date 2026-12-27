@@ -1355,6 +1355,7 @@
 .am-stepper-input,
 .am-form-input[type="number"] {
   -moz-appearance: textfield;
+  appearance: textfield;
   color-scheme: dark;
 }
 
@@ -3012,6 +3013,7 @@
   word-break: break-word;
   display: -webkit-box;
   -webkit-line-clamp: 2;
+  line-clamp: 2;
   -webkit-box-orient: vertical;
   overflow: hidden;
 }
