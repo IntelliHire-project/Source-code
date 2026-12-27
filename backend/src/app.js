@@ -3,6 +3,7 @@ const cors = require("cors");
 const bodyParser = require("body-parser");
 
 const authRoutes = require("./routes/authRoutes");
+const cvInsightsRoutes = require("./routes/cvInsightsRoutes");
 const adminRoutes = require("./routes/adminRoutes");
 const valuesRoutes = require("./routes/valuesRoutes");
 const cvRoutes = require("./routes/cvRoutes");
@@ -28,6 +29,7 @@ app.get("/", (req, res) => {
 
 app.use("/values", valuesRoutes);
 app.use("/auth", authRoutes);
+app.use("/auth", cvInsightsRoutes);
 app.use("/", adminRoutes);
 app.use("/cv", cvRoutes);
 app.use("/candidate", candidateRoutes);

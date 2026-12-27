@@ -5,7 +5,7 @@ jest.mock("@google/genai", () => ({
   })),
 }));
 
-const { generateCVInsights, chatWithCVAssistant } = require("../../services/geminiService");
+const { generateCVInsights, chatWithCVAssistant, compareCvToJob } = require("../../services/geminiService");
 
 describe("generateCVInsights", () => {
   const originalKey = process.env.GEMINI_API_KEY;
@@ -19,6 +19,7 @@ describe("generateCVInsights", () => {
   test("fails explicitly when the AI service is not configured", async () => {
     delete process.env.GEMINI_API_KEY;
     await expect(generateCVInsights(input)).rejects.toMatchObject({ status: 503 });
+    await expect(compareCvToJob(input)).rejects.toMatchObject({ status: 503 });
   });
 
   test("sends prepared data and does not return scores or ungrounded missing keywords", async () => {
@@ -48,6 +49,18 @@ describe("generateCVInsights", () => {
     process.env.GEMINI_API_KEY = "test-key";
     mockGenerateContent.mockResolvedValueOnce({ text: JSON.stringify({ strengths: "not an array" }) });
     await expect(generateCVInsights(input)).rejects.toThrow("AI service returned invalid CV insights.");
+  });
+
+  test("validates job comparison results and labels missing CV evidence honestly", async () => {
+    process.env.GEMINI_API_KEY = "test-key";
+    mockGenerateContent.mockResolvedValueOnce({ text: JSON.stringify({ requirements: [
+      { requirement: "React", evidence: "React project", status: "matched" },
+      { requirement: "AWS", evidence: "Candidate lacks AWS", status: "not_found" },
+    ] }) });
+    const result = await compareCvToJob({ cv: input, job: { skills: ["React", "AWS"] } });
+    expect(result.requirements[1].evidence).toBe("Not found in CV");
+    mockGenerateContent.mockResolvedValueOnce({ text: JSON.stringify({ requirements: [{ status: "unknown" }] }) });
+    await expect(compareCvToJob(input)).rejects.toThrow("AI service returned an invalid job comparison.");
   });
 
   test("chat sends prepared data and requires evidence without inventing numbers", async () => {
