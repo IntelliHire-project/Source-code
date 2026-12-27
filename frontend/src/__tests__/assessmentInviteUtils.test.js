@@ -11,6 +11,8 @@ import {
   matchInvitationForApplication,
   isRoleRedundantInTitle,
   getStatusFilterCounts,
+  filterPendingAssessmentInvites,
+  buildAssessmentNotifications,
 } from '../utils/assessmentInviteUtils';
 
 describe('assessmentInviteUtils', () => {
@@ -229,6 +231,111 @@ describe('assessmentInviteUtils', () => {
       'In Progress': 1,
       Completed: 2,
       Expired: 1,
+    });
+  });
+
+  test('filterPendingAssessmentInvites keeps Sent/Opened/Started sorted newest first', () => {
+    const filtered = filterPendingAssessmentInvites([
+      { id: 'INV-COMPLETED', status: 'Completed', sentAt: '2026-12-26T10:00:00Z' },
+      { id: 'INV-EXPIRED', status: 'Expired', sentAt: '2026-12-27T10:00:00Z' },
+      { id: 'INV-SKIPPED', status: 'Skipped', sentAt: '2026-12-27T11:00:00Z' },
+      { id: 'INV-OLD-SENT', status: 'Sent', sentAt: '2026-12-24T09:00:00Z' },
+      { id: 'INV-STARTED', status: 'Started', createdAt: '2026-12-25T15:00:00Z' },
+      { id: 'INV-NEW-OPENED', status: 'Opened', sentAt: '2026-12-26T18:00:00Z' },
+    ]);
+
+    expect(filtered.map((item) => item.id)).toEqual([
+      'INV-NEW-OPENED',
+      'INV-STARTED',
+      'INV-OLD-SENT',
+    ]);
+  });
+
+  test('buildAssessmentNotifications maps active, completed, and expired invitations and excludes Skipped', () => {
+    const notifications = buildAssessmentNotifications([
+      {
+        id: 'INV-1',
+        assessmentCode: 'A-1001',
+        assessmentTitle: 'Senior React Assessment',
+        company: 'IntelliHire',
+        jobRole: 'Frontend Engineer',
+        inviteMode: 'Mandatory',
+        duration: 60,
+        status: 'Sent',
+        sentAt: '2026-12-27T08:00:00Z',
+        expiresAt: '2026-12-30T08:00:00Z',
+      },
+      {
+        id: 'INV-2',
+        assessmentCode: 'A-1002',
+        assessmentTitle: 'System Design',
+        status: 'Started',
+        sentAt: '2026-12-26T08:00:00Z',
+      },
+      {
+        id: 'INV-3',
+        assessmentCode: 'A-1003',
+        assessmentTitle: 'Backend API Test',
+        status: 'Completed',
+        sentAt: '2026-12-25T08:00:00Z',
+        completedAt: '2026-12-25T10:00:00Z',
+      },
+      {
+        id: 'INV-4',
+        assessmentCode: 'A-1004',
+        assessmentTitle: 'Expired Assessment',
+        status: 'Expired',
+        sentAt: '2026-12-20T08:00:00Z',
+      },
+      {
+        id: 'INV-SKIP',
+        assessmentCode: 'A-1005',
+        assessmentTitle: 'Skipped Assessment',
+        status: 'Skipped',
+        sentAt: '2026-12-27T09:00:00Z',
+      },
+    ]);
+
+    expect(notifications).toHaveLength(4);
+    expect(notifications.find((n) => n.id === 'INV-SKIP')).toBeUndefined();
+
+    expect(notifications[0]).toMatchObject({
+      id: 'INV-1',
+      assessmentCode: 'A-1001',
+      title: 'Senior React Assessment',
+      company: 'IntelliHire',
+      jobRole: 'Frontend Engineer',
+      mode: 'Mandatory',
+      duration: 60,
+      status: 'Sent',
+      isPending: true,
+      isUnread: true,
+      targetPath: '/a/A-1001',
+    });
+    expect(typeof notifications[0].actionLabel).toBe('string');
+    expect(notifications[0].actionLabel.length).toBeGreaterThan(0);
+
+    expect(notifications[1]).toMatchObject({
+      id: 'INV-2',
+      status: 'Started',
+      isPending: true,
+      targetPath: '/a/A-1002',
+    });
+
+    expect(notifications[2]).toMatchObject({
+      id: 'INV-3',
+      status: 'Completed',
+      isPending: false,
+      isUnread: false,
+      targetPath: '/candidate/assessments',
+    });
+
+    expect(notifications[3]).toMatchObject({
+      id: 'INV-4',
+      status: 'Expired',
+      isPending: false,
+      isUnread: false,
+      targetPath: '/candidate/assessments',
     });
   });
 });

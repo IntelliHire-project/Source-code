@@ -33,7 +33,7 @@ const BOTTOM_ITEMS = [
   { label: 'Settings', icon: Settings, path: '/candidate/settings' },
 ];
 
-function CandidateSidebar({ isOpen = false, onClose }) {
+function CandidateSidebar({ isOpen = false, onClose, pendingAssessmentsCount = 0 }) {
   const location = useLocation();
   const navigate = useNavigate();
   const { user, logout } = useAuth();
@@ -70,6 +70,7 @@ function CandidateSidebar({ isOpen = false, onClose }) {
             {NAV_ITEMS.map((item) => {
               const Icon = item.icon;
               const active = isActive(item);
+              const showBadge = item.path === '/candidate/assessments' && pendingAssessmentsCount > 0;
               return (
                 <li key={item.path}>
                   <Link
@@ -79,6 +80,9 @@ function CandidateSidebar({ isOpen = false, onClose }) {
                   >
                     <Icon size={18} />
                     <span>{item.label}</span>
+                    {showBadge && (
+                      <span className="admin-sidebar__badge">{pendingAssessmentsCount}</span>
+                    )}
                   </Link>
                 </li>
               );
@@ -92,6 +96,7 @@ function CandidateSidebar({ isOpen = false, onClose }) {
           {BOTTOM_ITEMS.map((item) => {
             const Icon = item.icon;
             const active = isActive(item);
+            const showBadge = item.path === '/candidate/notifications' && pendingAssessmentsCount > 0;
             return (
               <li key={item.path}>
                 <Link
@@ -101,6 +106,9 @@ function CandidateSidebar({ isOpen = false, onClose }) {
                 >
                   <Icon size={18} />
                   <span>{item.label}</span>
+                  {showBadge && (
+                    <span className="admin-sidebar__badge">{pendingAssessmentsCount}</span>
+                  )}
                 </Link>
               </li>
             );
