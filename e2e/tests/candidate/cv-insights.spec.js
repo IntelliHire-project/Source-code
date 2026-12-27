@@ -169,20 +169,23 @@ test.describe('Candidate CV Insights — Frontend UI & Interactions', () => {
     await expect(weaknessesTab).toHaveClass(/cv-insights__tab--active/);
     await expect(page.locator('.insight-item__icon--weakness').first()).toBeVisible();
 
-    const suggestionsTab = page.locator('.cv-insights__tab', { hasText: 'Suggestions' });
-    await suggestionsTab.click();
-    await expect(suggestionsTab).toHaveClass(/cv-insights__tab--active/);
-    await expect(page.locator('.insight-item__icon--suggestion').first()).toBeVisible();
-    await expect(page.locator('.insight-item__text').first()).toHaveText('Add a concise professional summary at the top of the CV.');
+    await expect(page.locator('.cv-insights__tab')).toHaveCount(2);
+  });
 
-    const keywordsTab = page.locator('.cv-insights__tab', { hasText: 'Keyword Gaps' });
-    await keywordsTab.click();
-    await expect(keywordsTab).toHaveClass(/cv-insights__tab--active/);
-
-    await expect(page.locator('.tag-pill--present').first()).toBeVisible();
-    // Without a job description, no missing keywords are shown.
-    await expect(page.locator('.insight-keywords__label', { hasText: 'Job-specific keyword gaps require a job description' })).toBeVisible();
-    await expect(page.locator('.tag-pill--missing')).toHaveCount(0);
+  test('compares the selected CV with a pasted job description', async ({ page }) => {
+    await page.route('**/api/auth/candidate/cvs/42/compare-job', async (route) => {
+      expect(route.request().postDataJSON()).toEqual({ jobDescription: 'Engineer: React and AWS' });
+      await route.fulfill({ json: { comparison: { requirements: [
+        { requirement: 'React', evidence: 'React project', status: 'matched' },
+        { requirement: 'AWS', evidence: 'Not found in CV', status: 'not_found' },
+      ] } } });
+    });
+    await loginAndNavigateToInsights(page);
+    await page.getByRole('link', { name: /Compare this CV with a job/ }).click();
+    await page.getByLabel('Job description').fill('Engineer: React and AWS');
+    await page.getByRole('button', { name: 'Compare', exact: true }).click();
+    await expect(page.getByRole('table')).toContainText('React project');
+    await expect(page.getByRole('table')).toContainText('AWS');
   });
 
   test('should display validation error when uploading non-PDF file', async ({ page }) => {

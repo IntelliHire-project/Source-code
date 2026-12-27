@@ -24,6 +24,7 @@
 - **AI-Powered CV Parsing:** Upload any PDF CV; the system extracts layout, contact information, social links (LinkedIn, GitHub), work history, education, and technical skills automatically.
 - **CV Profile Management:** Maintain and switch between multiple active resumes, fine-tune extracted credentials, and manage personal portfolio profiles.
 - **CV Insights Assistant:** Ask questions about a selected CV. Analysis and chat try Gemini 3.1 Flash Lite first by default; `GEMINI_MODEL` overrides the first choice. Chat requests time out after 45 seconds with a message to try again.
+- **Job Comparison:** Copy a job's description and available requirements, responsibilities and skills from its search card, then paste them into CV Insights to compare with the selected CV. The separate analysis shows job requirements, CV evidence and requirements not found in the CV. CV content and the pasted description may be sent to Gemini; “not found” does not mean the candidate lacks a skill.
 - **Job Discovery:** Search and filter published vacancies and view their details. Online job applications are not yet available.
 - **AI Mock Interview Simulator:** Practice domain-specific behavioral and technical interviews with AI-generated role questions, instant speech/text feedback, performance scoring, and historical analytics.
 - **Technical Assessments:** Complete vacancy-linked timed tests and review comprehensive skill reports.
