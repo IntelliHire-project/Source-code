@@ -2,7 +2,7 @@ import React from 'react';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import CVInsights, { InsightList } from '../pages/candidate/CVInsights/CVInsights';
 import { CandidatePageContext } from '../pages/candidate/CandidateDashboard/CandidateDashboard';
-import { chatWithCVApi, getCandidateCVs, getCVInsightsApi } from '../api/authApi';
+import { chatWithCVApi, compareCVToJob, getCandidateCVs, getCVInsightsApi } from '../api/authApi';
 
 jest.mock('../pages/candidate/CandidateDashboard/CandidateDashboard', () => ({
   CandidatePageContext: require('react').createContext(),
@@ -13,6 +13,7 @@ jest.mock('../api/authApi', () => ({
   uploadCandidateCV: jest.fn(),
   setActiveCandidateCV: jest.fn(),
   chatWithCVApi: jest.fn(),
+  compareCVToJob: jest.fn(),
 }));
 
 describe('CV insights', () => {
@@ -29,6 +30,76 @@ describe('CV insights', () => {
       <CVInsights />
     </CandidatePageContext.Provider>
   );
+
+  test('shows only strengths and weaknesses and compares a pasted job description', async () => {
+    getCandidateCVs.mockResolvedValue({ cvs: [{ id: 5, cv_name: 'Resume.pdf', is_active: true }] });
+    getCVInsightsApi.mockResolvedValue({ insights: { strengths: ['React'], weaknesses: ['No summary'] } });
+    compareCVToJob.mockResolvedValue({ comparison: { requirements: [
+      { requirement: 'React', evidence: 'React project', status: 'matched' },
+      { requirement: 'AWS', evidence: 'Not found in CV', status: 'not_found' },
+    ] } });
+    renderPage();
+    expect(await screen.findByText('Resume.pdf')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Strengths' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Weaknesses' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Suggestions' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Keyword Gaps' })).toBeNull();
+    fireEvent.change(screen.getByLabelText('Job description'), { target: { value: 'Engineer: React and AWS' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Compare' }));
+    expect(await screen.findByText('React project')).toBeTruthy();
+    expect(screen.getByText('AWS')).toBeTruthy();
+    expect(compareCVToJob).toHaveBeenCalledWith(5, 'Engineer: React and AWS');
+  });
+
+  test('clears and ignores a pending comparison when the selected CV changes', async () => {
+    getCandidateCVs.mockResolvedValue({ cvs: [
+      { id: 5, cv_name: 'First.pdf', is_active: true },
+      { id: 6, cv_name: 'Second.pdf', is_active: false },
+    ] });
+    getCVInsightsApi.mockResolvedValue({ insights: { strengths: [], weaknesses: [] } });
+    let finish;
+    compareCVToJob.mockReturnValue(new Promise((resolve) => { finish = resolve; }));
+    renderPage();
+    await screen.findByText('First.pdf');
+    fireEvent.change(screen.getByLabelText('Job description'), { target: { value: 'React developer' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Compare' }));
+    fireEvent.click(screen.getByText('First.pdf'));
+    fireEvent.click(screen.getByText('Second.pdf'));
+    await act(async () => finish({ comparison: { requirements: [{ requirement: 'Old', evidence: 'Old CV evidence', status: 'matched' }] } }));
+    expect(screen.queryByText('Old CV evidence')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Compare' })).not.toBeDisabled();
+  });
+
+  test('ignores a pending comparison when the description is changed', async () => {
+    getCandidateCVs.mockResolvedValue({ cvs: [{ id: 5, cv_name: 'Resume.pdf', is_active: true }] });
+    getCVInsightsApi.mockResolvedValue({ insights: { strengths: [], weaknesses: [] } });
+    let finish;
+    compareCVToJob.mockReturnValue(new Promise((resolve) => { finish = resolve; }));
+    renderPage();
+    await screen.findByText('Resume.pdf');
+    fireEvent.change(screen.getByLabelText('Job description'), { target: { value: 'First job' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Compare' }));
+    fireEvent.change(screen.getByLabelText('Job description'), { target: { value: 'Different job' } });
+    await act(async () => finish({ comparison: { requirements: [{ requirement: 'Old job', evidence: 'Old result', status: 'matched' }] } }));
+    expect(screen.queryByText('Old result')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Compare' })).not.toBeDisabled();
+  });
+
+  test('rejects empty or oversized descriptions without silently truncating', async () => {
+    getCandidateCVs.mockResolvedValue({ cvs: [{ id: 5, cv_name: 'Resume.pdf', is_active: true }] });
+    getCVInsightsApi.mockResolvedValue({ insights: { strengths: [], weaknesses: [] } });
+    renderPage();
+    await screen.findByText('Resume.pdf');
+    const description = screen.getByLabelText('Job description');
+    const button = screen.getByRole('button', { name: 'Compare' });
+    expect(button).toBeDisabled();
+    fireEvent.change(description, { target: { value: 'x'.repeat(15001) } });
+    expect(description).toHaveValue('x'.repeat(15001));
+    expect(screen.getByRole('alert')).toHaveTextContent('Please shorten the description');
+    expect(button).toBeDisabled();
+    fireEvent.change(description, { target: { value: 'x'.repeat(15000) } });
+    expect(button).not.toBeDisabled();
+  });
 
   test('shows suggestion text without links from older insights', () => {
     render(<InsightList type="suggestions" items={[{ text: 'Add project outcomes', link: 'Learn More' }]} />);

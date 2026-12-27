@@ -221,3 +221,8 @@ export const chatWithCVApi = async (cvId, message, history = []) => {
   return response.data;
 };
 
+export const compareCVToJob = async (cvId, jobDescription) => {
+  const response = await apiInstance.post(`/auth/candidate/cvs/${cvId}/compare-job`, { jobDescription });
+  return response.data;
+};
+

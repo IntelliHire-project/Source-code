@@ -22,6 +22,7 @@ import {
   getCVInsightsApi,
   chatWithCVApi,
 } from '../../../api/authApi';
+import JobComparison from './JobComparison';
 import './cv-insights.css';
 
 function formatCvItem(item) {
@@ -253,8 +254,6 @@ export function ChatPanel({ messages, onSend, isTyping, selectedCvName }) {
 const ANALYSIS_TABS = [
   { key: 'strengths', label: 'Strengths' },
   { key: 'weaknesses', label: 'Weaknesses' },
-  { key: 'suggestions', label: 'Suggestions' },
-  { key: 'keywords', label: 'Keyword Gaps' },
 ];
 
 const INITIAL_CHAT_MESSAGES = [{
@@ -627,6 +626,8 @@ function CVInsights() {
         </button>
       </div>
 
+      <a className="cv-insights__job-link" href="#job-comparison">Compare this CV with a job &darr;</a>
+
       {/* Body */}
       <div className="cv-insights__body">
         {/* AI Analysis Panel */}
@@ -685,10 +686,12 @@ function CVInsights() {
         </div>
       </div>
 
+      <JobComparison cvId={selectedCv?.id} cvName={selectedCv?.filename} />
+
       <div className="cv-insights__privacy">
         <ShieldCheck size={14} className="cv-insights__privacy-icon" aria-hidden="true" />
         <p>
-          CV content and chat messages may be sent to Google Gemini for AI insights and responses.
+          CV content, job details and chat messages may be sent to Google Gemini for AI insights and responses.
           Please avoid sharing sensitive information; personal details may remain despite filtering.
         </p>
       </div>

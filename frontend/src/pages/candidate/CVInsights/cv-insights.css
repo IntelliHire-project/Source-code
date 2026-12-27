@@ -5,14 +5,103 @@
 .cv-insights {
   background: transparent;
   color: var(--text-on-dark);
-  height: calc(100vh - 64px - 48px);
+  min-height: calc(100vh - 64px - 48px);
   padding: 28px 32px 48px;
   max-width: 1320px;
   margin: 0 auto;
   font-family: 'Inter', system-ui, -apple-system, sans-serif;
   display: flex;
   flex-direction: column;
-  overflow: hidden;
+  overflow: visible;
+}
+
+.cv-insights__job-link {
+  color: var(--accent);
+  align-self: flex-start;
+  margin-bottom: 16px;
+  font-size: 0.8rem;
+}
+
+.job-comparison {
+  margin-top: 24px;
+  padding: 22px;
+  background: var(--primary);
+  border: 1px solid var(--border-dark);
+  border-radius: var(--radius-lg);
+}
+
+.job-comparison h2,
+.job-comparison h3 {
+  margin: 0 0 10px;
+  font-size: 1rem;
+}
+
+.job-comparison p {
+  color: var(--text-muted);
+  font-size: 0.82rem;
+  line-height: 1.5;
+}
+
+.job-comparison__controls {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.job-comparison__controls label {
+  display: flex;
+  width: 100%;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 0.8rem;
+}
+
+.job-comparison textarea {
+  width: 100%;
+  padding: 10px;
+  border: 1px solid var(--border-dark);
+  border-radius: var(--radius-sm);
+  background: var(--primary-light);
+  color: var(--text-on-dark);
+  resize: vertical;
+  font: inherit;
+}
+
+.job-comparison button {
+  padding: 10px 14px;
+  border: 1px solid var(--accent);
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--accent);
+  cursor: pointer;
+}
+
+.job-comparison button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.job-comparison__result {
+  margin-top: 24px;
+}
+
+.job-comparison__table-wrap {
+  overflow-x: auto;
+}
+
+.job-comparison table {
+  width: 100%;
+  border-collapse: collapse;
+  text-align: left;
+  font-size: 0.82rem;
+}
+
+.job-comparison th,
+.job-comparison td {
+  padding: 10px;
+  border-bottom: 1px solid var(--border-dark);
+  vertical-align: top;
 }
 
 .cv-insights__privacy {
@@ -410,7 +499,8 @@
 /* ── Body (2-col) ── */
 
 .cv-insights__body {
-  flex: 1;
+  flex: none;
+  height: clamp(400px, calc(100vh - 230px), 650px);
   min-height: 0;
   display: grid;
   grid-template-columns: 1fr 360px;
@@ -940,6 +1030,7 @@
 
   .cv-insights__body {
     grid-template-columns: 1fr;
+    height: auto;
   }
 
   .cv-insights__chat {
