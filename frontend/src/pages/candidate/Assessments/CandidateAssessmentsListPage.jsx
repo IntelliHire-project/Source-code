@@ -14,6 +14,7 @@ import {
   Award
 } from 'lucide-react';
 import { AuthContext } from '../../../context/AuthContext';
+import { CandidatePageContext } from '../CandidateDashboard/CandidateDashboard';
 import {
   fetchAssessments,
   fetchMySubmissions,
@@ -77,7 +78,13 @@ const STATUS_FILTER_TABS = ['All', 'Pending', 'In Progress', 'Completed', 'Expir
 export default function CandidateAssessmentsListPage() {
   const navigate = useNavigate();
   const authContext = useContext(AuthContext);
+  const candidatePageCtx = useContext(CandidatePageContext);
+  const setPageLabel = candidatePageCtx?.setPageLabel;
   const currentUserId = authContext?.user?.id ?? getUser()?.id ?? null;
+
+  useEffect(() => {
+    if (setPageLabel) setPageLabel('MY ASSESSMENTS');
+  }, [setPageLabel]);
 
   const [assignments, setAssignments] = useState([]);
   const [loading, setLoading] = useState(true);

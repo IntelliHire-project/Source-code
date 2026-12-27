@@ -29,6 +29,7 @@ import MyApplications from '../pages/candidate/MyApplications/MyApplications';
 import ApplicationDetails from '../pages/candidate/ApplicationDetails/ApplicationDetails';
 import CVInsights from '../pages/candidate/CVInsights/CVInsights';
 import DashboardPage from '../pages/candidate/DashboardPage/DashboardPage';
+import CandidateNotificationsPage from '../pages/candidate/Notifications/CandidateNotificationsPage';
 import TakeAssessmentPage from '../pages/candidate/Assessments/TakeAssessmentPage';
 import CandidateAssessmentsListPage from '../pages/candidate/Assessments/CandidateAssessmentsListPage';
 import RecruiterDashboard from '../pages/recruiter/Dashboard/RecruiterDashboard';
@@ -101,15 +102,6 @@ function PlaceholderApplicants({ title }) {
         </div>
       </div>
       <VacancySelectorModal />
-    </div>
-  );
-}
-
-function CandidatePlaceholder({ title }) {
-  return (
-    <div style={{ color: '#fff', textAlign: 'center', padding: '100px 20px', minHeight: 'calc(100vh - 64px)' }}>
-      <h1 style={{ fontSize: '32px', marginBottom: '20px' }}>{title}</h1>
-      <p style={{ color: '#a79e8c' }}>This candidate page is currently under construction.</p>
     </div>
   );
 }
@@ -213,7 +205,7 @@ function AppRoutes() {
           <Route path="community/profile/:slug" element={<CommunityProfilePage roleOverride="candidate" />} />
           <Route path="community/saved" element={<SavedPostsPage roleOverride="candidate" />} />
           <Route path="community/guidelines" element={<GuidelinesPage roleOverride="candidate" />} />
-          <Route path="notifications" element={<CandidatePlaceholder title="Notifications" />} />
+          <Route path="notifications" element={<CandidateNotificationsPage />} />
           <Route path="settings" element={<SettingsPage />} />
           <Route path="assessments" element={<CandidateAssessmentsListPage />} />
           <Route path="assessments/:assessmentId" element={<TakeAssessmentPage />} />

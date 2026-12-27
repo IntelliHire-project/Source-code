@@ -317,3 +317,144 @@
     grid-template-columns: 1fr;
   }
 }
+
+/* ── Pending Assessment Invitations Banner ── */
+
+.cdp-invites-card {
+  background: linear-gradient(135deg, rgba(240, 185, 11, 0.08) 0%, rgba(19, 20, 28, 0.96) 55%);
+  border: 1px solid rgba(240, 185, 11, 0.28);
+  border-radius: var(--radius-lg);
+  padding: 20px 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.cdp-invites-card__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+
+.cdp-invites-card__title-group {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.cdp-invites-card__icon {
+  width: 42px;
+  height: 42px;
+  border-radius: 12px;
+  background: rgba(240, 185, 11, 0.16);
+  color: var(--accent);
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+}
+
+.cdp-invites-card__title-group h3 {
+  margin: 0;
+  font-size: 1rem;
+  font-weight: 700;
+  color: #FFFFFF;
+}
+
+.cdp-invites-card__title-group p {
+  margin: 3px 0 0;
+  font-size: 0.8rem;
+  color: #CBD5E1;
+}
+
+.cdp-invites-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.cdp-invite-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+  padding: 14px 16px;
+  border-radius: var(--radius-md);
+  background: rgba(15, 23, 42, 0.65);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.cdp-invite-row__info {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+}
+
+.cdp-invite-row__info strong {
+  color: #FFFFFF;
+  font-size: 0.92rem;
+}
+
+.cdp-invite-row__badges {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.cdp-invite-badge {
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 0.7rem;
+  font-weight: 700;
+  background: rgba(99, 102, 241, 0.18);
+  color: #C7D2FE;
+}
+
+.cdp-invite-badge--mode {
+  background: rgba(56, 189, 248, 0.15);
+  color: #7DD3FC;
+}
+
+.cdp-invite-badge.is-new {
+  background: rgba(240, 185, 11, 0.18);
+  color: #FCD34D;
+}
+
+.cdp-invite-badge.is-started {
+  background: rgba(34, 197, 94, 0.16);
+  color: #86EFAC;
+}
+
+.cdp-invite-row__meta {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 0.76rem;
+  color: #94A3B8;
+}
+
+.cdp-invite-row__cta {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 16px;
+  border: none;
+  border-radius: 10px;
+  background: var(--accent);
+  color: #16171F;
+  font-size: 0.82rem;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: transform 0.18s ease, box-shadow 0.18s ease;
+}
+
+.cdp-invite-row__cta:hover {
+  transform: translateY(-1px);
+  box-shadow: 0 6px 18px rgba(240, 185, 11, 0.3);
+}

@@ -2,13 +2,14 @@ import React, { useContext, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   FileText,
+  FileCheck,
   Calendar,
   Sparkles,
   Briefcase,
   CheckCircle,
   ArrowRight,
-  Eye,
-  TrendingUp,
+  Clock,
+  Mail,
 } from 'lucide-react';
 import { CandidatePageContext } from '../CandidateDashboard/CandidateDashboard';
 import './DashboardPage.css';
@@ -50,6 +51,7 @@ const MOCK_ACTIVITIES = [
 ];
 
 const QUICK_ACTIONS = [
+  { label: 'My Assessments', icon: FileCheck, path: '/candidate/assessments' },
   { label: 'Browse Jobs', icon: Briefcase, path: '/candidate/jobs' },
   { label: 'My Applications', icon: FileText, path: '/candidate/applications' },
   { label: 'Improve CV Score', icon: Sparkles, path: '/candidate/cv-insights' },
@@ -59,10 +61,13 @@ const QUICK_ACTIONS = [
 
 function DashboardPage() {
   const navigate = useNavigate();
-  const { setPageLabel, user } = useContext(CandidatePageContext);
+  const pageCtx = useContext(CandidatePageContext);
+  const setPageLabel = pageCtx?.setPageLabel;
+  const user = pageCtx?.user;
+  const pendingInvites = Array.isArray(pageCtx?.pendingInvites) ? pageCtx.pendingInvites : [];
 
   useEffect(() => {
-    setPageLabel('DASHBOARD');
+    if (setPageLabel) setPageLabel('DASHBOARD');
   }, [setPageLabel]);
 
   return (
@@ -82,6 +87,77 @@ function DashboardPage() {
           Profile Active
         </div>
       </div>
+
+      {/* Pending Assessment Invitations Banner */}
+      {pendingInvites.length > 0 && (
+        <section className="cdp-invites-card" aria-label="Pending assessment invitations">
+          <div className="cdp-invites-card__header">
+            <div className="cdp-invites-card__title-group">
+              <div className="cdp-invites-card__icon">
+                <Mail size={20} />
+              </div>
+              <div>
+                <h3>
+                  You have {pendingInvites.length} pending assessment invitation
+                  {pendingInvites.length === 1 ? '' : 's'}
+                </h3>
+                <p>Complete invited technical assessments before their deadlines to stay shortlisted.</p>
+              </div>
+            </div>
+            <button
+              type="button"
+              className="cdp-card__link"
+              onClick={() => navigate('/candidate/assessments')}
+            >
+              View All Assessments
+            </button>
+          </div>
+
+          <div className="cdp-invites-list">
+            {pendingInvites.slice(0, 3).map((inv) => {
+              const code = inv.assessmentCode || inv.assessmentId;
+              const dueLabel = inv.expiresAt
+                ? new Date(inv.expiresAt).toLocaleDateString('en-US', {
+                    month: 'short',
+                    day: 'numeric',
+                    year: 'numeric',
+                  })
+                : 'Flexible';
+              const isStarted = inv.status === 'Started';
+
+              return (
+                <div key={inv.id || code} className="cdp-invite-row">
+                  <div className="cdp-invite-row__info">
+                    <div className="cdp-invite-row__badges">
+                      <span className="cdp-invite-badge">{inv.company || 'IntelliHire'}</span>
+                      <span className="cdp-invite-badge cdp-invite-badge--mode">
+                        {inv.inviteMode || 'Optional'}
+                      </span>
+                      <span className={`cdp-invite-badge ${isStarted ? 'is-started' : 'is-new'}`}>
+                        {isStarted ? 'In Progress' : inv.status === 'Opened' ? 'Opened' : 'New Invite'}
+                      </span>
+                    </div>
+                    <strong>{inv.assessmentTitle || 'Technical Assessment'}</strong>
+                    <span className="cdp-invite-row__meta">
+                      {inv.jobRole ? `${inv.jobRole} • ` : ''}
+                      <Clock size={12} /> {inv.duration || 60} mins • Due: {dueLabel}
+                    </span>
+                  </div>
+
+                  <button
+                    type="button"
+                    className="cdp-invite-row__cta"
+                    onClick={() => navigate(`/a/${code}`)}
+                  >
+                    {isStarted ? 'Continue Assessment' : 'Start Assessment'}
+                    <ArrowRight size={15} />
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      )}
 
       {/* KPI Grid */}
       <div className="cdp-kpi-grid">
