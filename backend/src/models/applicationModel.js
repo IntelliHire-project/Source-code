@@ -33,9 +33,10 @@ const formatRankedRow = (row) => ({
 });
 
 /**
- * Inserts or updates an application along with its deterministic matching scores.
+ * Inserts an application and its scores once for each candidate and vacancy.
  */
 const upsertApplicationWithScore = async (data) => {
+  // Check publication and insert in one statement; the unique constraint prevents concurrent duplicates.
   const query = `
     INSERT INTO applications (
       vacancy_id, candidate_id, cv_id, candidate_name, cv_url, raw_text, extracted_data,
@@ -43,29 +44,14 @@ const upsertApplicationWithScore = async (data) => {
       matched_skills, missing_required_skills, missing_preferred_skills,
       score_breakdown, matching_explanation, status, created_at, updated_at
     )
-    VALUES (
+    SELECT
       $1, $2, $3, $4, $5, $6, $7,
       $8, $9, $10, $11, $12,
       $13, $14, $15,
       $16, $17, $18, NOW(), NOW()
-    )
-    ON CONFLICT (vacancy_id, candidate_id) DO UPDATE SET
-      cv_id = EXCLUDED.cv_id,
-      candidate_name = EXCLUDED.candidate_name,
-      cv_url = EXCLUDED.cv_url,
-      raw_text = EXCLUDED.raw_text,
-      extracted_data = EXCLUDED.extracted_data,
-      overall_score = EXCLUDED.overall_score,
-      skills_score = EXCLUDED.skills_score,
-      education_score = EXCLUDED.education_score,
-      experience_score = EXCLUDED.experience_score,
-      projects_score = EXCLUDED.projects_score,
-      matched_skills = EXCLUDED.matched_skills,
-      missing_required_skills = EXCLUDED.missing_required_skills,
-      missing_preferred_skills = EXCLUDED.missing_preferred_skills,
-      score_breakdown = EXCLUDED.score_breakdown,
-      matching_explanation = EXCLUDED.matching_explanation,
-      updated_at = NOW()
+    FROM vacancies
+    WHERE id = $1 AND LOWER(status) = 'published'
+    ON CONFLICT (vacancy_id, candidate_id) DO NOTHING
     RETURNING *;
   `;
 
@@ -91,7 +77,8 @@ const upsertApplicationWithScore = async (data) => {
   ];
 
   const result = await db.query(query, values);
-  return formatRankedRow(result.rows[0]);
+  // No returned row means the vacancy was unpublished or the application already existed.
+  return result.rows[0] ? formatRankedRow(result.rows[0]) : null;
 };
 
 /**
@@ -122,23 +109,30 @@ const findRankedApplicationsByVacancyId = async (vacancyNumericId) => {
 /**
  * Fetches all applications submitted by a candidate along with vacancy titles and skill gaps.
  */
-const findApplicationsByCandidateId = async (candidateId) => {
+const findApplicationsByCandidateId = async (candidateId, applicationId = null) => {
+  // The optional detail lookup remains scoped to the same candidate as the list.
   const query = `
     SELECT
       a.*,
       v.vacancy_code,
       v.title AS vacancy_title,
       v.department AS vacancy_department,
-      v.location AS vacancy_location
+      v.location AS vacancy_location,
+      r.company_name
     FROM applications a
     JOIN vacancies v ON a.vacancy_id = v.id
-    WHERE a.candidate_id = $1
+    LEFT JOIN recruiters r ON r.id = v.recruiter_id
+    WHERE a.candidate_id = $1 AND ($2::text IS NULL OR a.id::text = $2)
     ORDER BY a.created_at DESC;
   `;
 
-  const result = await db.query(query, [candidateId]);
+  const result = await db.query(query, [candidateId, applicationId]);
+  // Include job-card fields while retaining the ranking API's existing score fields.
   return result.rows.map((row) => ({
     ...formatRankedRow(row),
+    title: row.vacancy_title,
+    company: row.company_name || 'Company not specified',
+    location: row.vacancy_location || 'Remote',
     vacancyCode: row.vacancy_code,
     vacancyTitle: row.vacancy_title,
     vacancyDepartment: row.vacancy_department,

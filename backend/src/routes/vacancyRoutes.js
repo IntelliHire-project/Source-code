@@ -8,6 +8,8 @@ const {
   getVacanciesHandler,
   updateVacancyHandler,
   closeVacancyHandler,
+  getPublishedVacanciesHandler,
+  getPublishedVacancyHandler,
 } = require('../controllers/vacancyController');
 const {
   applyToVacancyHandler,
@@ -41,6 +43,10 @@ const optionalAuth = (req, res, next) => {
 
 // Create a new vacancy (recruiters and admins)
 router.post('/', authMiddleware, roleMiddleware('recruiter', 'admin'), createVacancyHandler);
+
+// Register the fixed public paths before /:id so "published" is not treated as an ID.
+router.get('/published', optionalAuth, getPublishedVacanciesHandler);
+router.get('/published/:id', getPublishedVacancyHandler);
 
 // List vacancies (search, filter, pagination)
 router.get('/', optionalAuth, getVacanciesHandler);

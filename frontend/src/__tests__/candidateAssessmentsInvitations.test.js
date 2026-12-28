@@ -10,6 +10,7 @@ import {
   fetchMyInvitations,
 } from '../api/assessmentApi';
 import { getToken, getUser } from '../services/storage';
+import { getApplication } from '../api/applicationApi';
 
 const mockNavigate = jest.fn();
 
@@ -24,6 +25,7 @@ jest.mock('../api/assessmentApi', () => ({
   fetchMySubmissions: jest.fn(),
   fetchMyInvitations: jest.fn(),
 }));
+jest.mock('../api/applicationApi', () => ({ getApplication: jest.fn() }));
 
 jest.mock('../services/storage', () => ({
   getToken: jest.fn(),
@@ -108,6 +110,11 @@ describe('Step 4.4 — Candidate Assessments & Application Invitations Integrati
   });
 
   test('ApplicationDetails loads live matched invitation and replaces hardcoded /a/A-001 navigation', async () => {
+    // Invitations are now matched against a loaded application instead of a mock detail.
+    getApplication.mockResolvedValueOnce({ application: {
+      id: 1, title: 'Senior Frontend Engineer', company: 'TechFlow Systems',
+      location: 'Remote', status: 'applied', appliedAt: '2026-12-01T10:00:00Z',
+    } });
     fetchMyInvitations.mockResolvedValueOnce({
       invitations: [
         {

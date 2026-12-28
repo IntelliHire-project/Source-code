@@ -8,7 +8,7 @@
    ============================================================ */
 
 .job-search {
-  background: var(--primary-dark);
+  background: transparent;
   color: var(--text-on-dark);
   min-height: calc(100vh - 64px);
   padding: 18px 28px 28px;
@@ -83,7 +83,9 @@
   font-weight: 500;
 }
 
-.job-search__dropdown select {
+/* Keep the free-text location filter visually aligned with the select filters. */
+.job-search__dropdown select,
+.job-search__dropdown input {
   appearance: none;
   background: transparent;
   border: none;
@@ -93,6 +95,10 @@
   cursor: pointer;
   outline: none;
   padding-right: 4px;
+}
+
+.job-search__dropdown input {
+  width: 140px;
 }
 
 .job-search__dropdown select option {
@@ -197,6 +203,9 @@
   display: flex;
   flex-direction: column;
   gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
 }
 
 .job-search__cv-score-btn {
@@ -358,12 +367,6 @@
   border-radius: var(--radius-md);
   border: 1px solid var(--border-dark);
   background: var(--primary-light);
-  cursor: pointer;
-  transition: border-color 0.2s ease;
-}
-
-.top-match__item:hover {
-  border-color: rgba(240, 185, 11, 0.3);
 }
 
 .top-match__item-header {
@@ -405,7 +408,7 @@
    ============================================================ */
 
 .job-detail {
-  background: var(--primary-dark);
+  background: transparent;
   color: var(--text-on-dark);
   min-height: calc(100vh - 64px);
   padding: 12px 28px 24px;
@@ -552,6 +555,12 @@
 .job-detail__apply-btn:hover {
   background: var(--accent-dark);
   transform: translateY(-1px);
+}
+
+.job-detail__apply-btn:disabled {
+  cursor: wait;
+  opacity: 0.65;
+  transform: none;
 }
 
 .job-detail__section {
@@ -799,6 +808,7 @@
   opacity: 0.8;
 }
 
+/* Layout for choosing or uploading a CV inside the application prompt. */
 .job-detail__cv-list {
   display: flex;
   flex-direction: column;
@@ -1151,12 +1161,51 @@
   flex-shrink: 0;
 }
 
+.job-detail__cv-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  border: 0;
+  margin: 20px 0 0;
+  padding: 0;
+}
+
+.job-detail__cv-list legend {
+  margin-bottom: 8px;
+}
+
+.job-detail__cv-radio {
+  accent-color: var(--accent);
+  flex-shrink: 0;
+}
+
+.job-detail__cv-upload {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 20px;
+  color: var(--text-on-dark-muted);
+  font-size: 0.8rem;
+}
+
+.job-detail__cv-upload input {
+  max-width: 100%;
+}
+
+.job-detail__cv-actions {
+  display: flex;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 20px;
+}
+
 /* ============================================================
    APPLICATION CONFIRMATION
    ============================================================ */
 
 .app-confirm {
-  background: var(--primary-dark);
+  background: transparent;
   color: var(--text-on-dark);
   min-height: calc(100vh - 64px);
   padding: 20px 24px 32px;

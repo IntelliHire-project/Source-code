@@ -3,7 +3,7 @@
    ============================================================ */
 
 .my-applications {
-  background: var(--primary-dark);
+  background: transparent;
   color: var(--text-on-dark);
   min-height: calc(100vh - 64px);
   padding: 28px 32px 48px;

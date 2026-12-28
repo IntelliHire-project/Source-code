@@ -24,7 +24,7 @@
 - **AI-Powered CV Parsing:** Upload any PDF CV; the system extracts layout, contact information, social links (LinkedIn, GitHub), work history, education, and technical skills automatically.
 - **CV Profile Management:** Maintain and switch between multiple active resumes, fine-tune extracted credentials, and manage personal portfolio profiles.
 - **CV Insights Assistant:** Ask questions about a selected CV. Analysis and chat try Gemini 3.1 Flash Lite first by default; `GEMINI_MODEL` overrides the first choice. Chat requests time out after 45 seconds with a message to try again.
-- **Job Discovery & 1-Click Application:** Search, filter, and apply for open vacancies with immediate feedback and application status tracking.
+- **Job Discovery:** Search and filter published vacancies and view their details. Online job applications are not yet available.
 - **AI Mock Interview Simulator:** Practice domain-specific behavioral and technical interviews with AI-generated role questions, instant speech/text feedback, performance scoring, and historical analytics.
 - **Technical Assessments:** Complete vacancy-linked timed tests and review comprehensive skill reports.
 - **Community Forum:** Connect with peers, share interview tips, review company guidelines, and bookmark insightful discussions.
@@ -280,8 +280,15 @@ npm start
 - **Authentication:** `POST /api/auth/signup`, `POST /api/auth/signin`, `GET /api/auth/me`, `POST /api/auth/verify-email`
 - **CV Processing:** `POST /api/cv/upload` (multipart/form-data upload with multi-tier parsing pipeline)
 - **Candidate Profiles:** `GET /api/candidates/me`, `PUT /api/candidates/me/profile`, `GET /api/candidates/cvs`
-- **Vacancies:** `GET /api/vacancies`, `POST /api/vacancies`, `GET /api/vacancies/:id`, `PATCH /api/vacancies/:id/status`
+- **Vacancies:** `GET /api/vacancies`, `POST /api/vacancies`, `GET /api/vacancies/:id`, `PATCH /api/vacancies/:id/close`
+- **Published job board:** `GET /api/vacancies/published` (supports `search`, `jobType`, `experienceLevel`, `location`, `page`, and `limit`), `GET /api/vacancies/published/:id`. Only published vacancies appear; pending payments must be approved first.
 - **Recruiter Approvals & Admin:** `GET /api/admin/recruiters/pending`, `POST /api/admin/recruiters/:id/approve`, `GET /api/admin/metrics`
+
+<!-- The candidate flow uses the scoring API while retaining separate active-CV settings. -->
+The candidate job board uses the published endpoints for search and details. Candidates can apply with an uploaded CV using `POST /api/vacancies/:id/apply`; the active CV is selected by default, and choosing another CV does not change it. Applications are available at `GET /api/applications/my` and `GET /api/applications/:id`. Repeat applications are rejected.
+The Apply dialog also accepts a new PDF (up to 5 MB), saves it in CV Management without changing the active CV, and selects it for the current application.
+For a non-active CV, matching uses locally extracted data from its saved text rather than the active CV's profile; this heuristic may differ from the full CV extraction pipeline. A non-active CV without extracted text must be uploaded again.
+The "Top Jobs For You" panel contains sample recommendations and scores; it is not connected to CV matching or live vacancies.
 
 ### NLP Microservice Endpoints (`:5001`)
 - **`POST /extract-pdf`**: End-to-end single-call PDF layout conversion and candidate extraction.
