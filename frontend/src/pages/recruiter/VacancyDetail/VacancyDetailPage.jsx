@@ -40,7 +40,13 @@ import StatusBadge from '../../../components/common/StatusBadge';
 import DropdownMenu from '../../../components/common/DropdownMenu';
 import CandidateInterviewAllocationPage from '../InterviewAllocation/CandidateInterviewAllocation';
 import { VACANCIES } from '../../../data/vacancies';
-import { getVacancyById, closeVacancy } from '../../../api/vacancyApi';
+import {
+  getVacancyById,
+  closeVacancy,
+  fetchVacancyRankings,
+  recalculateVacancyRankings,
+  updateVacancyApplicationStatus,
+} from '../../../api/vacancyApi';
 import {
   getApplicants,
   getStageCounts,
@@ -812,6 +818,89 @@ function SummaryTab({ vacancy }) {
   );
 }
 
+const mapRankedApplicantToCandidate = (row, vacancyData) => {
+  const expScore = Number(row.experienceScore ?? 0);
+  const expMatch =
+    expScore >= 90
+      ? 'Matched'
+      : expScore >= 50
+      ? 'Partial Match'
+      : expScore > 0
+      ? 'Underqualified'
+      : 'Mismatch';
+
+  const firstEdu = Array.isArray(row.extractedData?.education)
+    ? row.extractedData.education[0]
+    : null;
+
+  const missingRequired = Array.isArray(row.missingRequiredSkills)
+    ? row.missingRequiredSkills
+    : [];
+  const missingPreferred = Array.isArray(row.missingPreferredSkills)
+    ? row.missingPreferredSkills
+    : [];
+
+  const requiredYears =
+    row.scoreBreakdown?.experienceYears?.required ??
+    vacancyData?.min_experience_years ??
+    0;
+  const candidateYears = row.scoreBreakdown?.experienceYears?.candidate ?? 0;
+
+  return {
+    id: `#APP-${row.applicationId}`,
+    applicationId: row.applicationId,
+    candidateId: row.candidateId,
+    vacancyId: vacancyData?.numericId || row.vacancyId,
+    rank: `#${row.dynamicRank}`,
+    dynamicRank: row.dynamicRank,
+    name: row.candidateName || 'Candidate',
+    email: row.candidateEmail || '',
+    role: row.headline || vacancyData?.title || 'Applicant',
+    activeTime: row.appliedAt
+      ? `APPLIED ${new Date(row.appliedAt).toLocaleDateString('en-GB', {
+          day: '2-digit',
+          month: 'short',
+          year: 'numeric',
+        }).toUpperCase()}`
+      : 'APPLIED RECENTLY',
+    score: Number(Number(row.overallScore || 0).toFixed(1)),
+    cvScore: Math.round(Number(row.overallScore || 0)),
+    skills: Array.isArray(row.matchedSkills) ? row.matchedSkills : [],
+    matchedSkills: Array.isArray(row.matchedSkills) ? row.matchedSkills : [],
+    missingSkills: [...missingRequired, ...missingPreferred],
+    missingRequiredSkills: missingRequired,
+    missingPreferredSkills: missingPreferred,
+    expMatch,
+    matchBreakdown: {
+      skillMatch: Math.round(Number(row.skillsScore || 0)),
+      experienceMatch: Math.round(Number(row.experienceScore || 0)),
+      semanticSimilarity: Math.round(Number(row.projectsScore || 0)),
+      educationAlignment: Math.round(Number(row.educationScore || 0)),
+    },
+    requiredExp: `${requiredYears} Years`,
+    candidateExp: `${candidateYears} Years`,
+    expInsight: `Extracted ${candidateYears} years of experience vs ${requiredYears} years required.`,
+    educationDegree:
+      typeof firstEdu === 'string'
+        ? firstEdu
+        : firstEdu?.title || 'Not specified in CV',
+    educationSchool: typeof firstEdu === 'object' && firstEdu?.school ? firstEdu.school : '',
+    jobEducationReq:
+      vacancyData?.required_education_level && vacancyData.required_education_level !== 'None'
+        ? `${vacancyData.required_education_level}${
+            vacancyData.required_education_field ? ` in ${vacancyData.required_education_field}` : ''
+          }`
+        : 'None required',
+    engineSummary: row.matchingExplanation || 'Evaluated by deterministic matching engine.',
+    cvUrl: row.cvUrl || null,
+    rawText: row.rawText || '',
+    shortlisted: row.status === 'shortlisted',
+    rejected: row.status === 'rejected',
+    status: row.status || 'applied',
+    isLive: true,
+  };
+};
+
 /* ─────────────────────────────────────────────────────────────
    Page
    ───────────────────────────────────────────────────────────── */
@@ -822,12 +911,9 @@ export default function VacancyDetailPage() {
   const [activeTab, setActiveTab] = useState('details');
   const [scheduledIds, setScheduledIds] = useState(() => new Set());
   const [extraInterviews, setExtraInterviews] = useState([]);
-  const [candidates, setCandidates] = useState(() => {
-    if (id === 'VAC-002') {
-      return MOCK_CANDIDATES.map(c => ({ ...c, shortlisted: false }));
-    }
-    return MOCK_CANDIDATES;
-  });
+  const [candidates, setCandidates] = useState([]);
+  const [isLiveVacancy, setIsLiveVacancy] = useState(false);
+  const [isRankingsLoading, setIsRankingsLoading] = useState(false);
   const tabRefs = useRef([]);
 
   const [vacancy, setVacancy] = useState(() => {
@@ -835,10 +921,28 @@ export default function VacancyDetailPage() {
   });
   const [isLoading, setIsLoading] = useState(true);
 
+  const loadLiveRankings = async (vacancyData) => {
+    try {
+      setIsRankingsLoading(true);
+      const res = await fetchVacancyRankings(id);
+      if (Array.isArray(res?.rankings)) {
+        setCandidates(
+          res.rankings.map((row) => mapRankedApplicantToCandidate(row, vacancyData || res.vacancy))
+        );
+      }
+    } catch (rankErr) {
+      console.warn('Failed to load live rankings:', rankErr);
+    } finally {
+      setIsRankingsLoading(false);
+    }
+  };
+
   useEffect(() => {
     setActiveTab('details');
     setScheduledIds(new Set());
     setExtraInterviews([]);
+    setCandidates([]);
+    setIsLiveVacancy(false);
 
     let isMounted = true;
     const fetchVacancyDetails = async () => {
@@ -847,6 +951,19 @@ export default function VacancyDetailPage() {
         const response = await getVacancyById(id);
         if (isMounted && response?.vacancy) {
           setVacancy(response.vacancy);
+          setIsLiveVacancy(true);
+          try {
+            const rankRes = await fetchVacancyRankings(id);
+            if (isMounted && Array.isArray(rankRes?.rankings)) {
+              setCandidates(
+                rankRes.rankings.map((row) =>
+                  mapRankedApplicantToCandidate(row, response.vacancy)
+                )
+              );
+            }
+          } catch (rankErr) {
+            console.warn('Failed to load initial rankings:', rankErr);
+          }
           return;
         }
       } catch (err) {
@@ -854,6 +971,12 @@ export default function VacancyDetailPage() {
         const local = VACANCIES.find((item) => item.id === id);
         if (isMounted && local) {
           setVacancy(local);
+          setIsLiveVacancy(false);
+          setCandidates(
+            id === 'VAC-002'
+              ? MOCK_CANDIDATES.map((c) => ({ ...c, shortlisted: false }))
+              : MOCK_CANDIDATES
+          );
           return;
         }
       } finally {
@@ -868,15 +991,49 @@ export default function VacancyDetailPage() {
     };
   }, [id]);
 
+  // Real-time refresh when viewing Applicants or Shortlist tabs on a live DB vacancy
+  useEffect(() => {
+    if (!isLiveVacancy || (activeTab !== 'applicants' && activeTab !== 'shortlist')) {
+      return undefined;
+    }
+    loadLiveRankings(vacancy);
+    const intervalId = setInterval(() => {
+      loadLiveRankings(vacancy);
+    }, 15000);
+    return () => clearInterval(intervalId);
+  }, [isLiveVacancy, activeTab, id]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const handleRecalculateRankings = async () => {
+    if (!isLiveVacancy) return;
+    const res = await recalculateVacancyRankings(id);
+    if (Array.isArray(res?.rankings)) {
+      setCandidates(
+        res.rankings.map((row) => mapRankedApplicantToCandidate(row, res.vacancy || vacancy))
+      );
+    }
+  };
+
+  const handleUpdateCandidateStatus = async (applicationId, newStatus) => {
+    if (!isLiveVacancy || !applicationId) return;
+    await updateVacancyApplicationStatus(id, applicationId, newStatus);
+  };
+
   const funnel = vacancy ? getFunnel(vacancy) : null;
   const outcome = vacancy ? getOutcome(vacancy) : null;
+
+  const liveApplicantsCount = isLiveVacancy ? candidates.length : funnel?.total || 0;
+  const liveShortlistCount = isLiveVacancy
+    ? candidates.filter((c) => c.shortlisted).length
+    : vacancy
+    ? getShortlisted(vacancy).length
+    : 0;
 
   const TABS = vacancy
     ? [
         { id: 'details', label: 'Vacancy Details' },
 
-        { id: 'applicants', label: 'Applicants', count: funnel.total },
-        { id: 'shortlist', label: 'Shortlist', count: getShortlisted(vacancy).length },
+        { id: 'applicants', label: 'Applicants', count: liveApplicantsCount },
+        { id: 'shortlist', label: 'Shortlist', count: liveShortlistCount },
         {
           id: 'interviews',
           label: 'Interview Schedule',
@@ -1101,7 +1258,11 @@ export default function VacancyDetailPage() {
                   <ApplicantsSectionContent 
                     vacancy={vacancy} 
                     candidates={candidates} 
-                    setCandidates={setCandidates} 
+                    setCandidates={setCandidates}
+                    isLiveVacancy={isLiveVacancy}
+                    isRankingsLoading={isRankingsLoading}
+                    onRecalculateRankings={handleRecalculateRankings}
+                    onUpdateCandidateStatus={handleUpdateCandidateStatus}
                   />
                 )}
                 {activeTab === 'shortlist' && (
@@ -1110,6 +1271,10 @@ export default function VacancyDetailPage() {
                     candidates={candidates} 
                     setCandidates={setCandidates} 
                     isShortlistMode={true}
+                    isLiveVacancy={isLiveVacancy}
+                    isRankingsLoading={isRankingsLoading}
+                    onRecalculateRankings={handleRecalculateRankings}
+                    onUpdateCandidateStatus={handleUpdateCandidateStatus}
                   />
                 )}
                 {activeTab === 'interviews' && (
