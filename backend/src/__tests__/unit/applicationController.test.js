@@ -11,6 +11,8 @@ jest.mock('../../models/applicationModel', () => ({
   upsertApplicationWithScore: jest.fn(),
   findRankedApplicationsByVacancyId: jest.fn(),
   findApplicationsByCandidateId: jest.fn(),
+  updateApplicationStatus: jest.fn(),
+  updateApplicationScores: jest.fn(),
 }));
 
 jest.mock('../../utils/response', () => ({
@@ -30,6 +32,8 @@ const {
   applyToVacancyHandler,
   getVacancyRankingsHandler,
   getMyApplicationsHandler,
+  updateApplicationStatusHandler,
+  recalculateVacancyRankingsHandler,
 } = require('../../controllers/applicationController');
 
 describe('applicationController Unit Tests', () => {
@@ -202,6 +206,77 @@ describe('applicationController Unit Tests', () => {
       res,
       'Applications retrieved successfully.',
       { applications: [{ id: 501 }] }
+    );
+  });
+
+  test('updateApplicationStatusHandler validates status and updates application', async () => {
+    req.params = { id: 'VAC-001', applicationId: '501' };
+    req.body = { status: 'invalid' };
+    await updateApplicationStatusHandler(req, res);
+    expect(errorResponse).toHaveBeenCalledWith(
+      res,
+      'Status must be applied, shortlisted, or rejected.',
+      400
+    );
+
+    jest.clearAllMocks();
+    req.body = { status: 'shortlisted' };
+    findVacancyByIdOrCode.mockResolvedValueOnce({ id: 'VAC-001', numericId: 1 });
+    applicationModel.updateApplicationStatus.mockResolvedValueOnce({
+      id: 501,
+      status: 'shortlisted',
+    });
+
+    await updateApplicationStatusHandler(req, res);
+    expect(applicationModel.updateApplicationStatus).toHaveBeenCalledWith(1, 501, 'shortlisted');
+    expect(successResponse).toHaveBeenCalledWith(
+      res,
+      'Application status updated successfully.',
+      { application: { id: 501, status: 'shortlisted' } }
+    );
+  });
+
+  test('recalculateVacancyRankingsHandler re-scores applications and returns updated rankings', async () => {
+    req.params = { id: 'VAC-001' };
+    const vacancy = {
+      id: 'VAC-001',
+      numericId: 1,
+      skill_weight: 50,
+      education_weight: 20,
+      experience_weight: 20,
+      project_weight: 10,
+      min_experience_years: 0,
+      required_education_level: 'None',
+      skills: [{ name: 'React.js', importance_weight: 5, is_required: true }],
+    };
+    findVacancyByIdOrCode.mockResolvedValueOnce(vacancy);
+    applicationModel.findRankedApplicationsByVacancyId
+      .mockResolvedValueOnce([
+        {
+          applicationId: 501,
+          extractedData: { skills: ['React.js'], education: [], experience: [] },
+          rawText: 'React.js',
+        },
+      ])
+      .mockResolvedValueOnce([
+        { applicationId: 501, dynamicRank: 1, overallScore: 100 },
+      ]);
+    applicationModel.updateApplicationScores.mockResolvedValueOnce({ applicationId: 501 });
+
+    await recalculateVacancyRankingsHandler(req, res);
+
+    expect(applicationModel.updateApplicationScores).toHaveBeenCalledWith(
+      501,
+      expect.objectContaining({ overallScore: 100 })
+    );
+    expect(successResponse).toHaveBeenCalledWith(
+      res,
+      'Rankings recalculated successfully.',
+      {
+        vacancy,
+        rankings: [{ applicationId: 501, dynamicRank: 1, overallScore: 100 }],
+        total: 1,
+      }
     );
   });
 });

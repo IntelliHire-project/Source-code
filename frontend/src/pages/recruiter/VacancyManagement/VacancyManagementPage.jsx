@@ -127,7 +127,7 @@ function VacancyManagementPage() {
 
   const statCards = useMemo(() => {
     const totalApplicants = allVacancies.reduce(
-      (sum, vacancy) => sum + getApplicants(vacancy.id).length,
+      (sum, vacancy) => sum + (vacancy.applicantCount ?? getApplicants(vacancy.id).length),
       0,
     );
     return [
@@ -445,7 +445,7 @@ function VacancyManagementPage() {
                         <Link to={`/vacancies/${v.id}`} className="vm-table__link">
                           <div className="vm-table__applicants">
                             <Users size={14} />
-                            <span>{getApplicants(v.id).length}</span>
+                            <span>{v.applicantCount ?? getApplicants(v.id).length}</span>
                           </div>
                         </Link>
                       </td>

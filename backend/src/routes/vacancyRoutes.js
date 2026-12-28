@@ -14,6 +14,8 @@ const {
 const {
   applyToVacancyHandler,
   getVacancyRankingsHandler,
+  updateApplicationStatusHandler,
+  recalculateVacancyRankingsHandler,
 } = require('../controllers/applicationController');
 
 const router = express.Router();
@@ -65,5 +67,11 @@ router.post('/:id/apply', authMiddleware, roleMiddleware('candidate'), applyToVa
 
 // Recruiter dynamically ranked applicants using PostgreSQL DENSE_RANK()
 router.get('/:id/rankings', authMiddleware, roleMiddleware('recruiter', 'admin'), getVacancyRankingsHandler);
+
+// Recruiter recalculate rankings against latest vacancy criteria & weights
+router.post('/:id/rankings/recalculate', authMiddleware, roleMiddleware('recruiter', 'admin'), recalculateVacancyRankingsHandler);
+
+// Recruiter shortlist / reject applicant for a vacancy
+router.patch('/:id/applications/:applicationId/status', authMiddleware, roleMiddleware('recruiter', 'admin'), updateApplicationStatusHandler);
 
 module.exports = router;

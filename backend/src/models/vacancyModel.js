@@ -124,6 +124,8 @@ const formatVacancyRow = (row, user = null, recruiter = null) => {
     timeToFill: row.time_to_fill || null,
     userId: row.user_id,
     recruiterId: row.recruiter_id,
+    ...(row.applicant_count !== undefined ? { applicantCount: Number(row.applicant_count) } : {}),
+    ...(row.shortlisted_count !== undefined ? { shortlistedCount: Number(row.shortlisted_count) } : {}),
   };
 };
 
@@ -327,7 +329,9 @@ const findVacancyByIdOrCode = async (identifier) => {
   const isNumeric = /^\d+$/.test(String(identifier));
 
   const query = `
-    SELECT v.*, u.full_name AS hiring_manager_name, r.company_name
+    SELECT v.*, u.full_name AS hiring_manager_name, r.company_name,
+      (SELECT COUNT(*) FROM applications a WHERE a.vacancy_id = v.id)::int AS applicant_count,
+      (SELECT COUNT(*) FROM applications a WHERE a.vacancy_id = v.id AND a.status = 'shortlisted')::int AS shortlisted_count
     FROM vacancies v
     LEFT JOIN users u ON v.user_id = u.id
     LEFT JOIN recruiters r ON v.recruiter_id = r.id
@@ -438,7 +442,9 @@ const findAllVacancies = async (filters = {}) => {
   const total = parseInt(countResult.rows[0].total, 10);
 
   const query = `
-    SELECT v.*, u.full_name AS hiring_manager_name, r.company_name
+    SELECT v.*, u.full_name AS hiring_manager_name, r.company_name,
+      (SELECT COUNT(*) FROM applications a WHERE a.vacancy_id = v.id)::int AS applicant_count,
+      (SELECT COUNT(*) FROM applications a WHERE a.vacancy_id = v.id AND a.status = 'shortlisted')::int AS shortlisted_count
     FROM vacancies v
     LEFT JOIN users u ON v.user_id = u.id
     LEFT JOIN recruiters r ON v.recruiter_id = r.id

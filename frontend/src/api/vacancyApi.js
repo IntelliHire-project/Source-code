@@ -61,3 +61,30 @@ export const closeVacancy = async (id) => {
   const response = await apiInstance.patch(`/vacancies/${id}/close`);
   return response.data;
 };
+
+/**
+ * Fetches dynamically ranked applicants for a vacancy (ordered by DENSE_RANK).
+ */
+export const fetchVacancyRankings = async (id) => {
+  const response = await apiInstance.get(`/vacancies/${encodeURIComponent(id)}/rankings`);
+  return response.data;
+};
+
+/**
+ * Recalculates rankings for all applications of a vacancy using latest criteria/weights.
+ */
+export const recalculateVacancyRankings = async (id) => {
+  const response = await apiInstance.post(`/vacancies/${encodeURIComponent(id)}/rankings/recalculate`);
+  return response.data;
+};
+
+/**
+ * Updates an applicant's status (applied, shortlisted, rejected).
+ */
+export const updateVacancyApplicationStatus = async (vacancyId, applicationId, status) => {
+  const response = await apiInstance.patch(
+    `/vacancies/${encodeURIComponent(vacancyId)}/applications/${encodeURIComponent(applicationId)}/status`,
+    { status }
+  );
+  return response.data;
+};

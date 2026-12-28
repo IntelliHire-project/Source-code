@@ -23,9 +23,18 @@ import {
 } from '../RankedApplicants/RankedApplicants';
 import '../RankedApplicants/RankedApplicants.css';
 
-export default function ApplicantsSectionContent({ vacancy, candidates, setCandidates, isShortlistMode }) {
+export default function ApplicantsSectionContent({
+  vacancy,
+  candidates,
+  setCandidates,
+  isShortlistMode,
+  isLiveVacancy = false,
+  isRankingsLoading = false,
+  onRecalculateRankings,
+  onUpdateCandidateStatus,
+}) {
   const navigate = useNavigate();
-  const numericVacancyId = parseInt(vacancy.id.replace(/\D/g, ''), 10) || 1;
+  const numericVacancyId = vacancy?.numericId || parseInt(String(vacancy?.id || '').replace(/\D/g, ''), 10) || 1;
 
   const [searchQuery, setSearchQuery] = useState('');
   const [isMatching, setIsMatching] = useState(false);
@@ -65,8 +74,22 @@ export default function ApplicantsSectionContent({ vacancy, candidates, setCandi
     setSelectedCandidateNames([]);
   }, [numericVacancyId, activeTab, currentPage, activeFilter, searchQuery]);
 
-  const handleRunMatching = () => {
+  const handleRunMatching = async () => {
     setIsMatching(true);
+    if (isLiveVacancy && onRecalculateRankings) {
+      try {
+        await onRecalculateRankings();
+        setToastMessage(`Matching engine updated rankings for ${vacancy.title}.`);
+      } catch (err) {
+        setToastMessage(err.response?.data?.message || 'Failed to recalculate rankings.');
+      } finally {
+        setIsMatching(false);
+        setShowToast(true);
+        setTimeout(() => setShowToast(false), 4000);
+      }
+      return;
+    }
+
     setTimeout(() => {
       setIsMatching(false);
       setToastMessage(`AI matching engine completed successfully! ${candidates.length} applicants processed for ${vacancy.title}.`);
@@ -78,11 +101,11 @@ export default function ApplicantsSectionContent({ vacancy, candidates, setCandi
   };
 
   const filteredCandidates = candidates.filter((c) => {
-    if (c.vacancyId !== numericVacancyId) return false;
+    if (!isLiveVacancy && c.vacancyId !== numericVacancyId) return false;
     if (searchQuery) {
       const q = searchQuery.toLowerCase();
-      const matchesName = c.name.toLowerCase().includes(q);
-      const matchesSkill = c.skills.some((s) => s.toLowerCase().includes(q));
+      const matchesName = (c.name || '').toLowerCase().includes(q);
+      const matchesSkill = (c.skills || []).some((s) => s.toLowerCase().includes(q));
       if (!matchesName && !matchesSkill) return false;
     }
     if (activeTab === 'Shortlisted' && !c.shortlisted) return false;
@@ -115,6 +138,72 @@ export default function ApplicantsSectionContent({ vacancy, candidates, setCandi
     }
   };
 
+  const getInitials = (name = '') =>
+    name
+      .split(/\s+/)
+      .filter(Boolean)
+      .slice(0, 2)
+      .map((p) => p[0].toUpperCase())
+      .join('') || 'C';
+
+  const handleToggleShortlist = async (cand) => {
+    const isCurrentlyShortlisted = !!cand.shortlisted;
+    const nextStatus = isCurrentlyShortlisted ? 'applied' : 'shortlisted';
+    if (isLiveVacancy && onUpdateCandidateStatus && cand.applicationId) {
+      try {
+        await onUpdateCandidateStatus(cand.applicationId, nextStatus);
+      } catch (err) {
+        setToastMessage(err.response?.data?.message || 'Failed to update shortlist status.');
+        setShowToast(true);
+        setTimeout(() => setShowToast(false), 4000);
+        return;
+      }
+    }
+    setCandidates((prev) =>
+      prev.map((c) =>
+        (cand.applicationId ? c.applicationId === cand.applicationId : c.name === cand.name)
+          ? { ...c, shortlisted: !isCurrentlyShortlisted, rejected: false }
+          : c
+      )
+    );
+    setSelectedCandidate((prev) =>
+      prev ? { ...prev, shortlisted: !isCurrentlyShortlisted, rejected: false } : null
+    );
+    setToastMessage(
+      isCurrentlyShortlisted
+        ? `${cand.name} has been removed from the shortlisted board.`
+        : `${cand.name} has been added to the shortlisted board.`
+    );
+    setShowToast(true);
+    setTimeout(() => setShowToast(false), 4000);
+  };
+
+  const handleRejectCandidate = async (cand) => {
+    if (isLiveVacancy && onUpdateCandidateStatus && cand.applicationId) {
+      try {
+        await onUpdateCandidateStatus(cand.applicationId, 'rejected');
+      } catch (err) {
+        setToastMessage(err.response?.data?.message || 'Failed to reject candidate.');
+        setShowToast(true);
+        setTimeout(() => setShowToast(false), 4000);
+        return;
+      }
+    }
+    setCandidates((prev) =>
+      prev.map((c) =>
+        (cand.applicationId ? c.applicationId === cand.applicationId : c.name === cand.name)
+          ? { ...c, shortlisted: false, rejected: true }
+          : c
+      )
+    );
+    setSelectedCandidate((prev) =>
+      prev ? { ...prev, shortlisted: false, rejected: true } : null
+    );
+    setToastMessage(`${cand.name} has been marked as rejected.`);
+    setShowToast(true);
+    setTimeout(() => setShowToast(false), 4000);
+  };
+
   return (
     <div className="ranked-page" style={{ height: 'auto', background: 'transparent' }}>
       <main className="ranked-content" style={{ padding: 0 }}>
@@ -122,29 +211,8 @@ export default function ApplicantsSectionContent({ vacancy, candidates, setCandi
           <CandidateDetailView
             candidate={enrichCandidateDetails(selectedCandidate)}
             onBack={() => setSelectedCandidate(null)}
-            onShortlist={(cand) => {
-              const isCurrentlyShortlisted = !!cand.shortlisted;
-              setCandidates((prev) =>
-                prev.map((c) => (c.name === cand.name ? { ...c, shortlisted: !isCurrentlyShortlisted } : c))
-              );
-              setSelectedCandidate((prev) => (prev ? { ...prev, shortlisted: !isCurrentlyShortlisted } : null));
-              setToastMessage(
-                isCurrentlyShortlisted
-                  ? `${cand.name} has been removed from the shortlisted board.`
-                  : `${cand.name} has been added to the shortlisted board.`
-              );
-              setShowToast(true);
-              setTimeout(() => setShowToast(false), 4000);
-            }}
-            onReject={(cand) => {
-              setCandidates((prev) =>
-                prev.map((c) => (c.name === cand.name ? { ...c, shortlisted: false, rejected: true } : c))
-              );
-              setSelectedCandidate((prev) => (prev ? { ...prev, shortlisted: false, rejected: true } : null));
-              setToastMessage(`${cand.name} has been marked as rejected.`);
-              setShowToast(true);
-              setTimeout(() => setShowToast(false), 4000);
-            }}
+            onShortlist={handleToggleShortlist}
+            onReject={handleRejectCandidate}
             onApprove={() => {
               setToastMessage(`${selectedCandidate.name} has been approved for interview!`);
               setShowToast(true);
@@ -425,7 +493,7 @@ export default function ApplicantsSectionContent({ vacancy, candidates, setCandi
 
                 {paginatedCandidates.length > 0 ? (
                   paginatedCandidates.map((candidate) => (
-                    <div key={candidate.name} className="table-row-container">
+                    <div key={candidate.applicationId || candidate.id || candidate.name} className="table-row-container">
                       <div className="table-row">
                         {activeTab !== 'Shortlisted' && (
                           <div className="cell-checkbox">
@@ -447,7 +515,24 @@ export default function ApplicantsSectionContent({ vacancy, candidates, setCandi
                         )}
                         <div className="cell-rank">{candidate.rank}</div>
                         <div className="cell-candidate">
-                          <img src={candidate.avatar} alt={candidate.name} className="candidate-avatar" />
+                          {candidate.avatar ? (
+                            <img src={candidate.avatar} alt={candidate.name} className="candidate-avatar" />
+                          ) : (
+                            <span
+                              className="candidate-avatar"
+                              style={{
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                justifyContent: 'center',
+                                background: 'rgba(240, 185, 11, 0.16)',
+                                color: 'var(--accent)',
+                                fontWeight: 700,
+                                fontSize: '0.8rem',
+                              }}
+                            >
+                              {getInitials(candidate.name)}
+                            </span>
+                          )}
                           <div className="candidate-meta">
                             <span className="candidate-name">{candidate.name}</span>
                             <span className="candidate-active-time">{candidate.activeTime}</span>
@@ -499,19 +584,7 @@ export default function ApplicantsSectionContent({ vacancy, candidates, setCandi
                           {activeTab === 'Shortlisted' && (
                             <button
                               className="btn-remove-shortlist"
-                              onClick={() => {
-                                setCandidates((prev) =>
-                                  prev.map((c) =>
-                                    c.name === candidate.name ? { ...c, shortlisted: false } : c
-                                  )
-                                );
-                                setToastMessage(`${candidate.name} has been removed from the shortlisted board.`);
-                                setShowToast(true);
-                                setSelectedCandidateNames((prev) =>
-                                  prev.filter((name) => name !== candidate.name)
-                                );
-                                setTimeout(() => setShowToast(false), 4000);
-                              }}
+                              onClick={() => handleToggleShortlist(candidate)}
                             >
                               Remove
                             </button>
@@ -523,11 +596,15 @@ export default function ApplicantsSectionContent({ vacancy, candidates, setCandi
                 ) : (
                   <div className="empty-state-container">
                     <Users size={32} className="empty-state-icon" />
-                    <h4 className="empty-state-title">No candidates found</h4>
+                    <h4 className="empty-state-title">
+                      {isRankingsLoading ? 'Loading ranked applicants...' : 'No candidates found'}
+                    </h4>
                     <p className="empty-state-text">
-                      {activeTab === 'Shortlisted'
+                      {isRankingsLoading
+                        ? 'Fetching and sorting applicant scores for this vacancy.'
+                        : activeTab === 'Shortlisted'
                         ? 'No candidates have been shortlisted yet. Open candidate details to shortlist them.'
-                        : 'No candidates match the selected filters.'}
+                        : 'No candidates have applied to this vacancy yet.'}
                     </p>
                   </div>
                 )}
@@ -591,15 +668,33 @@ export default function ApplicantsSectionContent({ vacancy, candidates, setCandi
                 <div className="progress-card__content">
                   <div className="avatar-group">
                     {candidates
-                      .filter((c) => c.vacancyId === numericVacancyId && c.shortlisted)
+                      .filter((c) => (isLiveVacancy || c.vacancyId === numericVacancyId) && c.shortlisted)
                       .slice(0, 4)
-                      .map((c, i) => (
-                        <img key={i} src={c.avatar} alt={c.name} className="avatar-stacked" />
-                      ))}
+                      .map((c, i) =>
+                        c.avatar ? (
+                          <img key={i} src={c.avatar} alt={c.name} className="avatar-stacked" />
+                        ) : (
+                          <span
+                            key={i}
+                            className="avatar-stacked"
+                            style={{
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              justifyContent: 'center',
+                              background: 'rgba(240, 185, 11, 0.2)',
+                              color: 'var(--accent)',
+                              fontWeight: 700,
+                              fontSize: '0.7rem',
+                            }}
+                          >
+                            {getInitials(c.name)}
+                          </span>
+                        )
+                      )}
                   </div>
                   <p className="progress-card__text">
                     <strong>
-                      {candidates.filter((c) => c.vacancyId === numericVacancyId && c.shortlisted).length} candidates
+                      {candidates.filter((c) => (isLiveVacancy || c.vacancyId === numericVacancyId) && c.shortlisted).length} candidates
                     </strong>{' '}
                     already shortlisted for interview stage.
                   </p>
