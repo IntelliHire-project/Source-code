@@ -19,6 +19,7 @@ jest.mock('../../models/interviewModel', () => ({
   submitInterviewEvaluation: jest.fn(),
   getAllEvaluations: jest.fn(),
   getPanelMemberList: jest.fn(),
+  getShortlistedCandidates: jest.fn(),
   clearAllInterviewData: jest.fn(),
 }));
 
@@ -56,6 +57,7 @@ const {
   submitInterviewEvaluation,
   getAllEvaluations,
   getPanelMemberList,
+  getShortlistedCandidates,
   clearAllInterviewData,
 } = require('../../models/interviewModel');
 const {
@@ -83,6 +85,7 @@ const {
   submitEvaluationHandler,
   getEvaluationsHandler,
   getPanelMembersHandler,
+  getShortlistedCandidatesHandler,
   clearAllSlotsHandler,
   sendRemindersHandler,
 } = require('../../controllers/interviewController');
@@ -564,6 +567,23 @@ describe('interviewController Unit Tests', () => {
         res,
         'Failed to dispatch interview reminder.',
         500
+      );
+    });
+
+    test('getShortlistedCandidatesHandler forwards position filter and returns candidates', async () => {
+      const mockCandidates = [{ id: 'APP-015', name: 'Nethmi Perera', score: 88 }];
+      getShortlistedCandidates.mockResolvedValueOnce(mockCandidates);
+      req.query = { position: 'Senior Software Engineer' };
+
+      await getShortlistedCandidatesHandler(req, res);
+
+      expect(getShortlistedCandidates).toHaveBeenCalledWith({
+        position: 'Senior Software Engineer',
+      });
+      expect(successResponse).toHaveBeenCalledWith(
+        res,
+        'Shortlisted candidates retrieved successfully.',
+        { candidates: mockCandidates }
       );
     });
   });

@@ -19,6 +19,7 @@ const {
   submitInterviewEvaluation,
   getAllEvaluations,
   getPanelMemberList,
+  getShortlistedCandidates,
   clearAllInterviewData,
 } = require('../models/interviewModel');
 const { sendInterviewReminderEmail } = require('../services/mailService');
@@ -338,6 +339,22 @@ const getPanelMembersHandler = async (req, res) => {
 };
 
 /**
+ * Get live shortlisted candidates from applications for interview scheduling
+ */
+const getShortlistedCandidatesHandler = async (req, res) => {
+  try {
+    const filters = {
+      position: req.query?.position || 'all',
+    };
+    const candidates = await getShortlistedCandidates(filters);
+    return successResponse(res, 'Shortlisted candidates retrieved successfully.', { candidates });
+  } catch (error) {
+    console.error('Error fetching shortlisted candidates:', error);
+    return errorResponse(res, 'Failed to fetch shortlisted candidates.', 500);
+  }
+};
+
+/**
  * Clear all interview tables (reset)
  */
 const clearAllSlotsHandler = async (req, res) => {
@@ -439,6 +456,7 @@ module.exports = {
   submitEvaluationHandler,
   getEvaluationsHandler,
   getPanelMembersHandler,
+  getShortlistedCandidatesHandler,
   clearAllSlotsHandler,
   sendRemindersHandler,
 };

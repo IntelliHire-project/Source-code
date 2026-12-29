@@ -1407,6 +1407,50 @@ const getPanelMemberList = async () => {
 };
 
 /**
+ * Fetch live shortlisted candidates from the applications table for interview allocation.
+ */
+const getShortlistedCandidates = async (filters = {}) => {
+  const params = [];
+  let whereClause = `WHERE LOWER(a.status) IN ('shortlisted', 'allocated', 'interviewed')`;
+
+  if (filters.position && String(filters.position).trim() && String(filters.position).toLowerCase() !== 'all') {
+    params.push(`%${String(filters.position).trim()}%`);
+    whereClause += ` AND v.title ILIKE $${params.length}`;
+  }
+
+  const { rows } = await db.query(
+    `SELECT
+       a.id AS application_id,
+       a.candidate_id,
+       a.vacancy_id,
+       a.status AS application_status,
+       a.overall_score,
+       COALESCE(NULLIF(TRIM(a.candidate_name), ''), u.full_name, 'Candidate') AS candidate_name,
+       u.email AS candidate_email,
+       v.title AS job_position
+     FROM applications a
+     LEFT JOIN vacancies v ON v.id = a.vacancy_id
+     LEFT JOIN candidates c ON c.id = a.candidate_id
+     LEFT JOIN users u ON u.id = c.user_id
+     ${whereClause}
+     ORDER BY a.overall_score DESC, COALESCE(a.applied_at, a.created_at) DESC`,
+    params
+  );
+
+  return rows.map((row) => ({
+    id: `APP-${String(row.application_id).padStart(3, '0')}`,
+    applicationId: row.application_id,
+    candidateId: row.candidate_id,
+    vacancyId: row.vacancy_id,
+    name: row.candidate_name,
+    email: row.candidate_email || '',
+    jobPosition: row.job_position || 'Senior Software Engineer',
+    score: Math.round(Number(row.overall_score) || 0),
+    status: String(row.application_status || 'shortlisted').toUpperCase(),
+  }));
+};
+
+/**
  * Truncate / clean all interview tables
  */
 const clearAllInterviewData = async () => {
@@ -1436,6 +1480,7 @@ module.exports = {
   submitInterviewEvaluation,
   getAllEvaluations,
   getPanelMemberList,
+  getShortlistedCandidates,
   clearAllInterviewData,
 };
 

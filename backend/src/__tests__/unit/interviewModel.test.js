@@ -25,6 +25,7 @@ const {
   submitInterviewEvaluation,
   getAllEvaluations,
   getPanelMemberList,
+  getShortlistedCandidates,
   clearAllInterviewData,
 } = require('../../models/interviewModel');
 
@@ -787,6 +788,43 @@ describe('interviewModel Unit Tests', () => {
       expect(db.query).toHaveBeenCalledWith(
         expect.stringContaining('TRUNCATE TABLE interview_slots, interview_allocations')
       );
+    });
+
+    test('getShortlistedCandidates queries live applications with optional position filter', async () => {
+      db.query.mockResolvedValueOnce({
+        rows: [
+          {
+            application_id: 15,
+            candidate_id: 3,
+            vacancy_id: 7,
+            application_status: 'shortlisted',
+            overall_score: '87.6',
+            candidate_name: 'Nethmi Perera',
+            candidate_email: 'nethmi@example.com',
+            job_position: 'Senior Software Engineer',
+          },
+        ],
+      });
+
+      const candidates = await getShortlistedCandidates({ position: 'Software' });
+
+      expect(db.query).toHaveBeenCalledWith(
+        expect.stringContaining('FROM applications a'),
+        ['%Software%']
+      );
+      expect(candidates).toEqual([
+        {
+          id: 'APP-015',
+          applicationId: 15,
+          candidateId: 3,
+          vacancyId: 7,
+          name: 'Nethmi Perera',
+          email: 'nethmi@example.com',
+          jobPosition: 'Senior Software Engineer',
+          score: 88,
+          status: 'SHORTLISTED',
+        },
+      ]);
     });
   });
 });

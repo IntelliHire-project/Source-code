@@ -501,5 +501,40 @@ describe('Interview Management API & Database Integration Tests', () => {
         status: 'SENT',
       });
     });
+
+    test('GET /api/interviews/shortlisted-candidates returns live shortlisted applicants', async () => {
+      db.query.mockResolvedValueOnce({
+        rows: [
+          {
+            application_id: 21,
+            candidate_id: 8,
+            vacancy_id: 4,
+            application_status: 'shortlisted',
+            overall_score: '91.2',
+            candidate_name: 'Maya Silva',
+            candidate_email: 'maya@example.com',
+            job_position: 'Data Engineer',
+          },
+        ],
+      });
+
+      const res = await request(app).get('/api/interviews/shortlisted-candidates?position=Data');
+
+      expect(res.status).toBe(200);
+      expect(res.body.working).toBe(true);
+      expect(res.body.candidates).toEqual([
+        {
+          id: 'APP-021',
+          applicationId: 21,
+          candidateId: 8,
+          vacancyId: 4,
+          name: 'Maya Silva',
+          email: 'maya@example.com',
+          jobPosition: 'Data Engineer',
+          score: 91,
+          status: 'SHORTLISTED',
+        },
+      ]);
+    });
   });
 });

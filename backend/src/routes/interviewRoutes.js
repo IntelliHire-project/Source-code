@@ -21,6 +21,7 @@ const {
   submitEvaluationHandler,
   getEvaluationsHandler,
   getPanelMembersHandler,
+  getShortlistedCandidatesHandler,
   clearAllSlotsHandler,
   sendRemindersHandler,
 } = require('../controllers/interviewController');
@@ -50,8 +51,9 @@ const optionalAuth = (req, res, next) => {
   next();
 };
 
-// Panel members
+// Panel members & live shortlisted candidates
 router.get('/panel-members', optionalAuth, getPanelMembersHandler);
+router.get('/shortlisted-candidates', optionalAuth, getShortlistedCandidatesHandler);
 
 // Interview Slots
 router.delete('/slots-clear-all', optionalAuth, clearAllSlotsHandler);
