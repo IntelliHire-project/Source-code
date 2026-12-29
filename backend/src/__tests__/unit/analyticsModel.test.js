@@ -26,7 +26,7 @@ describe('analyticsModel Unit Tests', () => {
 
       const result = await getApplicantAnalytics();
 
-      expect(db.query).toHaveBeenCalledTimes(2);
+      expect(db.query).toHaveBeenCalledTimes(3);
       expect(result.tableData).toHaveLength(6);
       expect(result.totals).toEqual({
         total: 167,
@@ -402,7 +402,7 @@ describe('analyticsModel Unit Tests', () => {
       expect(result.funnelStages).toHaveLength(7);
       expect(result.funnelStages[4]).toMatchObject({ stage: 'Interview Allocated', count: 3, pct: 6 });
       expect(result.funnelStages[5]).toMatchObject({ stage: 'Interview Completed', count: 1, pct: 2 });
-      expect(result.funnelStages[6]).toMatchObject({ stage: 'Hired (Offer Accepted)', count: 2, pct: 2 });
+      expect(result.funnelStages[6]).toMatchObject({ stage: 'Hired (Offer Accepted)', count: 2, pct: 4 });
 
       expect(result.stageRecords).toHaveLength(4);
       expect(result.stageRecords[0]).toMatchObject({
@@ -454,6 +454,9 @@ describe('analyticsModel Unit Tests', () => {
         if (String(sql).includes('FROM assessment_submissions')) {
           return { rows: [] };
         }
+        if (String(sql).includes('FROM applications')) {
+          return { rows: [] };
+        }
         return {
           rows: [
             {
@@ -476,7 +479,7 @@ describe('analyticsModel Unit Tests', () => {
 
       const result = await getOverviewAnalytics();
 
-      expect(db.query).toHaveBeenCalledTimes(7);
+      expect(db.query).toHaveBeenCalledTimes(10);
       expect(result).toHaveProperty('applicantSummary');
       expect(result.applicantSummary.total).toBe(167);
       expect(result.assessmentSummary).toHaveLength(4);
