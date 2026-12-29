@@ -126,6 +126,52 @@ describe('analyticsModel Unit Tests', () => {
       expect(result.totals.total).toBe(167);
       warnSpy.mockRestore();
     });
+
+    test('aggregates live PostgreSQL applications counts, 7-day new count, and avgScore per vacancy', async () => {
+      const recentDate = new Date(Date.now() - 2 * 24 * 60 * 60 * 1000).toISOString();
+      const oldDate = new Date(Date.now() - 20 * 24 * 60 * 60 * 1000).toISOString();
+
+      db.query.mockImplementation(async (sql) => {
+        if (String(sql).includes('FROM vacancies')) {
+          return {
+            rows: [{ id: 10, title: 'Cloud Architect', department: 'Engineering', status: 'active' }],
+          };
+        }
+        if (String(sql).includes('FROM applications')) {
+          return {
+            rows: [
+              { id: 1, vacancy_id: 10, vacancy_title: 'Cloud Architect', vacancy_department: 'Engineering', status: 'shortlisted', overall_score: '90', applied_at: recentDate },
+              { id: 2, vacancy_id: 10, vacancy_title: 'Cloud Architect', vacancy_department: 'Engineering', status: 'applied', overall_score: '70', applied_at: recentDate },
+              { id: 3, vacancy_id: 10, vacancy_title: 'Cloud Architect', vacancy_department: 'Engineering', status: 'rejected', overall_score: '50', applied_at: oldDate },
+            ],
+          };
+        }
+        return { rows: [] };
+      });
+
+      const result = await getApplicantAnalytics();
+
+      expect(result.tableData).toHaveLength(1);
+      expect(result.tableData[0]).toEqual({
+        id: 'V-10',
+        position: 'Cloud Architect',
+        department: 'Engineering',
+        total: 3,
+        newApplicants: 2,
+        shortlisted: 1,
+        rejected: 1,
+        pending: 1,
+        avgScore: 70,
+      });
+      expect(result.totals).toEqual({
+        total: 3,
+        newApplicants: 2,
+        shortlisted: 1,
+        rejected: 1,
+        pending: 1,
+        avgScore: 70,
+      });
+    });
   });
 
   // =========================================================================
@@ -439,6 +485,74 @@ describe('analyticsModel Unit Tests', () => {
       expect(result.stats[3].change).toBe('All confirmed');
       expect(result.stageRecords).toEqual([]);
       expect(result.funnelStages[6].count).toBe(1);
+    });
+
+    test('builds live shortlisting candidates and dynamic hiring funnel from applications rows', async () => {
+      db.query.mockImplementation(async (sql) => {
+        if (String(sql).includes('FROM applications')) {
+          return {
+            rows: [
+              {
+                id: 7,
+                candidate_name: 'Maya Silva',
+                vacancy_title: 'Cloud Architect',
+                status: 'shortlisted',
+                overall_score: '88',
+                skills_score: '90',
+                experience_score: '80',
+                education_score: '85',
+                projects_score: '78',
+              },
+              {
+                id: 8,
+                candidate_name: 'Kavin Perera',
+                vacancy_title: 'Cloud Architect',
+                status: 'applied',
+                overall_score: '62',
+                skills_score: '60',
+                experience_score: '65',
+                education_score: '70',
+                projects_score: '55',
+              },
+            ],
+          };
+        }
+        return {
+          rows: [
+            {
+              id: 101,
+              job_position: 'Cloud Architect',
+              round: 'Technical Interview',
+              interview_date: null,
+              start_time: '10:00 AM',
+              end_time: '11:00 AM',
+              interview_type: 'Online',
+              slot_status: 'SCHEDULED',
+              candidate_name: 'Maya Silva',
+              recommendation: null,
+            },
+          ],
+        };
+      });
+
+      const shortlisting = await getShortlistingAnalytics();
+      expect(shortlisting.candidates).toHaveLength(1);
+      expect(shortlisting.candidates[0]).toMatchObject({
+        id: 'APP-007',
+        name: 'Maya Silva',
+        role: 'Cloud Architect',
+        score: 88,
+        expMatch: 'Matched',
+        status: 'ALLOCATED',
+        criteriaMet: '5/5 Criteria',
+      });
+      expect(shortlisting.stats[1]).toEqual({ label: 'Shortlist Rate', value: '50%' });
+
+      const progress = await getRecruitmentProgress();
+      expect(progress.funnelStages[0]).toMatchObject({ stage: 'Applied', count: 2, pct: 100 });
+      expect(progress.funnelStages[1]).toMatchObject({ stage: 'CV Screened', count: 2, pct: 100 });
+      expect(progress.funnelStages[2]).toMatchObject({ stage: 'Shortlisted', count: 1, pct: 50 });
+      expect(progress.funnelStages[4]).toMatchObject({ stage: 'Interview Allocated', count: 1, pct: 50 });
     });
   });
 

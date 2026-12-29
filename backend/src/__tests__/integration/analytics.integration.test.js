@@ -333,5 +333,70 @@ describe('Recruiter Analytics API & Database Integration Tests', () => {
         expect(res.body.funnel).toHaveLength(7);
       });
     });
+
+    test('serves live applications aggregations across applicants, shortlisting, and progress APIs', async () => {
+      const recentDate = new Date().toISOString();
+      db.query.mockImplementation(async (sql) => {
+        if (String(sql).includes('FROM vacancies')) {
+          return {
+            rows: [{ id: 12, title: 'Data Engineer', department: 'Data', status: 'active' }],
+          };
+        }
+        if (String(sql).includes('FROM applications')) {
+          return {
+            rows: [
+              {
+                id: 11,
+                vacancy_id: 12,
+                vacancy_title: 'Data Engineer',
+                vacancy_department: 'Data',
+                candidate_name: 'Nethmi Perera',
+                status: 'shortlisted',
+                overall_score: '86',
+                skills_score: '85',
+                experience_score: '80',
+                education_score: '82',
+                projects_score: '75',
+                applied_at: recentDate,
+              },
+              {
+                id: 12,
+                vacancy_id: 12,
+                vacancy_title: 'Data Engineer',
+                vacancy_department: 'Data',
+                candidate_name: 'Kasun Silva',
+                status: 'applied',
+                overall_score: '60',
+                skills_score: '60',
+                experience_score: '55',
+                education_score: '65',
+                projects_score: '58',
+                applied_at: recentDate,
+              },
+            ],
+          };
+        }
+        return { rows: [] };
+      });
+
+      const [applicantsRes, shortlistingRes, progressRes] = await Promise.all([
+        request(app).get('/api/analytics/applicants'),
+        request(app).get('/api/analytics/shortlisting'),
+        request(app).get('/api/analytics/progress'),
+      ]);
+
+      expect(applicantsRes.status).toBe(200);
+      expect(applicantsRes.body.totals).toMatchObject({ total: 2, newApplicants: 2, shortlisted: 1, pending: 1, avgScore: 73 });
+      expect(applicantsRes.body.tableData[0]).toMatchObject({ id: 'V-12', position: 'Data Engineer', total: 2 });
+
+      expect(shortlistingRes.status).toBe(200);
+      expect(shortlistingRes.body.candidates).toHaveLength(1);
+      expect(shortlistingRes.body.candidates[0]).toMatchObject({ name: 'Nethmi Perera', role: 'Data Engineer', score: 86 });
+      expect(shortlistingRes.body.stats[1]).toEqual({ label: 'Shortlist Rate', value: '50%' });
+
+      expect(progressRes.status).toBe(200);
+      expect(progressRes.body.funnelStages[0]).toMatchObject({ stage: 'Applied', count: 2, pct: 100 });
+      expect(progressRes.body.funnelStages[2]).toMatchObject({ stage: 'Shortlisted', count: 1, pct: 50 });
+    });
   });
 });
