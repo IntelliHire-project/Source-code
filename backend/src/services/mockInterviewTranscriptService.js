@@ -65,8 +65,12 @@ const normalizeTranscriptText = (rawText = '', { removeFillers = false } = {}) =
     .replace(/\s+([,.;!?])/g, '$1')
     // Collapse repeated punctuation like ",," or ".." (keep ellipsis "...")
     .replace(/([,;!?])\1+/g, '$1')
-    // Ensure a space after sentence-ending punctuation when followed by a letter
-    .replace(/([.!?])([A-Za-z])/g, '$1 $2')
+    // Ensure a space after sentence-ending punctuation without splitting dotted identifiers like Node.js
+    .replace(/([!?])([A-Za-z])/g, '$1 $2')
+    .replace(
+      /\.(?!(?:js|ts|jsx|tsx|py|go|rb|css|html|json|sql|io|ai|com|org|net|dev)\b)([A-Za-z])/gi,
+      '. $1'
+    )
     .trim();
 
   if (!text) return '';
