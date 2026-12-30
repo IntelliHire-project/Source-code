@@ -1221,15 +1221,15 @@ export default function MockInterviewSession() {
     setSpeechTranscriptNote('Transcribing spoken audio with Speech-to-Text API...');
 
     try {
-      const targetQuestion = questions[targetIndex] || null;
+      const targetQuestion = questionsListRef.current[targetIndex] || null;
       const res = await transcribeMockInterviewAudio({
         audioBlob: audioEntry.blob,
-        sessionId,
+        sessionId: sessionIdRef.current || sessionId,
         questionIndex: targetIndex,
         mimeType: audioEntry.mimeType,
         language: 'en',
         questionText: targetQuestion?.description || targetQuestion?.question || '',
-        roleTitle: selectedRole?.title || '',
+        roleTitle: roleTitle || '',
       });
 
       const transcript = String(res?.transcript || '').trim();
@@ -1240,9 +1240,29 @@ export default function MockInterviewSession() {
         if (currentIndexRef.current === targetIndex) {
           handleResponseChange(combined);
         } else {
-          const nextResponses = { ...responsesRef.current, [targetIndex]: combined };
+          const sanitized = sanitizeTextResponse(combined);
+          const key = String(targetIndex);
+          const updatedRecord = updateQuestionResponseRecord(responseRecordsRef.current[key], {
+            questionIndex: targetIndex,
+            question: targetQuestion,
+            answerText: sanitized,
+            captureAction: 'draft',
+            timeSpentSeconds: questionTimersRef.current[key] || 0,
+            inputMode: interviewMode,
+          });
+          const nextResponses = { ...responsesRef.current, [key]: sanitized };
+          const nextRecords = { ...responseRecordsRef.current, [key]: updatedRecord };
           responsesRef.current = nextResponses;
+          responseRecordsRef.current = nextRecords;
           setResponses(nextResponses);
+          setResponseRecords(nextRecords);
+          syncLocalDraft(nextResponses, nextRecords, currentIndexRef.current);
+          captureResponseForQuestion({
+            questionIndex: targetIndex,
+            answerText: sanitized,
+            captureAction: 'draft',
+            advanceToNext: false,
+          });
         }
         setSpeechTranscriptNote('Speech-to-Text transcription complete.');
       } else {
