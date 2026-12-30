@@ -1,5 +1,8 @@
 import apiInstance from '../api/apiInstance';
-import { transcribeMockInterviewAudio } from '../api/mockInterviewApi';
+import {
+  transcribeMockInterviewAudio,
+  processMockInterviewTranscript,
+} from '../api/mockInterviewApi';
 
 jest.mock('../api/apiInstance', () => ({
   __esModule: true,
@@ -59,12 +62,73 @@ describe('transcribeMockInterviewAudio API unit tests', () => {
       audioBlob,
       sessionId: 'INT-555',
       questionIndex: 1,
+      durationMs: 4500,
+      removeFillers: true,
       saveToResponse: true,
     });
 
     const [url, formData] = apiInstance.post.mock.calls[0];
     expect(url).toBe('/mock-interviews/sessions/INT-555/responses/1/transcribe');
+    expect(formData.get('durationMs')).toBe('4500');
+    expect(formData.get('removeFillers')).toBe('true');
     expect(formData.get('saveToResponse')).toBe('true');
     expect(formData.get('audio').name).toBe('mock-interview-q1.wav');
+  });
+});
+
+describe('processMockInterviewTranscript API unit tests', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+  });
+
+  test('posts to standalone /mock-interviews/transcripts/process when sessionId is omitted', async () => {
+    apiInstance.post.mockResolvedValue({
+      data: {
+        working: true,
+        transcript: 'Cleaned transcript.',
+      },
+    });
+
+    const result = await processMockInterviewTranscript({
+      transcript: 'Um, cleaned transcript.',
+      removeFillers: true,
+      durationMs: 2500,
+    });
+
+    expect(apiInstance.post).toHaveBeenCalledWith('/mock-interviews/transcripts/process', {
+      transcript: 'Um, cleaned transcript.',
+      questionIndex: 0,
+      durationMs: 2500,
+      removeFillers: true,
+      saveToResponse: false,
+      questionText: undefined,
+      roleTitle: undefined,
+    });
+    expect(result.transcript).toBe('Cleaned transcript.');
+  });
+
+  test('posts to session-scoped process-transcript endpoint when sessionId and questionIndex are provided', async () => {
+    apiInstance.post.mockResolvedValue({
+      data: {
+        working: true,
+        transcript: 'Processed session answer.',
+      },
+    });
+
+    await processMockInterviewTranscript({
+      transcript: 'Processed session answer.',
+      sessionId: 'INT-888',
+      questionIndex: 3,
+      saveToResponse: true,
+    });
+
+    expect(apiInstance.post).toHaveBeenCalledWith(
+      '/mock-interviews/sessions/INT-888/responses/3/process-transcript',
+      expect.objectContaining({
+        transcript: 'Processed session answer.',
+        questionIndex: 3,
+        saveToResponse: true,
+      })
+    );
   });
 });
