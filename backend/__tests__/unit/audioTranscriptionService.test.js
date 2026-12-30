@@ -181,4 +181,58 @@ describe('audioTranscriptionService', () => {
       global.fetch = originalFetch;
     }
   });
+
+  test('validateAudioForTranscription rejects buffers exceeding MAX_TRANSCRIPTION_AUDIO_BYTES', () => {
+    const oversized = createFakeWebmBuffer(64);
+    expect(() =>
+      validateAudioForTranscription({
+        buffer: oversized,
+        mimeType: 'audio/webm',
+        maxBytes: 32,
+      })
+    ).toThrow('Audio file exceeds the maximum allowed transcription size');
+  });
+
+  test('transcribeAudioUrl throws 404 on HTTP 404 and 502 on HTTP 500', async () => {
+    const originalFetch = global.fetch;
+    try {
+      global.fetch = jest.fn().mockResolvedValue({ ok: false, status: 404 });
+      await expect(
+        transcribeAudioUrl({ url: 'https://res.cloudinary.com/demo/missing.webm' })
+      ).rejects.toMatchObject({ statusCode: 404 });
+
+      global.fetch = jest.fn().mockResolvedValue({ ok: false, status: 500 });
+      await expect(
+        transcribeAudioUrl({ url: 'https://res.cloudinary.com/demo/error.webm' })
+      ).rejects.toMatchObject({ statusCode: 502 });
+    } finally {
+      global.fetch = originalFetch;
+    }
+  });
+
+  test('transcribeStoredInterviewAudio handles local storage provider', async () => {
+    const fileName = `test-local-stt-${Date.now()}.webm`;
+    const localPath = path.join(LOCAL_AUDIO_UPLOAD_DIR, fileName);
+    await fs.promises.mkdir(LOCAL_AUDIO_UPLOAD_DIR, { recursive: true });
+    await fs.promises.writeFile(localPath, createFakeWebmBuffer());
+
+    transcribeAudioWithGemini.mockResolvedValue({
+      transcript: 'Stored local audio transcribed.',
+    });
+
+    try {
+      const result = await transcribeStoredInterviewAudio({
+        audioMeta: {
+          storageProvider: 'local',
+          publicId: fileName,
+          mimeType: 'audio/webm',
+          durationMs: 2000,
+        },
+      });
+      expect(result.transcript).toBe('Stored local audio transcribed.');
+      expect(result.wordCount).toBe(4);
+    } finally {
+      await fs.promises.unlink(localPath).catch(() => {});
+    }
+  });
 });

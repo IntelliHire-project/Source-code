@@ -422,6 +422,8 @@ export const transcribeMockInterviewAudio = async ({
   questionIndex,
   mimeType,
   language = 'en',
+  durationMs,
+  removeFillers = false,
   saveToResponse = false,
   questionText,
   roleTitle,
@@ -446,6 +448,12 @@ export const transcribeMockInterviewAudio = async ({
   if (language) {
     formData.append('language', String(language));
   }
+  if (durationMs !== undefined && durationMs !== null) {
+    formData.append('durationMs', String(durationMs));
+  }
+  if (removeFillers) {
+    formData.append('removeFillers', 'true');
+  }
   if (saveToResponse) {
     formData.append('saveToResponse', 'true');
   }
@@ -461,6 +469,47 @@ export const transcribeMockInterviewAudio = async ({
     : '/mock-interviews/speech-to-text';
 
   const response = await apiInstance.post(endpoint, formData);
+  return response.data;
+};
+
+/**
+ * Processes and normalizes a candidate transcript (cleaning, filler removal, pacing & clarity metrics).
+ * @param {object} payload
+ * @param {string} payload.transcript
+ * @param {string|number} [payload.sessionId]
+ * @param {number} [payload.questionIndex]
+ * @param {number|null} [payload.durationMs]
+ * @param {boolean} [payload.removeFillers=false]
+ * @param {boolean} [payload.saveToResponse=false]
+ * @param {string} [payload.questionText]
+ * @param {string} [payload.roleTitle]
+ * @returns {Promise<object>}
+ */
+export const processMockInterviewTranscript = async ({
+  transcript,
+  sessionId,
+  questionIndex,
+  durationMs = null,
+  removeFillers = false,
+  saveToResponse = false,
+  questionText,
+  roleTitle,
+} = {}) => {
+  const idx = Number.isInteger(Number(questionIndex)) ? Number(questionIndex) : 0;
+  const endpoint =
+    sessionId && Number.isInteger(Number(questionIndex))
+      ? `/mock-interviews/sessions/${encodeURIComponent(sessionId)}/responses/${encodeURIComponent(idx)}/process-transcript`
+      : '/mock-interviews/transcripts/process';
+
+  const response = await apiInstance.post(endpoint, {
+    transcript,
+    questionIndex: idx,
+    durationMs,
+    removeFillers,
+    saveToResponse,
+    questionText,
+    roleTitle,
+  });
   return response.data;
 };
 

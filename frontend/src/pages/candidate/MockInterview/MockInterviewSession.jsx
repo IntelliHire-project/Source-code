@@ -33,6 +33,7 @@ import {
   saveMockInterviewResponses,
   clearMockInterviewResponse,
   transcribeMockInterviewAudio,
+  processMockInterviewTranscript,
   syncMockInterviewSessionTimer,
   submitMockInterviewSessionTurn,
   requestMockInterviewSessionHint,
@@ -269,6 +270,8 @@ export default function MockInterviewSession() {
   const [isBotSpeaking, setIsBotSpeaking] = useState(false);
   const [speechTranscriptNote, setSpeechTranscriptNote] = useState(null);
   const [isTranscribing, setIsTranscribing] = useState(false);
+  const [isProcessingTranscript, setIsProcessingTranscript] = useState(false);
+  const [transcriptAnalysisByQuestion, setTranscriptAnalysisByQuestion] = useState({});
   const preRecordingTextRef = useRef('');
 
   const {
@@ -1221,16 +1224,28 @@ export default function MockInterviewSession() {
     setSpeechTranscriptNote('Transcribing spoken audio with Speech-to-Text API...');
 
     try {
-      const targetQuestion = questions[targetIndex] || null;
+      const targetQuestion = questionsListRef.current[targetIndex] || null;
       const res = await transcribeMockInterviewAudio({
         audioBlob: audioEntry.blob,
-        sessionId,
+        sessionId: sessionIdRef.current || sessionId,
         questionIndex: targetIndex,
         mimeType: audioEntry.mimeType,
         language: 'en',
+        durationMs: audioEntry.durationMs ?? null,
         questionText: targetQuestion?.description || targetQuestion?.question || '',
-        roleTitle: selectedRole?.title || '',
+        roleTitle: roleTitle || '',
       });
+
+      if (res?.transcriptAnalysis) {
+        setTranscriptAnalysisByQuestion((prev) => ({
+          ...prev,
+          [String(targetIndex)]: {
+            ...res.transcriptAnalysis,
+            wordCount: res.wordCount,
+            estimatedWpm: res.estimatedWpm,
+          },
+        }));
+      }
 
       const transcript = String(res?.transcript || '').trim();
       if (transcript) {
@@ -1240,9 +1255,29 @@ export default function MockInterviewSession() {
         if (currentIndexRef.current === targetIndex) {
           handleResponseChange(combined);
         } else {
-          const nextResponses = { ...responsesRef.current, [targetIndex]: combined };
+          const sanitized = sanitizeTextResponse(combined);
+          const key = String(targetIndex);
+          const updatedRecord = updateQuestionResponseRecord(responseRecordsRef.current[key], {
+            questionIndex: targetIndex,
+            question: targetQuestion,
+            answerText: sanitized,
+            captureAction: 'draft',
+            timeSpentSeconds: questionTimersRef.current[key] || 0,
+            inputMode: interviewMode,
+          });
+          const nextResponses = { ...responsesRef.current, [key]: sanitized };
+          const nextRecords = { ...responseRecordsRef.current, [key]: updatedRecord };
           responsesRef.current = nextResponses;
+          responseRecordsRef.current = nextRecords;
           setResponses(nextResponses);
+          setResponseRecords(nextRecords);
+          syncLocalDraft(nextResponses, nextRecords, currentIndexRef.current);
+          captureResponseForQuestion({
+            questionIndex: targetIndex,
+            answerText: sanitized,
+            captureAction: 'draft',
+            advanceToNext: false,
+          });
         }
         setSpeechTranscriptNote('Speech-to-Text transcription complete.');
       } else {
@@ -1260,6 +1295,54 @@ export default function MockInterviewSession() {
       return null;
     } finally {
       setIsTranscribing(false);
+    }
+  };
+
+  const handleProcessCurrentTranscript = async ({ removeFillers = false } = {}) => {
+    const targetIndex = currentIndexRef.current;
+    const rawText = String(responsesRef.current[targetIndex] || '').trim();
+    if (!rawText || isProcessingTranscript) return;
+
+    setIsProcessingTranscript(true);
+    setSpeechTranscriptNote(
+      removeFillers ? 'Cleaning filler words and formatting transcript...' : 'Processing transcript...'
+    );
+
+    try {
+      const targetQuestion = questionsListRef.current[targetIndex] || null;
+      const recordedEntry = recordingsByQuestion[String(targetIndex)] || null;
+      const res = await processMockInterviewTranscript({
+        transcript: rawText,
+        sessionId: sessionIdRef.current || sessionId,
+        questionIndex: targetIndex,
+        durationMs: recordedEntry?.durationMs ?? null,
+        removeFillers,
+        questionText: targetQuestion?.description || targetQuestion?.question || '',
+        roleTitle: roleTitle || '',
+      });
+
+      if (res?.transcript) {
+        handleResponseChange(res.transcript);
+      }
+      if (res?.transcriptAnalysis) {
+        setTranscriptAnalysisByQuestion((prev) => ({
+          ...prev,
+          [String(targetIndex)]: {
+            ...res.transcriptAnalysis,
+            wordCount: res.wordCount,
+            estimatedWpm: res.estimatedWpm,
+          },
+        }));
+      }
+      setSpeechTranscriptNote(
+        removeFillers ? 'Transcript cleaned and processed.' : 'Transcript analysis updated.'
+      );
+    } catch (err) {
+      setSpeechTranscriptNote(
+        err.response?.data?.message || 'Could not process transcript right now.'
+      );
+    } finally {
+      setIsProcessingTranscript(false);
     }
   };
 
@@ -2279,6 +2362,50 @@ export default function MockInterviewSession() {
                     rows={4}
                   />
                 </div>
+
+                {String(responses[currentIndex] || '').trim() && !isRecordingActive && (
+                  <div className="transcript-processing-bar">
+                    <div className="transcript-processing-actions">
+                      <button
+                        type="button"
+                        className="process-transcript-btn"
+                        onClick={() => handleProcessCurrentTranscript({ removeFillers: true })}
+                        disabled={isProcessingTranscript || isTranscribing}
+                        title="Clean filler words, normalize punctuation, and analyze transcript"
+                      >
+                        <Sparkles size={14} />
+                        <span>
+                          {isProcessingTranscript ? 'Processing...' : 'Clean & Process Transcript'}
+                        </span>
+                      </button>
+                    </div>
+                    {transcriptAnalysisByQuestion[String(currentIndex)] && (
+                      <div className="transcript-analysis-metrics">
+                        <span className="transcript-metric-pill">
+                          {transcriptAnalysisByQuestion[String(currentIndex)].wordCount ?? 0} words
+                        </span>
+                        {transcriptAnalysisByQuestion[String(currentIndex)].estimatedWpm ? (
+                          <span className="transcript-metric-pill">
+                            {transcriptAnalysisByQuestion[String(currentIndex)].estimatedWpm} WPM (
+                            {transcriptAnalysisByQuestion[String(currentIndex)].paceLabel})
+                          </span>
+                        ) : null}
+                        <span className="transcript-metric-pill">
+                          {transcriptAnalysisByQuestion[String(currentIndex)].fillerCount ?? 0}{' '}
+                          fillers
+                        </span>
+                        <span className="transcript-metric-pill clarity">
+                          Clarity: {transcriptAnalysisByQuestion[String(currentIndex)].clarityScore ?? 0}%
+                        </span>
+                      </div>
+                    )}
+                    {transcriptAnalysisByQuestion[String(currentIndex)]?.warnings?.length > 0 && (
+                      <p className="transcript-analysis-warning">
+                        {transcriptAnalysisByQuestion[String(currentIndex)].warnings[0]}
+                      </p>
+                    )}
+                  </div>
+                )}
               </div>
             </div>
           )}

@@ -25,6 +25,7 @@ const transcribeInterviewAudio = async ({
   questionText = '',
   roleTitle = '',
   durationMs = null,
+  removeFillers = false,
 } = {}) =>
   transcribeAudioBuffer({
     buffer,
@@ -33,6 +34,7 @@ const transcribeInterviewAudio = async ({
     questionText,
     roleTitle,
     durationMs,
+    removeFillers,
   });
 
 module.exports = {

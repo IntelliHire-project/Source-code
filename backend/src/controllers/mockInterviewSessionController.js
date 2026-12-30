@@ -28,6 +28,7 @@ const {
   transcribeInterviewAudio,
   transcribeStoredInterviewAudio,
 } = require('../services/mockInterviewSpeechToTextService');
+const { processTranscript } = require('../services/mockInterviewTranscriptService');
 const {
   findJobDescriptionById,
   findLatestJobDescription,
@@ -1427,6 +1428,9 @@ const transcribeAudioHandler = async (req, res) => {
       }
     }
 
+    const removeFillers =
+      req.body?.removeFillers === true || req.body?.removeFillers === 'true';
+
     let transcription;
     if (req.file && req.file.buffer) {
       transcription = await transcribeInterviewAudio({
@@ -1436,6 +1440,7 @@ const transcribeAudioHandler = async (req, res) => {
         questionText,
         roleTitle,
         durationMs: req.body?.durationMs ?? null,
+        removeFillers,
       });
     } else if (session && hasQuestionIndex) {
       const storedAudioMeta = session.responseRecords?.[String(targetQuestionIndex)]?.audio;
@@ -1480,11 +1485,15 @@ const transcribeAudioHandler = async (req, res) => {
 
     return successResponse(res, 'Audio transcribed successfully.', {
       transcript: transcription.transcript,
+      rawTranscript: transcription.rawTranscript ?? transcription.transcript,
       wordCount: transcription.wordCount,
       characterCount: transcription.characterCount,
+      estimatedWpm: transcription.estimatedWpm ?? null,
+      durationMs: transcription.durationMs ?? null,
       mimeType: transcription.mimeType,
       provider: transcription.provider,
       transcribedAt: transcription.transcribedAt,
+      transcriptAnalysis: transcription.transcriptAnalysis || null,
       ...(captureResult
         ? {
             session: captureResult.session,
@@ -1496,6 +1505,142 @@ const transcribeAudioHandler = async (req, res) => {
     });
   } catch (error) {
     return handleSessionError(res, error, 'Failed to transcribe interview audio');
+  }
+};
+
+/**
+ * Processes a candidate transcript (cleans formatting, optionally removes fillers,
+ * computes pacing/fluency metrics, keyword alignment, and clarity diagnostics).
+ * POST /api/mock-interviews/transcripts/process
+ * POST /api/mock-interviews/sessions/:id/responses/:questionIndex/process-transcript
+ */
+const processTranscriptHandler = async (req, res) => {
+  try {
+    const sessionIdParam = req.params?.id;
+    const rawQuestionIndex =
+      req.params?.questionIndex !== undefined
+        ? req.params.questionIndex
+        : req.body?.questionIndex;
+    const hasQuestionIndex =
+      rawQuestionIndex !== undefined &&
+      rawQuestionIndex !== null &&
+      String(rawQuestionIndex).trim() !== '';
+    const targetQuestionIndex = hasQuestionIndex ? Number(rawQuestionIndex) : null;
+
+    let session = null;
+    let questionText = req.body?.questionText || '';
+    let roleTitle = req.body?.roleTitle || '';
+    let keywords = Array.isArray(req.body?.keywords) ? req.body.keywords : [];
+    let rawText =
+      req.body?.transcript !== undefined
+        ? req.body.transcript
+        : req.body?.text !== undefined
+          ? req.body.text
+          : req.body?.answerText;
+    let durationMs = req.body?.durationMs ?? null;
+
+    if (sessionIdParam) {
+      session = await findInterviewSessionById(sessionIdParam);
+      assertSessionAccess(session, req.user, 'update');
+
+      const totalQuestions = Array.isArray(session.questions) ? session.questions.length : 0;
+      if (hasQuestionIndex) {
+        if (
+          !Number.isInteger(targetQuestionIndex) ||
+          targetQuestionIndex < 0 ||
+          (totalQuestions > 0 && targetQuestionIndex >= totalQuestions)
+        ) {
+          return errorResponse(
+            res,
+            `Invalid questionIndex ${targetQuestionIndex}. Session has ${totalQuestions} questions.`,
+            400
+          );
+        }
+        const targetQuestion = session.questions?.[targetQuestionIndex];
+        if (!questionText && targetQuestion) {
+          questionText = targetQuestion.description || targetQuestion.question || '';
+        }
+        const existingRecord = session.responseRecords?.[String(targetQuestionIndex)];
+        if (rawText === undefined || rawText === null) {
+          rawText =
+            existingRecord?.answerText ??
+            session.responses?.[String(targetQuestionIndex)] ??
+            '';
+        }
+        if (durationMs === null && existingRecord?.audio?.durationMs) {
+          durationMs = existingRecord.audio.durationMs;
+        }
+      }
+      if (!roleTitle && session.roleTitle) {
+        roleTitle = session.roleTitle;
+      }
+      if (keywords.length === 0 && Array.isArray(session.jdAnalysis?.technicalSkills)) {
+        keywords = session.jdAnalysis.technicalSkills;
+      }
+    }
+
+    const processed = processTranscript({
+      rawText: rawText || '',
+      durationMs,
+      questionText,
+      roleTitle,
+      keywords,
+      removeFillers: Boolean(req.body?.removeFillers),
+    });
+
+    let captureResult = null;
+    if (
+      session &&
+      hasQuestionIndex &&
+      req.body?.saveToResponse === true &&
+      processed.processedTranscript
+    ) {
+      captureResult = await captureSessionResponse(
+        session.id,
+        {
+          questionIndex: targetQuestionIndex,
+          answerText: processed.processedTranscript,
+          captureAction: req.body?.captureAction || 'draft',
+          inputMode: 'voice',
+          timeSpentSeconds: req.body?.timeSpentSeconds,
+          durationSeconds: req.body?.durationSeconds,
+        },
+        req.user
+      );
+    }
+
+    return successResponse(res, 'Transcript processed successfully.', {
+      transcript: processed.processedTranscript,
+      rawTranscript: processed.rawTranscript,
+      wordCount: processed.wordCount,
+      characterCount: processed.characterCount,
+      estimatedWpm: processed.estimatedWpm,
+      durationMs: processed.durationMs,
+      transcriptAnalysis: {
+        sentenceCount: processed.sentenceCount,
+        averageWordsPerSentence: processed.averageWordsPerSentence,
+        paceLabel: processed.paceLabel,
+        fillerCount: processed.fillerCount,
+        fillerRatePercent: processed.fillerRatePercent,
+        topFillers: processed.topFillers,
+        matchedKeywords: processed.matchedKeywords,
+        keywordMatchCount: processed.keywordMatchCount,
+        clarityScore: processed.clarityScore,
+        meetsMinLength: processed.meetsMinLength,
+        warnings: processed.warnings,
+        processedAt: processed.processedAt,
+      },
+      ...(captureResult
+        ? {
+            session: captureResult.session,
+            capturedRecord: captureResult.capturedRecord,
+            responseSummary:
+              captureResult.responseSummary || captureResult.session?.responseSummary || null,
+          }
+        : {}),
+    });
+  } catch (error) {
+    return handleSessionError(res, error, 'Failed to process interview transcript');
   }
 };
 
@@ -1526,6 +1671,7 @@ module.exports = {
   getSessionAudioHandler,
   deleteSessionAudioHandler,
   transcribeAudioHandler,
+  processTranscriptHandler,
   getSessionTimerHandler,
   updateSessionTimerHandler,
   submitSessionTurnHandler,
