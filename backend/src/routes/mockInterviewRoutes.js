@@ -20,6 +20,7 @@ const {
   validateSessionTimer,
   validateLoadSessionJdQuestions,
   validateUploadAudio,
+  validateTranscribeAudio,
 } = require('../middlewares/mockInterviewValidation');
 const {
   createJobRoleHandler,
@@ -59,6 +60,7 @@ const {
   uploadSessionAudioHandler,
   getSessionAudioHandler,
   deleteSessionAudioHandler,
+  transcribeAudioHandler,
   getSessionTimerHandler,
   updateSessionTimerHandler,
   submitSessionTurnHandler,
@@ -147,6 +149,10 @@ router.put('/job-description/:id', optionalAuth, validateUserRoleAccess, validat
 router.patch('/job-description/:id', optionalAuth, validateUserRoleAccess, validateUpdateJobDescription, updateJobDescriptionHandler);
 router.delete('/job-description/:id', optionalAuth, validateUserRoleAccess, deleteJobDescriptionHandler);
 
+// 4a. Speech-to-Text endpoints (Must precede parameterized /:id routes)
+router.post('/speech-to-text', optionalAuth, uploadInterviewAudio, validateTranscribeAudio, transcribeAudioHandler);
+router.post('/transcribe', optionalAuth, uploadInterviewAudio, validateTranscribeAudio, transcribeAudioHandler);
+
 // 4b. Mock Interview Session API endpoints (Must precede parameterized /:id routes)
 router.post('/sessions/start', optionalAuth, validateUserRoleAccess, validateStartSession, startInterviewSessionHandler);
 router.post('/sessions', optionalAuth, validateUserRoleAccess, validateStartSession, startInterviewSessionHandler);
@@ -166,6 +172,8 @@ router.post('/sessions/:id/audio', optionalAuth, validateUserRoleAccess, uploadI
 router.post('/sessions/:id/responses/:questionIndex/audio', optionalAuth, validateUserRoleAccess, validateQuestionIndexParam, uploadInterviewAudio, validateUploadAudio, uploadSessionAudioHandler);
 router.get('/sessions/:id/responses/:questionIndex/audio', optionalAuth, validateUserRoleAccess, validateQuestionIndexParam, getSessionAudioHandler);
 router.delete('/sessions/:id/responses/:questionIndex/audio', optionalAuth, validateUserRoleAccess, validateQuestionIndexParam, deleteSessionAudioHandler);
+router.post('/sessions/:id/transcribe', optionalAuth, validateUserRoleAccess, uploadInterviewAudio, validateTranscribeAudio, transcribeAudioHandler);
+router.post('/sessions/:id/responses/:questionIndex/transcribe', optionalAuth, validateUserRoleAccess, validateQuestionIndexParam, uploadInterviewAudio, validateTranscribeAudio, transcribeAudioHandler);
 router.get('/sessions/:id/timer', optionalAuth, validateUserRoleAccess, getSessionTimerHandler);
 router.post('/sessions/:id/timer', optionalAuth, validateUserRoleAccess, validateSessionTimer, updateSessionTimerHandler);
 router.patch('/sessions/:id/timer', optionalAuth, validateUserRoleAccess, validateSessionTimer, updateSessionTimerHandler);

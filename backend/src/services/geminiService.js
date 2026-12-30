@@ -301,10 +301,75 @@ const runMockInterviewAgentPrompt = async ({
   return { text: rawText, parsed: null };
 };
 
+/**
+ * Transcribes spoken audio from a mock interview recording using Gemini multimodal audio input.
+ * @param {object} options
+ * @param {Buffer} options.buffer
+ * @param {string} options.mimeType
+ * @param {string} [options.language='en']
+ * @param {string} [options.questionText]
+ * @param {string} [options.roleTitle]
+ * @returns {Promise<{ transcript: string }>}
+ */
+const transcribeAudioWithGemini = async ({
+  buffer,
+  mimeType = 'audio/webm',
+  language = 'en',
+  questionText = '',
+  roleTitle = '',
+} = {}) => {
+  const client = getAIClient();
+
+  if (!client) {
+    const error = new Error('Speech-to-text is unavailable because the AI service is not configured.');
+    error.status = 503;
+    throw error;
+  }
+
+  if (!Buffer.isBuffer(buffer) || buffer.length === 0) {
+    const error = new Error('Audio buffer is required for transcription.');
+    error.status = 400;
+    throw error;
+  }
+
+  const contextHints = [
+    roleTitle ? `Interview role: ${String(roleTitle).slice(0, 120)}` : '',
+    questionText ? `Interview question: ${String(questionText).slice(0, 300)}` : '',
+  ]
+    .filter(Boolean)
+    .join('\n');
+
+  const promptText = [
+    `Transcribe the spoken candidate response in this audio verbatim (language: ${language || 'en'}).`,
+    'Output ONLY the plain text transcript of what was spoken.',
+    'Do not include speaker labels, timestamps, markdown formatting, or commentary.',
+    'If the audio contains no intelligible speech or only silence/noise, output an empty string.',
+    contextHints ? `\nDomain vocabulary context (do not transcribe this):\n${contextHints}` : '',
+  ]
+    .filter(Boolean)
+    .join('\n');
+
+  const response = await callWithModelFallback(client, {
+    contents: [
+      {
+        inlineData: {
+          mimeType,
+          data: buffer.toString('base64'),
+        },
+      },
+      { text: promptText },
+    ],
+  });
+
+  const transcript = (response?.text || '').trim();
+  return { transcript };
+};
+
 module.exports = {
   generateCVInsights,
   chatWithCVAssistant,
   analyzeMockInterviewJobDescription,
   generateMockInterviewQuestions,
   runMockInterviewAgentPrompt,
+  transcribeAudioWithGemini,
 };
