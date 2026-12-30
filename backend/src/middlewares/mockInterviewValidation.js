@@ -1213,6 +1213,39 @@ const validateTranscribeAudio = (req, res, next) => {
   return next();
 };
 
+/**
+ * Validates JSON body for transcript processing requests.
+ */
+const validateProcessTranscript = (req, res, next) => {
+  const { transcript, text, answerText, durationMs, removeFillers } = req.body || {};
+  const rawText = transcript !== undefined ? transcript : text !== undefined ? text : answerText;
+
+  if (rawText !== undefined && rawText !== null && typeof rawText !== 'string') {
+    return errorResponse(res, 'transcript must be a string.', 400);
+  }
+
+  if (typeof rawText === 'string' && rawText.length > 12000) {
+    return errorResponse(res, 'transcript must not exceed 12000 characters.', 400);
+  }
+
+  if (!req.params?.id && (rawText === undefined || rawText === null)) {
+    return errorResponse(res, 'transcript text is required.', 400);
+  }
+
+  if (durationMs !== undefined && durationMs !== null && durationMs !== '') {
+    const parsed = Number(durationMs);
+    if (!Number.isFinite(parsed) || parsed < 0) {
+      return errorResponse(res, 'durationMs must be a non-negative number.', 400);
+    }
+  }
+
+  if (removeFillers !== undefined && typeof removeFillers !== 'boolean') {
+    return errorResponse(res, 'removeFillers must be a boolean.', 400);
+  }
+
+  return next();
+};
+
 module.exports = {
   ALLOWED_CATEGORIES,
   validateCreateRole,
@@ -1234,5 +1267,6 @@ module.exports = {
   validateLoadSessionJdQuestions,
   validateUploadAudio,
   validateTranscribeAudio,
+  validateProcessTranscript,
 };
 

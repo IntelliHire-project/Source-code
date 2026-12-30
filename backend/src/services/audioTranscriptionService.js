@@ -7,6 +7,10 @@ const {
   resolveLocalAudioFilePath,
 } = require('./mockInterviewAudioService');
 const { sanitizeTextResponse, analyzeResponseText } = require('./mockInterviewResponseCaptureService');
+const {
+  normalizeTranscriptText,
+  processTranscript,
+} = require('./mockInterviewTranscriptService');
 
 const MAX_TRANSCRIPTION_AUDIO_BYTES = 25 * 1024 * 1024; // 25 MB
 
@@ -100,17 +104,12 @@ const validateAudioForTranscription = ({
 };
 
 /**
- * Cleans raw transcription output (removes stray markdown code fences and normalizes whitespace).
+ * Cleans raw transcription output (removes stray markdown code fences, speaker labels,
+ * timestamps, and normalizes whitespace).
  * @param {string} rawText
  * @returns {string}
  */
-const cleanTranscriptText = (rawText = '') => {
-  const stripped = String(rawText || '')
-    .replace(/```[a-z]*\s*/gi, '')
-    .replace(/```/g, '')
-    .trim();
-  return sanitizeTextResponse(stripped).trim();
-};
+const cleanTranscriptText = (rawText = '') => normalizeTranscriptText(rawText);
 
 /**
  * Computes transcript metrics including word count, character count, and speaking rate (WPM).
@@ -161,6 +160,7 @@ const transcribeAudioBuffer = async ({
   questionText = '',
   roleTitle = '',
   durationMs = null,
+  removeFillers = false,
 } = {}) => {
   const resolvedMimeType = resolveTranscriptionMimeType(mimeType, filename);
   validateAudioForTranscription({ buffer, mimeType: resolvedMimeType });
@@ -173,21 +173,41 @@ const transcribeAudioBuffer = async ({
     roleTitle,
   });
 
-  const transcript = cleanTranscriptText(rawTranscript);
-  const metrics = computeTranscriptMetrics(transcript, durationMs);
+  const processed = processTranscript({
+    rawText: rawTranscript,
+    durationMs,
+    questionText,
+    roleTitle,
+    removeFillers,
+  });
 
   return {
-    transcript,
-    wordCount: metrics.wordCount,
-    characterCount: metrics.characterCount,
-    isEmpty: metrics.isEmpty,
-    estimatedWpm: metrics.estimatedWpm,
-    durationMs: metrics.durationMs,
+    transcript: processed.processedTranscript,
+    rawTranscript: processed.rawTranscript,
+    wordCount: processed.wordCount,
+    characterCount: processed.characterCount,
+    isEmpty: processed.isEmpty,
+    estimatedWpm: processed.estimatedWpm,
+    durationMs: processed.durationMs,
     language: String(language || 'en').trim() || 'en',
     mimeType: resolvedMimeType,
     sizeBytes: buffer.length,
     provider: 'gemini-stt',
     transcribedAt: new Date().toISOString(),
+    transcriptAnalysis: {
+      sentenceCount: processed.sentenceCount,
+      averageWordsPerSentence: processed.averageWordsPerSentence,
+      paceLabel: processed.paceLabel,
+      fillerCount: processed.fillerCount,
+      fillerRatePercent: processed.fillerRatePercent,
+      topFillers: processed.topFillers,
+      matchedKeywords: processed.matchedKeywords,
+      keywordMatchCount: processed.keywordMatchCount,
+      clarityScore: processed.clarityScore,
+      meetsMinLength: processed.meetsMinLength,
+      warnings: processed.warnings,
+      processedAt: processed.processedAt,
+    },
   };
 };
 
