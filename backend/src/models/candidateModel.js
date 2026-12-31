@@ -170,15 +170,18 @@ const findCVById = async (cvId, candidateId) => {
  * @param {string} cvUrl
  * @param {string} cvPublicId
  * @param {string} [fileSize=null]
+ * @param {string|null} [rawText=null]
  * @returns {Promise<object|null>}
  */
-const updateCV = async (candidateId, cvId, cvName, cvUrl, cvPublicId = null, fileSize = null) => {
+const updateCV = async (candidateId, cvId, cvName, cvUrl, cvPublicId = null, fileSize = null, rawText = null) => {
+  // Replace the source and invalidate both caches in one database update.
   const result = await db.query(
     `UPDATE candidate_cvs
-     SET cv_name = $1, cv_url = $2, cv_public_id = $3, file_size = $4, created_at = NOW()
-     WHERE id = $5 AND candidate_id = $6
+     SET cv_name = $1, cv_url = $2, cv_public_id = $3, file_size = $4,
+         raw_text = $5, insights = NULL, skills_cache = NULL, created_at = NOW()
+     WHERE id = $6 AND candidate_id = $7
      RETURNING id, candidate_id, cv_name, cv_url, cv_public_id, is_active, file_size, created_at`,
-    [cvName, cvUrl, cvPublicId, fileSize, cvId, candidateId]
+    [cvName, cvUrl, cvPublicId, fileSize, rawText, cvId, candidateId]
   );
   return result.rows[0] || null;
 };
@@ -304,15 +307,40 @@ const updateCVInsights = async (cvId, candidateId, insights) => {
  * @param {number} cvId 
  * @param {number} candidateId 
  * @param {string} rawText 
+ * @param {string} expectedUrl - URL used to download the text
  * @returns {Promise<object|null>}
  */
-const updateCVRawText = async (cvId, candidateId, rawText) => {
+const updateCVRawText = async (cvId, candidateId, rawText, expectedUrl) => {
   const result = await db.query(
     `UPDATE candidate_cvs
-     SET raw_text = $1
-     WHERE id = $2 AND candidate_id = $3
+     SET skills_cache = CASE WHEN raw_text IS DISTINCT FROM $1 THEN NULL ELSE skills_cache END,
+         raw_text = $1
+     WHERE id = $2 AND candidate_id = $3 AND cv_url IS NOT DISTINCT FROM $4
      RETURNING id, candidate_id, cv_name, cv_url, cv_public_id, is_active, file_size, raw_text, insights, created_at`,
-    [rawText, cvId, candidateId]
+    [rawText, cvId, candidateId, expectedUrl]
+  );
+  return result.rows[0] || null;
+};
+
+// Check the cache against the same active CV snapshot used by the caller.
+const findActiveCVSkillsCache = async (cvId, candidateId, cvUrl, rawText) => {
+  const result = await db.query(
+    `SELECT skills_cache FROM candidate_cvs
+     WHERE id = $1 AND candidate_id = $2 AND is_active = true
+       AND cv_url IS NOT DISTINCT FROM $3 AND raw_text IS NOT DISTINCT FROM $4`,
+    [cvId, candidateId, cvUrl, rawText]
+  );
+  return result.rows[0] || null;
+};
+
+// Do not save an extraction if the active CV changed while NLP was running.
+const saveActiveCVSkillsCache = async (cvId, candidateId, cvUrl, rawText, cache) => {
+  const result = await db.query(
+    `UPDATE candidate_cvs SET skills_cache = $5
+     WHERE id = $1 AND candidate_id = $2 AND is_active = true
+       AND cv_url IS NOT DISTINCT FROM $3 AND raw_text IS NOT DISTINCT FROM $4
+     RETURNING id`,
+    [cvId, candidateId, cvUrl, rawText, JSON.stringify(cache)]
   );
   return result.rows[0] || null;
 };
@@ -329,4 +357,6 @@ module.exports = {
   updateCandidateProfileData,
   updateCVInsights,
   updateCVRawText,
+  findActiveCVSkillsCache,
+  saveActiveCVSkillsCache,
 };

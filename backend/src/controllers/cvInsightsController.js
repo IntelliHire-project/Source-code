@@ -6,6 +6,8 @@ const { generateCVInsights, chatWithCVAssistant } = require("../services/geminiS
 const { successResponse, errorResponse } = require("../utils/response");
 
 const CHAT_TIMEOUT_MS = 45_000;
+// Invalidate cached insights when their response format changes.
+const INSIGHTS_VERSION = 3;
 
 const getCVSourceHash = (cv, text) =>
   createHash("sha256").update(JSON.stringify([cv.cv_url || "", text])).digest("hex");
@@ -33,7 +35,7 @@ const getCVInsights = async (req, res, next) => {
 
     // Return cached insights if already generated and force re-analysis not requested
     const forceRefresh = req.query.refresh === "true";
-    if (cv.insights && cv.insights.insightsVersion === 2 && cv.raw_text &&
+    if (cv.insights && cv.insights.insightsVersion === INSIGHTS_VERSION && cv.raw_text &&
         cv.insights.sourceHash === getCVSourceHash(cv, cv.raw_text) && !forceRefresh) {
       return successResponse(res, "CV insights retrieved successfully.", {
         insights: cv.insights,
@@ -47,7 +49,10 @@ const getCVInsights = async (req, res, next) => {
     if (!cvText && cv.cv_url) {
       cvText = await extractTextFromUrl(cv.cv_url);
       if (cvText) {
-        await candidateModel.updateCVRawText(cv.id, candidate.id, cvText);
+        const updated = await candidateModel.updateCVRawText(cv.id, candidate.id, cvText, cv.cv_url);
+        if (!updated) {
+          throw Object.assign(new Error("CV changed while its text was being extracted. Please try again."), { status: 409 });
+        }
       }
     }
 
@@ -55,7 +60,7 @@ const getCVInsights = async (req, res, next) => {
     const input = await buildCVInsightsInput(cvText, candidate);
     const insights = {
       ...(await generateCVInsights(input)),
-      insightsVersion: 2,
+      insightsVersion: INSIGHTS_VERSION,
       sourceHash: getCVSourceHash(cv, cvText),
     };
 
@@ -118,8 +123,11 @@ const chatWithCV = async (req, res, next) => {
           cvText = await extractTextFromUrl(cv.cv_url, controller.signal);
           controller.signal.throwIfAborted();
           if (cvText) {
-            await candidateModel.updateCVRawText(cv.id, candidate.id, cvText);
+            const updated = await candidateModel.updateCVRawText(cv.id, candidate.id, cvText, cv.cv_url);
             controller.signal.throwIfAborted();
+            if (!updated) {
+              throw Object.assign(new Error("CV changed while its text was being extracted. Please try again."), { status: 409 });
+            }
           }
         }
 

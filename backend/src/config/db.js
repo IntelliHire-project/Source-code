@@ -198,6 +198,14 @@ const initializeDatabase = async () => {
         ) THEN
           ALTER TABLE candidate_cvs ADD COLUMN insights JSONB;
         END IF;
+
+        IF NOT EXISTS (
+          SELECT 1
+          FROM information_schema.columns
+          WHERE table_name = 'candidate_cvs' AND column_name = 'skills_cache'
+        ) THEN
+          ALTER TABLE candidate_cvs ADD COLUMN skills_cache JSONB;
+        END IF;
       END $$;
     `);
 

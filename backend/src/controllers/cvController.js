@@ -350,11 +350,12 @@ const replaceCandidateCV = async (req, res, next) => {
       req.file.originalname,
       uploadResult.secure_url,
       uploadResult.public_id,
-      fileSizeFormatted
+      fileSizeFormatted,
+      rawText
     );
-
-    await candidateModel.updateCVRawText(cvId, candidate.id, rawText);
-    await candidateModel.updateCVInsights(cvId, candidate.id, null);
+    if (!updatedCv) {
+      return errorResponse(res, "CV not found.", 404);
+    }
 
     if (oldCv.is_active) {
       await syncCandidateProfileFromCV(
