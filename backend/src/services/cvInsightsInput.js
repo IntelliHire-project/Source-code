@@ -28,7 +28,8 @@ const sanitizeValue = (value, identifiers) => {
   return value;
 };
 
-const buildCVInsightsInput = async (cvText, candidate, chat = null, signal) => {
+// Send readable CV text to the shared NLP extractor.
+const extractCVData = async (cvText, signal) => {
   if (typeof cvText !== "string" || cvText.trim().length < 20) {
     const error = new Error("Not enough readable CV text to generate insights.");
     error.status = 422;
@@ -51,6 +52,24 @@ const buildCVInsightsInput = async (cvText, candidate, chat = null, signal) => {
   if (!extracted || typeof extracted !== "object" || Array.isArray(extracted)) {
     throw new Error("CV extraction service returned an invalid response.");
   }
+  return extracted;
+};
+
+// Reject malformed skill results instead of treating them as an empty CV.
+const extractCVSkills = async (cvText, signal) => {
+  const extracted = await extractCVData(cvText, signal);
+  if (!Array.isArray(extracted.skills) ||
+      !extracted.skills.every((skill) => typeof skill === "string" && skill.trim())) {
+    const error = new Error("CV extraction service returned invalid skills.");
+    error.status = 502;
+    throw error;
+  }
+  return extracted.skills.map((skill) => skill.trim());
+};
+
+// Prepare structured and raw CV content with known contact details redacted.
+const buildCVInsightsInput = async (cvText, candidate, chat = null, signal) => {
+  const extracted = await extractCVData(cvText, signal);
   const identifiers = [
     candidate.name, candidate.email, candidate.phone, candidate.location,
     extracted.name, extracted.email, extracted.phone, extracted.location,
@@ -79,4 +98,4 @@ const buildCVInsightsInput = async (cvText, candidate, chat = null, signal) => {
   return input;
 };
 
-module.exports = { buildCVInsightsInput };
+module.exports = { buildCVInsightsInput, extractCVSkills };
