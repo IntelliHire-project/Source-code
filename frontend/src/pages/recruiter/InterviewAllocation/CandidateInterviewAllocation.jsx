@@ -54,6 +54,7 @@ import {
 import {
   fetchInterviewSlots,
   fetchAllocations,
+  fetchShortlistedCandidates,
   allocateCandidate,
   deleteAllocation,
   resetAllocations,
@@ -662,6 +663,36 @@ export const mergeWithInitialAllocations = (incomingList) => {
         .catch((err) => {
           console.warn('Backend fetchInterviewSlots fallback:', err.message);
         });
+
+      fetchShortlistedCandidates()
+        .then((res) => {
+          if (res && Array.isArray(res.candidates) && res.candidates.length > 0) {
+            setCandidates((prev) => {
+              const merged = [...prev];
+              res.candidates.forEach((cand) => {
+                const candName = String(cand.name || '').trim().toLowerCase();
+                const exists = merged.some(
+                  (c) =>
+                    String(c.id) === String(cand.id) ||
+                    (candName && String(c.name || '').trim().toLowerCase() === candName)
+                );
+                if (!exists) {
+                  merged.push({
+                    id: cand.id,
+                    name: cand.name,
+                    email: cand.email || '',
+                    score: cand.score || 0,
+                    status: cand.status || 'SHORTLISTED',
+                    jobPosition: cand.jobPosition || 'Senior Software Engineer',
+                    avatar: '',
+                  });
+                }
+              });
+              return merged;
+            });
+          }
+        })
+        .catch(() => {});
     }, []);
 
     // Live listener to sync custom slots from other components / tabs

@@ -210,3 +210,23 @@ export const directRescheduleInterviewApi = async (payload) => {
   return response.data;
 };
 
+/**
+ * Fetch live shortlisted candidates from applications table for interview allocation
+ * @param {object} [params] - { position }
+ * @returns {Promise<object>}
+ */
+export const fetchShortlistedCandidates = async (params = {}) => {
+  const response = await apiInstance.get('/interviews/shortlisted-candidates', { params });
+  return response.data;
+};
+
+/**
+ * Fetch scheduled interviews for the authenticated candidate (or ?email= lookup)
+ * @param {object} [params] - { email }
+ * @returns {Promise<object>}
+ */
+export const fetchMyInterviews = async (params = {}) => {
+  const response = await apiInstance.get('/interviews/my-interviews', { params });
+  return response.data;
+};
+
