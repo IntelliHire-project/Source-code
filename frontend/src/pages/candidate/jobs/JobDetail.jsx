@@ -6,6 +6,7 @@ import { getPublishedVacancyById } from '../../../api/vacancyApi';
 import { submitApplication } from '../../../api/applicationApi';
 import { getCandidateCVs, uploadCandidateCV } from '../../../api/authApi';
 import { formatJobDate, formatJobLabel } from './jobFormatting';
+import TargetSkills from './TargetSkills';
 import './jobs.css';
 
 function JobDetail() {
@@ -246,18 +247,7 @@ function JobDetail() {
                 ))}
               </div>
             </div>
-            {job.skills?.length > 0 && (
-              <div className="job-detail__card">
-                <h3 className="job-detail__card-title">TARGET SKILLS</h3>
-                <div className="job-detail__skill-tags">
-                  {/* Older vacancies use strings; newer scoring criteria may use skill objects. */}
-                  {job.skills.map((skill) => {
-                    const name = typeof skill === 'string' ? skill : skill?.name || skill?.skill || skill?.skill_name;
-                    return name && <span key={name} className="job-detail__skill-tag">{name}</span>;
-                  })}
-                </div>
-              </div>
-            )}
+            <TargetSkills job={job} />
           </aside>
         </div>
       )}

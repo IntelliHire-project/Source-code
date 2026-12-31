@@ -15,95 +15,6 @@
   overflow: visible;
 }
 
-.cv-insights__job-link {
-  color: var(--accent);
-  align-self: flex-start;
-  margin-bottom: 16px;
-  font-size: 0.8rem;
-}
-
-.job-comparison {
-  margin-top: 24px;
-  padding: 22px;
-  background: var(--primary);
-  border: 1px solid var(--border-dark);
-  border-radius: var(--radius-lg);
-}
-
-.job-comparison h2,
-.job-comparison h3 {
-  margin: 0 0 10px;
-  font-size: 1rem;
-}
-
-.job-comparison p {
-  color: var(--text-muted);
-  font-size: 0.82rem;
-  line-height: 1.5;
-}
-
-.job-comparison__controls {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 12px;
-}
-
-.job-comparison__controls label {
-  display: flex;
-  width: 100%;
-  flex-direction: column;
-  gap: 6px;
-  font-size: 0.8rem;
-}
-
-.job-comparison textarea {
-  width: 100%;
-  padding: 10px;
-  border: 1px solid var(--border-dark);
-  border-radius: var(--radius-sm);
-  background: var(--primary-light);
-  color: var(--text-on-dark);
-  resize: vertical;
-  font: inherit;
-}
-
-.job-comparison button {
-  padding: 10px 14px;
-  border: 1px solid var(--accent);
-  border-radius: var(--radius-sm);
-  background: transparent;
-  color: var(--accent);
-  cursor: pointer;
-}
-
-.job-comparison button:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
-}
-
-.job-comparison__result {
-  margin-top: 24px;
-}
-
-.job-comparison__table-wrap {
-  overflow-x: auto;
-}
-
-.job-comparison table {
-  width: 100%;
-  border-collapse: collapse;
-  text-align: left;
-  font-size: 0.82rem;
-}
-
-.job-comparison th,
-.job-comparison td {
-  padding: 10px;
-  border-bottom: 1px solid var(--border-dark);
-  vertical-align: top;
-}
-
 .cv-insights__privacy {
   display: flex;
   align-items: baseline;
@@ -503,7 +414,8 @@
   height: clamp(400px, calc(100vh - 230px), 650px);
   min-height: 0;
   display: grid;
-  grid-template-columns: 1fr 360px;
+  /* Give the assistant 60% of the available column space. */
+  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
   gap: 24px;
   align-items: stretch;
   margin-bottom: 0;
@@ -519,6 +431,7 @@
   display: flex;
   flex-direction: column;
   min-height: 0;
+  min-width: 0;
 }
 
 .cv-insights__analysis-body {
@@ -632,11 +545,6 @@
   margin-top: 1px;
 }
 
-.insight-item__icon--strength {
-  background: rgba(34, 197, 94, 0.12);
-  color: var(--accent-success);
-}
-
 .insight-item__icon--weakness {
   background: rgba(230, 57, 70, 0.12);
   color: var(--crisis);
@@ -657,64 +565,12 @@
   min-width: 0;
 }
 
-/* ── Keyword Gaps ── */
-
-.insight-keywords {
-  padding: 18px 22px;
-}
-
-.insight-keywords__group {
-  margin-bottom: 18px;
-}
-
-.insight-keywords__group:last-child {
-  margin-bottom: 0;
-}
-
-.insight-keywords__label {
-  display: block;
-  margin-bottom: 10px;
-  font-size: 0.68rem;
-  font-weight: 800;
-  color: var(--text-on-dark);
-  text-transform: uppercase;
-  letter-spacing: 0.06em;
-}
-
-.insight-keywords__tags {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-
-.tag-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  padding: 5px 12px;
-  border-radius: var(--radius-full);
-  font-size: 0.72rem;
-  font-weight: 600;
-  white-space: nowrap;
-}
-
-.tag-pill--present {
-  background: rgba(240, 185, 11, 0.12);
-  border: 1px solid rgba(240, 185, 11, 0.3);
-  color: var(--accent);
-}
-
-.tag-pill--missing {
-  background: transparent;
-  border: 1px solid var(--border-dark);
-  color: var(--text-muted);
-}
-
 /* ── Chat Panel ── */
 
 .cv-insights__chat {
   display: flex;
   min-height: 0;
+  min-width: 0;
 }
 
 .chat-panel {
@@ -789,6 +645,7 @@
 
 .chat-panel__messages {
   flex: 1;
+  min-height: 0;
   overflow-y: auto;
   padding: 16px 18px;
   display: flex;
@@ -813,6 +670,7 @@
   display: flex;
   gap: 8px;
   max-width: 85%;
+  min-width: 0;
   animation: chat-fade-in 0.25s ease;
 }
 
@@ -857,6 +715,8 @@
   border-radius: var(--radius-md);
   font-size: 0.8rem;
   line-height: 1.5;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .chat-message--user .chat-message__bubble {
@@ -871,6 +731,9 @@
   border: 1px solid var(--border-dark);
   color: var(--text-on-dark-muted);
   border-top-left-radius: 2px;
+  /* Preserve paragraph breaks in assistant replies. */
+  white-space: pre-wrap;
+  line-height: 1.65;
 }
 
 /* ── Chips ── */
@@ -1038,7 +901,7 @@
   }
 
   .chat-panel {
-    height: 440px;
+    height: clamp(500px, 70vh, 640px);
     flex: none;
   }
 

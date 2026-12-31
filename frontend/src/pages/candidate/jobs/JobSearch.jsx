@@ -1,6 +1,6 @@
 import React, { useState, useContext, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Search, MapPin, Briefcase, GraduationCap, X, ArrowDown, Clock, ChevronRight, Sparkles, Copy } from 'lucide-react';
+import { Search, MapPin, Briefcase, GraduationCap, X, ArrowDown, Clock, ChevronRight, Sparkles } from 'lucide-react';
 import { CandidatePageContext } from '../CandidateDashboard/CandidateDashboard';
 import { fetchPublishedVacancies } from '../../../api/vacancyApi';
 import { formatJobDate } from './jobFormatting';
@@ -20,34 +20,10 @@ const MOCK_TOP_MATCHES = [
 ];
 
 function JobCard({ job, onViewDetails }) {
-  const [copyStatus, setCopyStatus] = useState('');
+  // Published vacancies can contain either skill names or weighted skill objects.
   const skills = (job.skills || [])
     .map((skill) => typeof skill === 'string' ? skill : skill?.name || skill?.skill || skill?.skill_name)
     .filter(Boolean);
-  const description = typeof job.description === 'string' ? job.description.trim() : '';
-  const requirements = (job.requirements || []).filter((item) => typeof item === 'string' && item.trim());
-  const responsibilities = (job.responsibilities || []).filter((item) => typeof item === 'string' && item.trim());
-  const hasJobDetails = description || requirements.length || responsibilities.length || skills.length;
-
-  async function copyJobDescription() {
-    const sections = [
-      job.title && `Job: ${job.title}`,
-      description && `Description:\n${description}`,
-      responsibilities.length && `Responsibilities:\n${responsibilities.map((item) => `- ${item}`).join('\n')}`,
-      requirements.length && `Requirements:\n${requirements.map((item) => `- ${item}`).join('\n')}`,
-      skills.length && `Skills:\n${skills.join(', ')}`,
-    ].filter(Boolean);
-    setCopyStatus('copying');
-    try {
-      if (!navigator.clipboard?.writeText) throw new Error('Clipboard access is unavailable.');
-      await navigator.clipboard.writeText(sections.join('\n\n'));
-      setCopyStatus('copied');
-    } catch (error) {
-      console.error('Could not copy job details:', error);
-      setCopyStatus('error');
-    }
-  }
-
   return (
     <div className="job-card">
       <div className="job-card__header">
@@ -69,19 +45,8 @@ function JobCard({ job, onViewDetails }) {
         </div>
       )}
       <div className="job-card__footer">
-        <button
-          type="button"
-          className="job-card__btn job-card__btn--outline"
-          onClick={copyJobDescription}
-          disabled={!hasJobDetails || copyStatus === 'copying'}
-          title="Copies the description, responsibilities, requirements and skills"
-        >
-          <Copy size={15} />{copyStatus === 'copying' ? 'Copying...' : 'Copy job description'}
-        </button>
         <button className="job-card__btn job-card__btn--gold" onClick={onViewDetails}>View Details<ChevronRight size={15} /></button>
       </div>
-      {copyStatus === 'copied' && <p className="job-card__copy-status" role="status">Job details copied. Paste them into CV Insights.</p>}
-      {copyStatus === 'error' && <p className="job-card__copy-status" role="alert">Could not copy job details. Open View Details and copy them manually.</p>}
     </div>
   );
 }

@@ -221,8 +221,8 @@ export const chatWithCVApi = async (cvId, message, history = []) => {
   return response.data;
 };
 
-export const compareCVToJob = async (cvId, jobDescription) => {
-  const response = await apiInstance.post(`/auth/candidate/cvs/${cvId}/compare-job`, { jobDescription });
+// Fetch extracted skills for the active CV selected by the backend.
+export const getActiveCVSkills = async () => {
+  const response = await apiInstance.get('/auth/candidate/cvs/active/skills');
   return response.data;
 };
-

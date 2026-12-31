@@ -1,12 +1,13 @@
 import React from 'react';
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { fetchPublishedVacancies, getPublishedVacancyById } from '../api/vacancyApi';
 import { submitApplication } from '../api/applicationApi';
-import { getCandidateCVs, uploadCandidateCV } from '../api/authApi';
+import { getActiveCVSkills, getCandidateCVs, uploadCandidateCV } from '../api/authApi';
 import { CandidatePageContext } from '../pages/candidate/CandidateDashboard/CandidateDashboard';
 import JobSearch from '../pages/candidate/jobs/JobSearch';
 import JobDetail from '../pages/candidate/jobs/JobDetail';
+import TargetSkills from '../pages/candidate/jobs/TargetSkills';
 import ApplicationConfirmation from '../pages/candidate/jobs/ApplicationConfirmation';
 
 jest.mock('../api/vacancyApi', () => ({
@@ -14,7 +15,7 @@ jest.mock('../api/vacancyApi', () => ({
   getPublishedVacancyById: jest.fn(),
 }));
 jest.mock('../api/applicationApi', () => ({ submitApplication: jest.fn() }));
-jest.mock('../api/authApi', () => ({ getCandidateCVs: jest.fn(), uploadCandidateCV: jest.fn() }));
+jest.mock('../api/authApi', () => ({ getActiveCVSkills: jest.fn(), getCandidateCVs: jest.fn(), uploadCandidateCV: jest.fn() }));
 jest.mock('../pages/candidate/CandidateDashboard/CandidateDashboard', () => ({
   CandidatePageContext: require('react').createContext(),
 }));
@@ -52,6 +53,7 @@ beforeEach(() => {
     { id: 7, cv_name: 'Active.pdf', is_active: true },
     { id: 8, cv_name: 'Other.pdf', is_active: false },
   ] });
+  getActiveCVSkills.mockResolvedValue({ activeCV: { id: 7, name: 'Active.pdf' }, skills: ['React'] });
 });
 
 test('loads published jobs, requests filters, and opens the selected job details', async () => {
@@ -62,6 +64,8 @@ test('loads published jobs, requests filters, and opens the selected job details
   expect(await screen.findByText('Platform Engineer')).toBeInTheDocument();
   expect(screen.getByText('Acme')).toBeInTheDocument();
   expect(screen.queryByRole('button', { name: 'Apply' })).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Compare with my CV' })).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Copy job description' })).not.toBeInTheDocument();
   fireEvent.change(screen.getByLabelText('Job type'), { target: { value: 'full-time' } });
   await waitFor(() => expect(fetchPublishedVacancies).toHaveBeenLastCalledWith(
     expect.objectContaining({ jobType: 'full-time', page: 1 })
@@ -73,52 +77,91 @@ test('loads published jobs, requests filters, and opens the selected job details
   expect(screen.getByRole('button', { name: 'Apply' })).toBeInTheDocument();
 });
 
-test('copies the selected job description and its available requirements and skills', async () => {
-  const clipboardDescriptor = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
-  const writeText = jest.fn().mockResolvedValue();
-  Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
-  try {
-    fetchPublishedVacancies.mockResolvedValue({
-      vacancies: [job, { ...job, id: 'VAC-124', title: 'Designer', description: 'Design products', skills: [{ name: 'Figma' }] }],
-      totalPages: 1,
-    });
-    renderJobs();
-    const buttons = await screen.findAllByRole('button', { name: 'Copy job description' });
-    fireEvent.click(buttons[1]);
-    await waitFor(() => expect(writeText).toHaveBeenCalledWith(
-      'Job: Designer\n\nDescription:\nDesign products\n\nResponsibilities:\n- Write code\n\nRequirements:\n- Experience with React\n\nSkills:\nFigma'
-    ));
-    expect(await screen.findByRole('status')).toHaveTextContent('Paste them into CV Insights');
-  } finally {
-    if (clipboardDescriptor) Object.defineProperty(navigator, 'clipboard', clipboardDescriptor);
-    else delete navigator.clipboard;
-  }
+test('shows original target skill tags followed by a separate active CV comparison', async () => {
+  // React matches case-insensitively, but C and C++ are not equivalent.
+  getPublishedVacancyById.mockResolvedValue({ vacancy: { ...job, skills: [' React ', { name: 'C++' }, 'AWS'] } });
+  getActiveCVSkills.mockResolvedValue({ activeCV: { id: 7, name: 'Active.pdf' }, skills: ['react', 'C'] });
+  renderJobs('/candidate/jobs/VAC-123');
+  const targets = await screen.findByRole('region', { name: 'TARGET SKILLS' });
+  const panel = screen.getByRole('region', { name: 'CV SKILL COMPARISON' });
+  expect(targets.nextElementSibling).toBe(panel);
+  expect(within(targets).getByText('React')).toHaveClass('job-detail__skill-tag');
+  expect(within(targets).getByText('C++')).toHaveClass('job-detail__skill-tag');
+  expect(within(targets).queryByText('Found in CV')).not.toBeInTheDocument();
+  expect(await within(panel).findByText(/Active.pdf/)).toBeInTheDocument();
+  const rows = within(panel).getAllByRole('listitem');
+  expect(rows[0]).toHaveTextContent('Found in CV');
+  expect(rows[1]).toHaveTextContent('Not found in CV');
+  expect(rows[2]).toHaveTextContent('Not found in CV');
+  expect(within(panel).getByText(/does not mean you lack/)).toBeInTheDocument();
+  expect(within(panel).getByRole('link', { name: 'Manage CVs' })).toHaveAttribute('href', '/candidate/cv-management');
+  expect(screen.queryByRole('region', { name: 'Compare with your CV' })).not.toBeInTheDocument();
 });
 
-test('reports clipboard failures and allows manual copying from job details', async () => {
-  const clipboardDescriptor = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
-  Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: jest.fn().mockRejectedValue(new Error('Denied')) } });
+// Missing CVs and extraction errors must not be presented as missing skills.
+test('shows no active CV without marking skills as missing', async () => {
+  getPublishedVacancyById.mockResolvedValue({ vacancy: job });
+  getActiveCVSkills.mockResolvedValue({ activeCV: null, skills: [] });
+  renderJobs('/candidate/jobs/VAC-123');
+  const panel = await screen.findByRole('region', { name: 'CV SKILL COMPARISON' });
+  expect(await within(panel).findByText(/No active CV/)).toBeInTheDocument();
+  expect(within(panel).getByRole('link', { name: 'CV Management' })).toHaveAttribute('href', '/candidate/cv-management');
+  expect(within(panel).queryByText('Not found in CV')).not.toBeInTheDocument();
+});
+
+test('reports extraction errors without marking skills missing and allows retry', async () => {
   const log = jest.spyOn(console, 'error').mockImplementation(() => {});
   try {
-    fetchPublishedVacancies.mockResolvedValue({ vacancies: [job], totalPages: 1 });
-    renderJobs();
-    fireEvent.click(await screen.findByRole('button', { name: 'Copy job description' }));
-    expect(await screen.findByRole('alert')).toHaveTextContent('Open View Details and copy them manually');
-    expect(screen.getByRole('button', { name: 'Copy job description' })).toBeEnabled();
+    getPublishedVacancyById.mockResolvedValue({ vacancy: job });
+    getActiveCVSkills.mockRejectedValueOnce({ response: { data: { message: 'Extraction unavailable.' } } })
+      .mockResolvedValueOnce({ activeCV: { id: 7, name: 'Active.pdf' }, skills: ['React'] });
+    renderJobs('/candidate/jobs/VAC-123');
+    const panel = await screen.findByRole('region', { name: 'CV SKILL COMPARISON' });
+    expect(await within(panel).findByRole('alert')).toHaveTextContent('Extraction unavailable.');
+    expect(within(panel).queryByText('Not found in CV')).not.toBeInTheDocument();
+    fireEvent.click(within(panel).getByRole('button', { name: 'Retry' }));
+    expect(await within(panel).findByText('Found in CV')).toBeInTheDocument();
   } finally {
     log.mockRestore();
-    if (clipboardDescriptor) Object.defineProperty(navigator, 'clipboard', clipboardDescriptor);
-    else delete navigator.clipboard;
   }
 });
 
-test('disables copying when a job has no description or other details', async () => {
-  fetchPublishedVacancies.mockResolvedValue({
-    vacancies: [{ ...job, description: ' ', requirements: [], responsibilities: [], skills: [] }],
-    totalPages: 1,
-  });
-  renderJobs();
-  expect(await screen.findByRole('button', { name: 'Copy job description' })).toBeDisabled();
+test('does not extract CV skills when no target skills are provided', async () => {
+  getPublishedVacancyById.mockResolvedValue({ vacancy: { ...job, skills: [] } });
+  renderJobs('/candidate/jobs/VAC-123');
+  expect(await screen.findByText('No target skills were provided for this job.')).toBeInTheDocument();
+  expect(getActiveCVSkills).not.toHaveBeenCalled();
+});
+
+test.each([
+  ['no skills list', { activeCV: { id: 7, name: 'Active.pdf' } }],
+  ['non-text skills', { activeCV: { id: 7, name: 'Active.pdf' }, skills: [5] }],
+  ['an incomplete active CV', { activeCV: { name: 'Active.pdf' }, skills: [] }],
+])('shows an error for a skills response with %s', async (_, response) => {
+  const log = jest.spyOn(console, 'error').mockImplementation(() => {});
+  try {
+    getPublishedVacancyById.mockResolvedValue({ vacancy: job });
+    getActiveCVSkills.mockResolvedValue(response);
+    renderJobs('/candidate/jobs/VAC-123');
+    const panel = await screen.findByRole('region', { name: 'CV SKILL COMPARISON' });
+    expect(await within(panel).findByRole('alert')).toHaveTextContent('Could not check your CV skills.');
+    expect(within(panel).queryByText(/Found in CV/i)).not.toBeInTheDocument();
+  } finally {
+    log.mockRestore();
+  }
+});
+
+test('ignores a stale skills response after navigating to another job', async () => {
+  // Complete the first request after the second job has already loaded.
+  let finish;
+  getActiveCVSkills.mockReturnValueOnce(new Promise((resolve) => { finish = resolve; }))
+    .mockResolvedValueOnce({ activeCV: { id: 8, name: 'New.pdf' }, skills: ['AWS'] });
+  const { rerender } = render(<MemoryRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}><TargetSkills job={{ id: 'first', skills: ['React'] }} /></MemoryRouter>);
+  rerender(<MemoryRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}><TargetSkills job={{ id: 'second', skills: ['AWS'] }} /></MemoryRouter>);
+  expect(await screen.findByText(/New.pdf/)).toBeInTheDocument();
+  await act(async () => finish({ activeCV: { id: 7, name: 'Old.pdf' }, skills: ['React'] }));
+  expect(screen.queryByText(/Old.pdf/)).not.toBeInTheDocument();
+  expect(screen.getByText('Found in CV')).toBeInTheDocument();
 });
 
 test('shows ten clearly labeled sample recommendations separately from live jobs', async () => {

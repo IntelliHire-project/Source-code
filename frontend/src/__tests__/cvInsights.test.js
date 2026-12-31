@@ -2,8 +2,9 @@ import React from 'react';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import CVInsights, { InsightList } from '../pages/candidate/CVInsights/CVInsights';
 import { CandidatePageContext } from '../pages/candidate/CandidateDashboard/CandidateDashboard';
-import { chatWithCVApi, compareCVToJob, getCandidateCVs, getCVInsightsApi } from '../api/authApi';
+import { chatWithCVApi, getCandidateCVs, getCVInsightsApi, uploadCandidateCV } from '../api/authApi';
 
+// Render the page with sample API responses instead of real candidate data.
 jest.mock('../pages/candidate/CandidateDashboard/CandidateDashboard', () => ({
   CandidatePageContext: require('react').createContext(),
 }));
@@ -13,7 +14,6 @@ jest.mock('../api/authApi', () => ({
   uploadCandidateCV: jest.fn(),
   setActiveCandidateCV: jest.fn(),
   chatWithCVApi: jest.fn(),
-  compareCVToJob: jest.fn(),
 }));
 
 describe('CV insights', () => {
@@ -31,74 +31,20 @@ describe('CV insights', () => {
     </CandidatePageContext.Provider>
   );
 
-  test('shows only strengths and weaknesses and compares a pasted job description', async () => {
+  // Check the two analysis tabs and their displayed content.
+  test('shows suggestions and weaknesses without strengths or a separate comparison section', async () => {
     getCandidateCVs.mockResolvedValue({ cvs: [{ id: 5, cv_name: 'Resume.pdf', is_active: true }] });
-    getCVInsightsApi.mockResolvedValue({ insights: { strengths: ['React'], weaknesses: ['No summary'] } });
-    compareCVToJob.mockResolvedValue({ comparison: { requirements: [
-      { requirement: 'React', evidence: 'React project', status: 'matched' },
-      { requirement: 'AWS', evidence: 'Not found in CV', status: 'not_found' },
-    ] } });
+    getCVInsightsApi.mockResolvedValue({ insights: { suggestions: [{ text: 'Add a summary' }], weaknesses: ['No summary'] } });
     renderPage();
     expect(await screen.findByText('Resume.pdf')).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Strengths' })).toBeTruthy();
+    expect(await screen.findByText('Add a summary')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Suggestions' })).toHaveClass('cv-insights__tab--active');
     expect(screen.getByRole('button', { name: 'Weaknesses' })).toBeTruthy();
-    expect(screen.queryByRole('button', { name: 'Suggestions' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Strengths' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Weaknesses' }));
+    expect(screen.getByText('No summary')).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Keyword Gaps' })).toBeNull();
-    fireEvent.change(screen.getByLabelText('Job description'), { target: { value: 'Engineer: React and AWS' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Compare' }));
-    expect(await screen.findByText('React project')).toBeTruthy();
-    expect(screen.getByText('AWS')).toBeTruthy();
-    expect(compareCVToJob).toHaveBeenCalledWith(5, 'Engineer: React and AWS');
-  });
-
-  test('clears and ignores a pending comparison when the selected CV changes', async () => {
-    getCandidateCVs.mockResolvedValue({ cvs: [
-      { id: 5, cv_name: 'First.pdf', is_active: true },
-      { id: 6, cv_name: 'Second.pdf', is_active: false },
-    ] });
-    getCVInsightsApi.mockResolvedValue({ insights: { strengths: [], weaknesses: [] } });
-    let finish;
-    compareCVToJob.mockReturnValue(new Promise((resolve) => { finish = resolve; }));
-    renderPage();
-    await screen.findByText('First.pdf');
-    fireEvent.change(screen.getByLabelText('Job description'), { target: { value: 'React developer' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Compare' }));
-    fireEvent.click(screen.getByText('First.pdf'));
-    fireEvent.click(screen.getByText('Second.pdf'));
-    await act(async () => finish({ comparison: { requirements: [{ requirement: 'Old', evidence: 'Old CV evidence', status: 'matched' }] } }));
-    expect(screen.queryByText('Old CV evidence')).toBeNull();
-    expect(screen.getByRole('button', { name: 'Compare' })).not.toBeDisabled();
-  });
-
-  test('ignores a pending comparison when the description is changed', async () => {
-    getCandidateCVs.mockResolvedValue({ cvs: [{ id: 5, cv_name: 'Resume.pdf', is_active: true }] });
-    getCVInsightsApi.mockResolvedValue({ insights: { strengths: [], weaknesses: [] } });
-    let finish;
-    compareCVToJob.mockReturnValue(new Promise((resolve) => { finish = resolve; }));
-    renderPage();
-    await screen.findByText('Resume.pdf');
-    fireEvent.change(screen.getByLabelText('Job description'), { target: { value: 'First job' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Compare' }));
-    fireEvent.change(screen.getByLabelText('Job description'), { target: { value: 'Different job' } });
-    await act(async () => finish({ comparison: { requirements: [{ requirement: 'Old job', evidence: 'Old result', status: 'matched' }] } }));
-    expect(screen.queryByText('Old result')).toBeNull();
-    expect(screen.getByRole('button', { name: 'Compare' })).not.toBeDisabled();
-  });
-
-  test('rejects empty or oversized descriptions without silently truncating', async () => {
-    getCandidateCVs.mockResolvedValue({ cvs: [{ id: 5, cv_name: 'Resume.pdf', is_active: true }] });
-    getCVInsightsApi.mockResolvedValue({ insights: { strengths: [], weaknesses: [] } });
-    renderPage();
-    await screen.findByText('Resume.pdf');
-    const description = screen.getByLabelText('Job description');
-    const button = screen.getByRole('button', { name: 'Compare' });
-    expect(button).toBeDisabled();
-    fireEvent.change(description, { target: { value: 'x'.repeat(15001) } });
-    expect(description).toHaveValue('x'.repeat(15001));
-    expect(screen.getByRole('alert')).toHaveTextContent('Please shorten the description');
-    expect(button).toBeDisabled();
-    fireEvent.change(description, { target: { value: 'x'.repeat(15000) } });
-    expect(button).not.toBeDisabled();
+    expect(screen.queryByLabelText('Job description')).toBeNull();
   });
 
   test('shows suggestion text without links from older insights', () => {
@@ -117,6 +63,7 @@ describe('CV insights', () => {
     expect(getCVInsightsApi).not.toHaveBeenCalled();
   });
 
+  // Failures and malformed responses must not be displayed as valid analysis.
   test('shows an error instead of fabricated insights when analysis fails', async () => {
     getCandidateCVs.mockResolvedValue({ cvs: [{ id: 5, cv_name: 'Resume.pdf', is_active: true }] });
     getCVInsightsApi.mockRejectedValue(new Error('Unavailable'));
@@ -125,6 +72,18 @@ describe('CV insights', () => {
     expect(await screen.findByText('Could not generate CV insights. Please try again.')).toBeTruthy();
     expect(screen.getByText('Select or upload a CV to generate insights.')).toBeTruthy();
     log.mockRestore();
+  });
+
+  test('rejects malformed suggestions instead of rendering an invalid analysis', async () => {
+    getCandidateCVs.mockResolvedValue({ cvs: [{ id: 5, cv_name: 'Resume.pdf', is_active: true }] });
+    getCVInsightsApi.mockResolvedValue({ insights: { weaknesses: [], suggestions: [null] } });
+    const log = jest.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      renderPage();
+      expect(await screen.findByText('Could not generate CV insights. Please try again.')).toBeTruthy();
+    } finally {
+      log.mockRestore();
+    }
   });
 
   test('requires a CV before chatting instead of returning a mock reply', async () => {
@@ -139,7 +98,7 @@ describe('CV insights', () => {
 
   test('shows a chat error rather than a mock response', async () => {
     getCandidateCVs.mockResolvedValue({ cvs: [{ id: 5, cv_name: 'Resume.pdf', is_active: true }] });
-    getCVInsightsApi.mockResolvedValue({ insights: { strengths: [], weaknesses: [], suggestions: [], presentKeywords: [], missingKeywords: [] } });
+    getCVInsightsApi.mockResolvedValue({ insights: { weaknesses: [], suggestions: [] } });
     chatWithCVApi.mockRejectedValue(new Error('Unavailable'));
     const log = jest.spyOn(console, 'error').mockImplementation(() => {});
     renderPage();
@@ -153,7 +112,7 @@ describe('CV insights', () => {
 
   test('shows a clear message when the assistant request times out', async () => {
     getCandidateCVs.mockResolvedValue({ cvs: [{ id: 5, cv_name: 'Resume.pdf', is_active: true }] });
-    getCVInsightsApi.mockResolvedValue({ insights: { strengths: [], weaknesses: [], suggestions: [], presentKeywords: [], missingKeywords: [] } });
+    getCVInsightsApi.mockResolvedValue({ insights: { weaknesses: [], suggestions: [] } });
     chatWithCVApi.mockRejectedValue({ response: { status: 504, data: 'Gateway Timeout' } });
     const log = jest.spyOn(console, 'error').mockImplementation(() => {});
     renderPage();
@@ -165,8 +124,9 @@ describe('CV insights', () => {
   });
 
   test('keeps long replies visible while limiting the history sent with the next question', async () => {
+    // The full reply stays visible even though the next API request truncates history.
     getCandidateCVs.mockResolvedValue({ cvs: [{ id: 5, cv_name: 'Resume.pdf', is_active: true }] });
-    getCVInsightsApi.mockResolvedValue({ insights: { strengths: [], weaknesses: [], suggestions: [], presentKeywords: [], missingKeywords: [] } });
+    getCVInsightsApi.mockResolvedValue({ insights: { weaknesses: [], suggestions: [] } });
     const longReply = 'a'.repeat(2001);
     chatWithCVApi.mockResolvedValueOnce({ reply: longReply }).mockResolvedValueOnce({ reply: 'Follow-up response' });
     renderPage();
@@ -189,12 +149,93 @@ describe('CV insights', () => {
     expect(screen.getByText(longReply)).toBeTruthy();
   });
 
-  test('clears chat and ignores late replies when switching CVs', async () => {
+  test('keeps each CV analysis when switching back instead of requesting it again', async () => {
     getCandidateCVs.mockResolvedValue({ cvs: [
       { id: 5, cv_name: 'First.pdf', is_active: true },
       { id: 6, cv_name: 'Second.pdf', is_active: false },
     ] });
-    getCVInsightsApi.mockResolvedValue({ insights: { strengths: [], weaknesses: [], suggestions: [], presentKeywords: [], missingKeywords: [] } });
+    getCVInsightsApi.mockImplementation(async (id) => ({
+      insights: { weaknesses: [], suggestions: [{ text: `Advice for CV ${id}` }] },
+    }));
+    renderPage();
+    await screen.findByText('Advice for CV 5');
+    fireEvent.click(screen.getByText('First.pdf'));
+    fireEvent.click(screen.getByText('Second.pdf'));
+    await screen.findByText('Advice for CV 6');
+    fireEvent.click(screen.getByText('Second.pdf'));
+    fireEvent.click(screen.getByText('First.pdf'));
+    expect(screen.getByText('Advice for CV 5')).toBeTruthy();
+    expect(getCVInsightsApi).toHaveBeenCalledTimes(2);
+  });
+
+  test('selects and analyzes a newly uploaded CV', async () => {
+    getCandidateCVs.mockResolvedValue({ cvs: [] });
+    uploadCandidateCV.mockResolvedValue({ cv: { id: 9, cv_name: 'New.pdf', is_active: true } });
+    getCVInsightsApi.mockResolvedValue({ insights: { weaknesses: [], suggestions: [{ text: 'New advice' }] } });
+    const { container } = renderPage();
+    await screen.findByText('No CV selected');
+    const file = new File(['PDF'], 'New.pdf', { type: 'application/pdf' });
+    fireEvent.change(container.querySelector('input[type="file"]'), { target: { files: [file] } });
+    expect(await screen.findByText('New advice')).toBeTruthy();
+    expect(uploadCandidateCV).toHaveBeenCalledWith(file, true);
+    expect(screen.getByText('Chatting about: New.pdf')).toBeTruthy();
+  });
+
+  test.each([
+    ['a non-PDF file', new File(['x'], 'cv.txt', { type: 'text/plain' }), /Only PDF files/],
+    ['a file over 5MB', new File([new Uint8Array(5 * 1024 * 1024 + 1)], 'big.pdf', { type: 'application/pdf' }), /exceeds 5MB/],
+  ])('does not upload %s', async (_, file, message) => {
+    getCandidateCVs.mockResolvedValue({ cvs: [] });
+    const { container } = renderPage();
+    await screen.findByText('No CV selected');
+    fireEvent.change(container.querySelector('input[type="file"]'), { target: { files: [file] } });
+    expect(screen.getByText(message)).toBeTruthy();
+    expect(uploadCandidateCV).not.toHaveBeenCalled();
+  });
+
+  test.each([
+    ['rejects the upload', () => uploadCandidateCV.mockRejectedValue({ response: { data: { message: 'Upload failed.' } } }), 'Upload failed.'],
+    ['returns no CV', () => uploadCandidateCV.mockResolvedValue({}), 'The server did not return the uploaded CV.'],
+  ])('reports an error when the server %s', async (_, arrange, message) => {
+    getCandidateCVs.mockResolvedValue({ cvs: [] });
+    arrange();
+    const log = jest.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      const { container } = renderPage();
+      await screen.findByText('No CV selected');
+      const file = new File(['PDF'], 'New.pdf', { type: 'application/pdf' });
+      fireEvent.change(container.querySelector('input[type="file"]'), { target: { files: [file] } });
+      expect(await screen.findByText(message)).toBeTruthy();
+      expect(getCVInsightsApi).not.toHaveBeenCalled();
+    } finally {
+      log.mockRestore();
+    }
+  });
+
+  test('reports an empty assistant reply instead of adding a blank message', async () => {
+    getCandidateCVs.mockResolvedValue({ cvs: [{ id: 5, cv_name: 'Resume.pdf', is_active: true }] });
+    getCVInsightsApi.mockResolvedValue({ insights: { weaknesses: [], suggestions: [] } });
+    chatWithCVApi.mockResolvedValue({ reply: '   ' });
+    const log = jest.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      const { container } = renderPage();
+      await screen.findByText('Resume.pdf');
+      fireEvent.change(screen.getByPlaceholderText('Ask about your CV...'), { target: { value: 'Hello' } });
+      fireEvent.click(screen.getByLabelText('Send message'));
+      expect(await screen.findByText('The CV assistant is unavailable. Please try again.')).toBeTruthy();
+      expect(container.querySelectorAll('.chat-message--ai')).toHaveLength(1);
+    } finally {
+      log.mockRestore();
+    }
+  });
+
+  test('clears chat and ignores late replies when switching CVs', async () => {
+    // Resolve the first CV's pending reply after switching to the second CV.
+    getCandidateCVs.mockResolvedValue({ cvs: [
+      { id: 5, cv_name: 'First.pdf', is_active: true },
+      { id: 6, cv_name: 'Second.pdf', is_active: false },
+    ] });
+    getCVInsightsApi.mockResolvedValue({ insights: { weaknesses: [], suggestions: [] } });
     let resolveChat;
     chatWithCVApi.mockReturnValue(new Promise((resolve) => { resolveChat = resolve; }));
     renderPage();

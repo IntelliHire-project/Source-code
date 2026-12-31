@@ -1,3 +1,4 @@
+// Use sample Gemini responses so tests do not call the external AI service.
 const mockGenerateContent = jest.fn();
 jest.mock("@google/genai", () => ({
   GoogleGenAI: jest.fn().mockImplementation(() => ({
@@ -5,9 +6,9 @@ jest.mock("@google/genai", () => ({
   })),
 }));
 
-const { generateCVInsights, chatWithCVAssistant, compareCvToJob } = require("../../services/geminiService");
+const { generateCVInsights, chatWithCVAssistant } = require("../../services/geminiService");
 
-describe("generateCVInsights", () => {
+describe("CV Gemini service", () => {
   const originalKey = process.env.GEMINI_API_KEY;
   const input = { structured: { skills: ["React"] }, text: "Experience with React" };
 
@@ -19,15 +20,15 @@ describe("generateCVInsights", () => {
   test("fails explicitly when the AI service is not configured", async () => {
     delete process.env.GEMINI_API_KEY;
     await expect(generateCVInsights(input)).rejects.toMatchObject({ status: 503 });
-    await expect(compareCvToJob(input)).rejects.toMatchObject({ status: 503 });
   });
 
-  test("sends prepared data and does not return scores or ungrounded missing keywords", async () => {
+  test("returns only weaknesses and actionable suggestions", async () => {
+    // Extra fields from the model must not appear in the insights response.
     process.env.GEMINI_API_KEY = "test-key";
     mockGenerateContent.mockResolvedValueOnce({
       text: JSON.stringify({
         strengths: ["React experience"],
-        weaknesses: [],
+        weaknesses: ["Missing outcomes"],
         suggestions: [{ text: "Add project outcomes" }],
         presentKeywords: ["React"],
         missingKeywords: ["Docker"],
@@ -36,31 +37,35 @@ describe("generateCVInsights", () => {
     });
     const result = await generateCVInsights(input);
     expect(result).toEqual({
-      strengths: ["React experience"],
-      weaknesses: [],
+      weaknesses: ["Missing outcomes"],
       suggestions: [{ text: "Add project outcomes" }],
-      presentKeywords: ["React"],
-      missingKeywords: [],
     });
     expect(mockGenerateContent.mock.calls[0][0].contents).toContain(JSON.stringify(input));
   });
 
-  test("rejects malformed AI results rather than returning generic claims", async () => {
+  test("accepts fenced JSON and limits each list to five items", async () => {
     process.env.GEMINI_API_KEY = "test-key";
-    mockGenerateContent.mockResolvedValueOnce({ text: JSON.stringify({ strengths: "not an array" }) });
-    await expect(generateCVInsights(input)).rejects.toThrow("AI service returned invalid CV insights.");
+    const items = ["1", "2", "3", "4", "5", "6"];
+    mockGenerateContent.mockResolvedValueOnce({
+      text: `\`\`\`json\n${JSON.stringify({
+        weaknesses: items,
+        suggestions: items.map((text) => ({ text, link: "Learn More" })),
+      })}\n\`\`\``,
+    });
+    const result = await generateCVInsights(input);
+    expect(result.weaknesses).toEqual(items.slice(0, 5));
+    expect(result.suggestions).toEqual(items.slice(0, 5).map((text) => ({ text })));
   });
 
-  test("validates job comparison results and labels missing CV evidence honestly", async () => {
+  // Invalid model responses should fail rather than produce generic insights.
+  test.each([
+    { weaknesses: "not an array", suggestions: [] },
+    { weaknesses: [], suggestions: [{ text: 42 }] },
+    null,
+  ])("rejects malformed AI results rather than returning generic claims", async (result) => {
     process.env.GEMINI_API_KEY = "test-key";
-    mockGenerateContent.mockResolvedValueOnce({ text: JSON.stringify({ requirements: [
-      { requirement: "React", evidence: "React project", status: "matched" },
-      { requirement: "AWS", evidence: "Candidate lacks AWS", status: "not_found" },
-    ] }) });
-    const result = await compareCvToJob({ cv: input, job: { skills: ["React", "AWS"] } });
-    expect(result.requirements[1].evidence).toBe("Not found in CV");
-    mockGenerateContent.mockResolvedValueOnce({ text: JSON.stringify({ requirements: [{ status: "unknown" }] }) });
-    await expect(compareCvToJob(input)).rejects.toThrow("AI service returned an invalid job comparison.");
+    mockGenerateContent.mockResolvedValueOnce({ text: JSON.stringify(result) });
+    await expect(generateCVInsights(input)).rejects.toThrow("AI service returned invalid CV insights.");
   });
 
   test("chat sends prepared data and requires evidence without inventing numbers", async () => {
@@ -74,8 +79,9 @@ describe("generateCVInsights", () => {
     expect(prompt).toContain("Do not analyze the entire CV unless asked.");
   });
 
+  // Both analysis and chat use the same model fallback order.
   test.each([
-    ["insights", "generateCVInsights", { text: JSON.stringify({ strengths: [], weaknesses: [], suggestions: [], presentKeywords: [] }) }],
+    ["insights", "generateCVInsights", { text: JSON.stringify({ weaknesses: [], suggestions: [] }) }],
     ["chat", "chatWithCVAssistant", { text: "Highlight your React work." }],
   ])("%s tries Flash Lite first and falls back to Flash", async (_, method, response) => {
     const originalModel = process.env.GEMINI_MODEL;
@@ -129,6 +135,7 @@ describe("generateCVInsights", () => {
     expect(mockGenerateContent).toHaveBeenCalledTimes(1);
   });
 
+  // Provider authentication failures must not be reported as user session failures.
   test.each([
     ["insights", generateCVInsights],
     ["chat", chatWithCVAssistant],
@@ -148,6 +155,7 @@ describe("generateCVInsights", () => {
   });
 
   test("logs a safe category for a leaked Gemini key without logging the provider error", async () => {
+    // Provider error details may contain sensitive information and must not be logged.
     process.env.GEMINI_API_KEY = "test-key";
     mockGenerateContent.mockRejectedValue(Object.assign(new Error("Your API key was reported as leaked. private-detail"), { status: 403 }));
     const warn = jest.spyOn(console, "warn").mockImplementation(() => {});

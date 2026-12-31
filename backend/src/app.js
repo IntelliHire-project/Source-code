@@ -29,6 +29,7 @@ app.get("/", (req, res) => {
 
 app.use("/values", valuesRoutes);
 app.use("/auth", authRoutes);
+// Preserve existing /auth CV Insights URLs while keeping their routes separate.
 app.use("/auth", cvInsightsRoutes);
 app.use("/", adminRoutes);
 app.use("/cv", cvRoutes);

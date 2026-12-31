@@ -7,7 +7,6 @@ import {
   Bot,
   FileText,
   ChevronDown,
-  Zap,
   Upload,
   Loader2,
   AlertCircle,
@@ -22,7 +21,6 @@ import {
   getCVInsightsApi,
   chatWithCVApi,
 } from '../../../api/authApi';
-import JobComparison from './JobComparison';
 import './cv-insights.css';
 
 function formatCvItem(item) {
@@ -81,57 +79,15 @@ export function ScoreRing({ label, percentage, size = 110, strokeWidth = 8 }) {
 
 /* ── InsightList ── */
 
-export function InsightList({ type, items, presentKeywords, missingKeywords }) {
-  if (type === 'keywords') {
-    return (
-      <div className="insight-keywords">
-        <div className="insight-keywords__group">
-          <span className="insight-keywords__label">
-            <Check size={12} style={{ display: 'inline', marginRight: 4, verticalAlign: 'middle' }} />
-            Present in your CV
-          </span>
-          <div className="insight-keywords__tags">
-            {presentKeywords.map((kw) => (
-              <span key={kw} className="tag-pill tag-pill--present">{kw}</span>
-            ))}
-          </div>
-        </div>
-        <div className="insight-keywords__group">
-          <span className="insight-keywords__label">
-            <Zap size={12} style={{ display: 'inline', marginRight: 4, verticalAlign: 'middle' }} />
-            Job-specific keyword gaps require a job description
-          </span>
-          <div className="insight-keywords__tags">
-            {missingKeywords.map((kw) => (
-              <span key={kw} className="tag-pill tag-pill--missing">{kw}</span>
-            ))}
-          </div>
-        </div>
-      </div>
-    );
-  }
-
+export function InsightList({ type, items }) {
   return (
     <div className="insight-list">
       {items.map((item, i) => {
         const isSuggestion = type === 'suggestions';
         const itemText = isSuggestion ? item.text : item;
 
-        let icon;
-        if (type === 'strengths') {
-          icon = <Check size={14} />;
-        } else if (type === 'weaknesses') {
-          icon = <AlertTriangle size={14} />;
-        } else {
-          icon = <span>{i + 1}</span>;
-        }
-
-        const iconClass =
-          type === 'strengths'
-            ? 'insight-item__icon--strength'
-            : type === 'weaknesses'
-            ? 'insight-item__icon--weakness'
-            : 'insight-item__icon--suggestion';
+        const icon = isSuggestion ? <span>{i + 1}</span> : <AlertTriangle size={14} />;
+        const iconClass = isSuggestion ? 'insight-item__icon--suggestion' : 'insight-item__icon--weakness';
 
         return (
           <div key={i} className="insight-item">
@@ -251,8 +207,9 @@ export function ChatPanel({ messages, onSend, isTyping, selectedCvName }) {
 
 /* ── Main Page ── */
 
+// Keep the general analysis focused on actionable improvements.
 const ANALYSIS_TABS = [
-  { key: 'strengths', label: 'Strengths' },
+  { key: 'suggestions', label: 'Suggestions' },
   { key: 'weaknesses', label: 'Weaknesses' },
 ];
 
@@ -271,7 +228,7 @@ function CVInsights() {
   const [cvList, setCvList] = useState([]);
   const [selectedCvId, setSelectedCvId] = useState(null);
   const [cvDropdownOpen, setCvDropdownOpen] = useState(false);
-  const [activeTab, setActiveTab] = useState('strengths');
+  const [activeTab, setActiveTab] = useState('suggestions');
   const [analysis, setAnalysis] = useState(null);
   const [insightsCache, setInsightsCache] = useState({});
   const [isAnalyzing, setIsAnalyzing] = useState(false);
@@ -350,21 +307,24 @@ function CVInsights() {
     if (!force && insightsCache[cv.id]) {
       setAnalysis(insightsCache[cv.id]);
       setIsAnalyzing(false);
-      setActiveTab('strengths');
+      setActiveTab('suggestions');
       onComplete?.();
       return;
     }
 
     setIsAnalyzing(true);
     setAnalysis(null);
-    setActiveTab('strengths');
+    setActiveTab('suggestions');
 
     if (cv.isRealCv) {
       try {
         const res = await getCVInsightsApi(cv.id, force);
         if (requestId !== analysisRequestRef.current) return;
         const liveInsights = res?.insights || res?.data?.insights;
-        if (liveInsights && Array.isArray(liveInsights.strengths)) {
+        if (Array.isArray(liveInsights?.weaknesses) &&
+            liveInsights.weaknesses.every((item) => typeof item === 'string') &&
+            Array.isArray(liveInsights.suggestions) &&
+            liveInsights.suggestions.every((item) => item && typeof item.text === 'string')) {
           setInsightsCache((prev) => ({ ...prev, [cv.id]: liveInsights }));
           setAnalysis(liveInsights);
           setIsAnalyzing(false);
@@ -626,8 +586,6 @@ function CVInsights() {
         </button>
       </div>
 
-      <a className="cv-insights__job-link" href="#job-comparison">Compare this CV with a job &darr;</a>
-
       {/* Body */}
       <div className="cv-insights__body">
         {/* AI Analysis Panel */}
@@ -665,8 +623,6 @@ function CVInsights() {
               <InsightList
                 type={activeTab}
                 items={analysis[activeTab]}
-                presentKeywords={analysis.presentKeywords}
-                missingKeywords={analysis.missingKeywords}
               />
             ) : (
               <p>Select or upload a CV to generate insights.</p>
@@ -686,12 +642,10 @@ function CVInsights() {
         </div>
       </div>
 
-      <JobComparison cvId={selectedCv?.id} cvName={selectedCv?.filename} />
-
       <div className="cv-insights__privacy">
         <ShieldCheck size={14} className="cv-insights__privacy-icon" aria-hidden="true" />
         <p>
-          CV content, job details and chat messages may be sent to Google Gemini for AI insights and responses.
+          CV content and chat messages may be sent to Google Gemini for AI insights and responses.
           Please avoid sharing sensitive information; personal details may remain despite filtering.
         </p>
       </div>
