@@ -404,6 +404,116 @@ export const uploadMockInterviewAudio = async (
 };
 
 /**
+ * Transcribes a recorded audio answer using the backend Speech-to-Text API.
+ * @param {object} payload
+ * @param {Blob|File} payload.audioBlob
+ * @param {string|number} [payload.sessionId]
+ * @param {number} [payload.questionIndex]
+ * @param {string} [payload.mimeType]
+ * @param {string} [payload.language='en']
+ * @param {boolean} [payload.saveToResponse=false]
+ * @param {string} [payload.questionText]
+ * @param {string} [payload.roleTitle]
+ * @returns {Promise<object>}
+ */
+export const transcribeMockInterviewAudio = async ({
+  audioBlob,
+  sessionId,
+  questionIndex,
+  mimeType,
+  language = 'en',
+  durationMs,
+  removeFillers = false,
+  saveToResponse = false,
+  questionText,
+  roleTitle,
+} = {}) => {
+  const formData = new FormData();
+  const resolvedMime = mimeType || audioBlob?.type || 'audio/webm';
+  const ext = resolvedMime.includes('ogg')
+    ? 'ogg'
+    : resolvedMime.includes('mp4') || resolvedMime.includes('m4a')
+      ? 'mp4'
+      : resolvedMime.includes('wav')
+        ? 'wav'
+        : resolvedMime.includes('mpeg') || resolvedMime.includes('mp3')
+          ? 'mp3'
+          : 'webm';
+
+  const idx = Number.isInteger(Number(questionIndex)) ? Number(questionIndex) : 0;
+  const fileName = audioBlob?.name || `mock-interview-q${idx}.${ext}`;
+
+  formData.append('audio', audioBlob, fileName);
+  formData.append('questionIndex', String(idx));
+  if (language) {
+    formData.append('language', String(language));
+  }
+  if (durationMs !== undefined && durationMs !== null) {
+    formData.append('durationMs', String(durationMs));
+  }
+  if (removeFillers) {
+    formData.append('removeFillers', 'true');
+  }
+  if (saveToResponse) {
+    formData.append('saveToResponse', 'true');
+  }
+  if (questionText) {
+    formData.append('questionText', String(questionText));
+  }
+  if (roleTitle) {
+    formData.append('roleTitle', String(roleTitle));
+  }
+
+  const endpoint = sessionId
+    ? `/mock-interviews/sessions/${encodeURIComponent(sessionId)}/responses/${encodeURIComponent(idx)}/transcribe`
+    : '/mock-interviews/speech-to-text';
+
+  const response = await apiInstance.post(endpoint, formData);
+  return response.data;
+};
+
+/**
+ * Processes and normalizes a candidate transcript (cleaning, filler removal, pacing & clarity metrics).
+ * @param {object} payload
+ * @param {string} payload.transcript
+ * @param {string|number} [payload.sessionId]
+ * @param {number} [payload.questionIndex]
+ * @param {number|null} [payload.durationMs]
+ * @param {boolean} [payload.removeFillers=false]
+ * @param {boolean} [payload.saveToResponse=false]
+ * @param {string} [payload.questionText]
+ * @param {string} [payload.roleTitle]
+ * @returns {Promise<object>}
+ */
+export const processMockInterviewTranscript = async ({
+  transcript,
+  sessionId,
+  questionIndex,
+  durationMs = null,
+  removeFillers = false,
+  saveToResponse = false,
+  questionText,
+  roleTitle,
+} = {}) => {
+  const idx = Number.isInteger(Number(questionIndex)) ? Number(questionIndex) : 0;
+  const endpoint =
+    sessionId && Number.isInteger(Number(questionIndex))
+      ? `/mock-interviews/sessions/${encodeURIComponent(sessionId)}/responses/${encodeURIComponent(idx)}/process-transcript`
+      : '/mock-interviews/transcripts/process';
+
+  const response = await apiInstance.post(endpoint, {
+    transcript,
+    questionIndex: idx,
+    durationMs,
+    removeFillers,
+    saveToResponse,
+    questionText,
+    roleTitle,
+  });
+  return response.data;
+};
+
+/**
  * Deletes an uploaded audio recording for a specific session question.
  * @param {string|number} sessionId
  * @param {number} questionIndex

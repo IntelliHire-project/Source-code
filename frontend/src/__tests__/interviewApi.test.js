@@ -21,6 +21,8 @@ import {
   fetchPanelMembers,
   sendInterviewRemindersApi,
   directRescheduleInterviewApi,
+  fetchShortlistedCandidates,
+  fetchMyInterviews,
 } from '../api/interviewApi';
 
 jest.mock('../api/apiInstance', () => ({
@@ -237,5 +239,25 @@ describe('interviewApi Unit Tests', () => {
     await sendInterviewRemindersApi(payload);
 
     expect(apiInstance.post).toHaveBeenCalledWith('/interviews/reminders/send', payload);
+  });
+
+  test('fetchShortlistedCandidates sends GET to /interviews/shortlisted-candidates with params', async () => {
+    const params = { position: 'Senior Software Engineer' };
+    apiInstance.get.mockResolvedValueOnce({ data: { working: true, candidates: [] } });
+
+    const res = await fetchShortlistedCandidates(params);
+
+    expect(apiInstance.get).toHaveBeenCalledWith('/interviews/shortlisted-candidates', { params });
+    expect(res).toEqual({ working: true, candidates: [] });
+  });
+
+  test('fetchMyInterviews sends GET to /interviews/my-interviews with optional email param', async () => {
+    const params = { email: 'alice@example.com' };
+    apiInstance.get.mockResolvedValueOnce({ data: { working: true, interviews: [] } });
+
+    const res = await fetchMyInterviews(params);
+
+    expect(apiInstance.get).toHaveBeenCalledWith('/interviews/my-interviews', { params });
+    expect(res).toEqual({ working: true, interviews: [] });
   });
 });

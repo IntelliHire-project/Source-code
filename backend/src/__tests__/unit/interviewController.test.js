@@ -19,6 +19,8 @@ jest.mock('../../models/interviewModel', () => ({
   submitInterviewEvaluation: jest.fn(),
   getAllEvaluations: jest.fn(),
   getPanelMemberList: jest.fn(),
+  getShortlistedCandidates: jest.fn(),
+  getCandidateInterviews: jest.fn(),
   clearAllInterviewData: jest.fn(),
 }));
 
@@ -56,6 +58,8 @@ const {
   submitInterviewEvaluation,
   getAllEvaluations,
   getPanelMemberList,
+  getShortlistedCandidates,
+  getCandidateInterviews,
   clearAllInterviewData,
 } = require('../../models/interviewModel');
 const {
@@ -83,6 +87,8 @@ const {
   submitEvaluationHandler,
   getEvaluationsHandler,
   getPanelMembersHandler,
+  getShortlistedCandidatesHandler,
+  getMyInterviewsHandler,
   clearAllSlotsHandler,
   sendRemindersHandler,
 } = require('../../controllers/interviewController');
@@ -564,6 +570,47 @@ describe('interviewController Unit Tests', () => {
         res,
         'Failed to dispatch interview reminder.',
         500
+      );
+    });
+
+    test('getShortlistedCandidatesHandler forwards position filter and returns candidates', async () => {
+      const mockCandidates = [{ id: 'APP-015', name: 'Nethmi Perera', score: 88 }];
+      getShortlistedCandidates.mockResolvedValueOnce(mockCandidates);
+      req.query = { position: 'Senior Software Engineer' };
+
+      await getShortlistedCandidatesHandler(req, res);
+
+      expect(getShortlistedCandidates).toHaveBeenCalledWith({
+        position: 'Senior Software Engineer',
+      });
+      expect(successResponse).toHaveBeenCalledWith(
+        res,
+        'Shortlisted candidates retrieved successfully.',
+        { candidates: mockCandidates }
+      );
+    });
+
+    test('getMyInterviewsHandler validates email and returns candidate interviews from auth user', async () => {
+      req.user = null;
+      req.query = {};
+      await getMyInterviewsHandler(req, res);
+      expect(errorResponse).toHaveBeenCalledWith(
+        res,
+        'Candidate email is required to retrieve scheduled interviews.',
+        400
+      );
+
+      jest.clearAllMocks();
+      const mockInterviews = [{ slotId: 4, candidateEmail: 'alice@example.com' }];
+      getCandidateInterviews.mockResolvedValueOnce(mockInterviews);
+      req.user = { email: 'alice@example.com' };
+
+      await getMyInterviewsHandler(req, res);
+      expect(getCandidateInterviews).toHaveBeenCalledWith('alice@example.com');
+      expect(successResponse).toHaveBeenCalledWith(
+        res,
+        'Candidate interviews retrieved successfully.',
+        { interviews: mockInterviews }
       );
     });
   });

@@ -32,6 +32,8 @@ import {
   captureMockInterviewResponse,
   saveMockInterviewResponses,
   clearMockInterviewResponse,
+  transcribeMockInterviewAudio,
+  processMockInterviewTranscript,
   syncMockInterviewSessionTimer,
   submitMockInterviewSessionTurn,
   requestMockInterviewSessionHint,
@@ -267,6 +269,10 @@ export default function MockInterviewSession() {
 
   const [isBotSpeaking, setIsBotSpeaking] = useState(false);
   const [speechTranscriptNote, setSpeechTranscriptNote] = useState(null);
+  const [isTranscribing, setIsTranscribing] = useState(false);
+  const [isProcessingTranscript, setIsProcessingTranscript] = useState(false);
+  const [transcriptAnalysisByQuestion, setTranscriptAnalysisByQuestion] = useState({});
+  const preRecordingTextRef = useRef('');
 
   const {
     permissionState: micPermissionState,
@@ -1211,6 +1217,135 @@ export default function MockInterviewSession() {
     return stopAudioCapture();
   };
 
+  const transcribeRecordedAudio = async (audioEntry, targetIndex, { baseText = '' } = {}) => {
+    if (!audioEntry?.blob) return null;
+
+    setIsTranscribing(true);
+    setSpeechTranscriptNote('Transcribing spoken audio with Speech-to-Text API...');
+
+    try {
+      const targetQuestion = questionsListRef.current[targetIndex] || null;
+      const res = await transcribeMockInterviewAudio({
+        audioBlob: audioEntry.blob,
+        sessionId: sessionIdRef.current || sessionId,
+        questionIndex: targetIndex,
+        mimeType: audioEntry.mimeType,
+        language: 'en',
+        durationMs: audioEntry.durationMs ?? null,
+        questionText: targetQuestion?.description || targetQuestion?.question || '',
+        roleTitle: roleTitle || '',
+      });
+
+      if (res?.transcriptAnalysis) {
+        setTranscriptAnalysisByQuestion((prev) => ({
+          ...prev,
+          [String(targetIndex)]: {
+            ...res.transcriptAnalysis,
+            wordCount: res.wordCount,
+            estimatedWpm: res.estimatedWpm,
+          },
+        }));
+      }
+
+      const transcript = String(res?.transcript || '').trim();
+      if (transcript) {
+        const trimmedBase = String(baseText || '').trim();
+        const combined = trimmedBase ? `${trimmedBase} ${transcript}` : transcript;
+
+        if (currentIndexRef.current === targetIndex) {
+          handleResponseChange(combined);
+        } else {
+          const sanitized = sanitizeTextResponse(combined);
+          const key = String(targetIndex);
+          const updatedRecord = updateQuestionResponseRecord(responseRecordsRef.current[key], {
+            questionIndex: targetIndex,
+            question: targetQuestion,
+            answerText: sanitized,
+            captureAction: 'draft',
+            timeSpentSeconds: questionTimersRef.current[key] || 0,
+            inputMode: interviewMode,
+          });
+          const nextResponses = { ...responsesRef.current, [key]: sanitized };
+          const nextRecords = { ...responseRecordsRef.current, [key]: updatedRecord };
+          responsesRef.current = nextResponses;
+          responseRecordsRef.current = nextRecords;
+          setResponses(nextResponses);
+          setResponseRecords(nextRecords);
+          syncLocalDraft(nextResponses, nextRecords, currentIndexRef.current);
+          captureResponseForQuestion({
+            questionIndex: targetIndex,
+            answerText: sanitized,
+            captureAction: 'draft',
+            advanceToNext: false,
+          });
+        }
+        setSpeechTranscriptNote('Speech-to-Text transcription complete.');
+      } else {
+        setSpeechTranscriptNote(
+          'No intelligible speech detected in the recording. You can type or re-record.'
+        );
+      }
+
+      return transcript;
+    } catch (err) {
+      setSpeechTranscriptNote(
+        err.response?.data?.message ||
+          'Speech-to-Text API transcription failed. You can edit the transcript manually or retry.'
+      );
+      return null;
+    } finally {
+      setIsTranscribing(false);
+    }
+  };
+
+  const handleProcessCurrentTranscript = async ({ removeFillers = false } = {}) => {
+    const targetIndex = currentIndexRef.current;
+    const rawText = String(responsesRef.current[targetIndex] || '').trim();
+    if (!rawText || isProcessingTranscript) return;
+
+    setIsProcessingTranscript(true);
+    setSpeechTranscriptNote(
+      removeFillers ? 'Cleaning filler words and formatting transcript...' : 'Processing transcript...'
+    );
+
+    try {
+      const targetQuestion = questionsListRef.current[targetIndex] || null;
+      const recordedEntry = recordingsByQuestion[String(targetIndex)] || null;
+      const res = await processMockInterviewTranscript({
+        transcript: rawText,
+        sessionId: sessionIdRef.current || sessionId,
+        questionIndex: targetIndex,
+        durationMs: recordedEntry?.durationMs ?? null,
+        removeFillers,
+        questionText: targetQuestion?.description || targetQuestion?.question || '',
+        roleTitle: roleTitle || '',
+      });
+
+      if (res?.transcript) {
+        handleResponseChange(res.transcript);
+      }
+      if (res?.transcriptAnalysis) {
+        setTranscriptAnalysisByQuestion((prev) => ({
+          ...prev,
+          [String(targetIndex)]: {
+            ...res.transcriptAnalysis,
+            wordCount: res.wordCount,
+            estimatedWpm: res.estimatedWpm,
+          },
+        }));
+      }
+      setSpeechTranscriptNote(
+        removeFillers ? 'Transcript cleaned and processed.' : 'Transcript analysis updated.'
+      );
+    } catch (err) {
+      setSpeechTranscriptNote(
+        err.response?.data?.message || 'Could not process transcript right now.'
+      );
+    } finally {
+      setIsProcessingTranscript(false);
+    }
+  };
+
   const handleSwitchToTextMode = async () => {
     await stopVoiceRecording();
     if (typeof window !== 'undefined' && window.speechSynthesis) {
@@ -1237,15 +1372,22 @@ export default function MockInterviewSession() {
 
   const handleToggleVoiceRecording = async () => {
     if (isRecordingActive) {
-      await stopVoiceRecording();
+      const targetIdx = currentIndexRef.current;
+      const recordedEntry = await stopVoiceRecording();
+      if (recordedEntry?.blob) {
+        await transcribeRecordedAudio(recordedEntry, targetIdx, {
+          baseText: preRecordingTextRef.current,
+        });
+      }
       return;
     }
 
-    if (isRequestingMic || isStartingRecording) return;
+    if (isRequestingMic || isStartingRecording || isTranscribing) return;
 
     clearMicError();
     clearRecorderError();
     setSpeechTranscriptNote(null);
+    preRecordingTextRef.current = responsesRef.current[currentIndexRef.current] || '';
 
     const captureResult = await startAudioCapture(currentIndexRef.current);
     if (!captureResult?.started) {
@@ -2174,8 +2316,23 @@ export default function MockInterviewSession() {
                       />
                       <button
                         type="button"
+                        className="transcribe-audio-btn"
+                        onClick={() =>
+                          transcribeRecordedAudio(currentAudioRecording, currentIndex, {
+                            baseText: '',
+                          })
+                        }
+                        disabled={isTranscribing}
+                        title="Transcribe recorded audio using Speech-to-Text API"
+                      >
+                        <Sparkles size={15} />
+                        <span>{isTranscribing ? 'Transcribing...' : 'Transcribe Audio'}</span>
+                      </button>
+                      <button
+                        type="button"
                         className="delete-audio-btn"
                         onClick={() => clearAudioRecording(currentIndex)}
+                        disabled={isTranscribing}
                         title="Delete recorded audio for this question"
                       >
                         <Trash2 size={15} />
@@ -2205,6 +2362,50 @@ export default function MockInterviewSession() {
                     rows={4}
                   />
                 </div>
+
+                {String(responses[currentIndex] || '').trim() && !isRecordingActive && (
+                  <div className="transcript-processing-bar">
+                    <div className="transcript-processing-actions">
+                      <button
+                        type="button"
+                        className="process-transcript-btn"
+                        onClick={() => handleProcessCurrentTranscript({ removeFillers: true })}
+                        disabled={isProcessingTranscript || isTranscribing}
+                        title="Clean filler words, normalize punctuation, and analyze transcript"
+                      >
+                        <Sparkles size={14} />
+                        <span>
+                          {isProcessingTranscript ? 'Processing...' : 'Clean & Process Transcript'}
+                        </span>
+                      </button>
+                    </div>
+                    {transcriptAnalysisByQuestion[String(currentIndex)] && (
+                      <div className="transcript-analysis-metrics">
+                        <span className="transcript-metric-pill">
+                          {transcriptAnalysisByQuestion[String(currentIndex)].wordCount ?? 0} words
+                        </span>
+                        {transcriptAnalysisByQuestion[String(currentIndex)].estimatedWpm ? (
+                          <span className="transcript-metric-pill">
+                            {transcriptAnalysisByQuestion[String(currentIndex)].estimatedWpm} WPM (
+                            {transcriptAnalysisByQuestion[String(currentIndex)].paceLabel})
+                          </span>
+                        ) : null}
+                        <span className="transcript-metric-pill">
+                          {transcriptAnalysisByQuestion[String(currentIndex)].fillerCount ?? 0}{' '}
+                          fillers
+                        </span>
+                        <span className="transcript-metric-pill clarity">
+                          Clarity: {transcriptAnalysisByQuestion[String(currentIndex)].clarityScore ?? 0}%
+                        </span>
+                      </div>
+                    )}
+                    {transcriptAnalysisByQuestion[String(currentIndex)]?.warnings?.length > 0 && (
+                      <p className="transcript-analysis-warning">
+                        {transcriptAnalysisByQuestion[String(currentIndex)].warnings[0]}
+                      </p>
+                    )}
+                  </div>
+                )}
               </div>
             </div>
           )}

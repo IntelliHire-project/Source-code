@@ -311,6 +311,31 @@ export const MOCK_CANDIDATES = [
 export const enrichCandidateDetails = (candidate) => {
   if (!candidate) return null;
 
+  if (candidate.isLive) {
+    return {
+      ...candidate,
+      name: candidate.name || 'Candidate',
+      role: candidate.role || 'Applicant',
+      id: candidate.id ? String(candidate.id) : '#APP',
+      score: Number(candidate.score) || 0,
+      matchedSkills: Array.isArray(candidate.matchedSkills) ? candidate.matchedSkills : [],
+      missingSkills: Array.isArray(candidate.missingSkills) ? candidate.missingSkills : [],
+      matchBreakdown: candidate.matchBreakdown || {
+        skillMatch: 0,
+        experienceMatch: 0,
+        semanticSimilarity: 0,
+        educationAlignment: 0,
+      },
+      requiredExp: candidate.requiredExp || '0 Years',
+      candidateExp: candidate.candidateExp || '0 Years',
+      expInsight: candidate.expInsight || '',
+      educationDegree: candidate.educationDegree || 'Not specified',
+      educationSchool: candidate.educationSchool || '',
+      jobEducationReq: candidate.jobEducationReq || 'None required',
+      engineSummary: candidate.engineSummary || '',
+    };
+  }
+
   if (candidate.name === 'Sarah Jenkins') {
     return {
       ...candidate,
@@ -402,10 +427,17 @@ export const enrichCandidateDetails = (candidate) => {
 };
 
 export function CandidateDetailView({ candidate, onBack, onShortlist, onReject, onApprove }) {
+  const [showRawText, setShowRawText] = useState(false);
   if (!candidate) return null;
-  const score = Number(candidate.score) || 85;
+  const score = Number(candidate.score) || 0;
   const circumference = 263.89;
   const strokeDashoffset = circumference - (circumference * score) / 100;
+  const initials = (candidate.name || 'C')
+    .split(/\s+/)
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((p) => p[0].toUpperCase())
+    .join('');
 
   return (
     <div className="candidate-detail-view">
@@ -433,11 +465,28 @@ export function CandidateDetailView({ candidate, onBack, onShortlist, onReject, 
       {/* Candidate Profile Header Card */}
       <div className="detail-profile-card">
         <div className="profile-info-left">
-          <img
-            className="detail-avatar"
-            src={candidate.avatar}
-            alt={candidate.name}
-          />
+          {candidate.avatar ? (
+            <img
+              className="detail-avatar"
+              src={candidate.avatar}
+              alt={candidate.name}
+            />
+          ) : (
+            <div
+              className="detail-avatar"
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                background: 'rgba(240, 185, 11, 0.16)',
+                color: 'var(--accent)',
+                fontWeight: 700,
+                fontSize: '1.25rem',
+              }}
+            >
+              {initials}
+            </div>
+          )}
           <div className="profile-metadata">
             <h2 className="detail-name">{candidate.name}</h2>
             <p className="detail-title">{candidate.role}</p>
@@ -643,10 +692,51 @@ export function CandidateDetailView({ candidate, onBack, onShortlist, onReject, 
               </p>
             </div>
 
-            <div className="breakdown-actions">
-              <button className="btn-download-report" onClick={() => alert("Downloading PDF Report...")}>
-                <FileText size={16} style={{ marginRight: '8px' }} /> Download Report (PDF)
-              </button>
+            <div className="breakdown-actions" style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+              {candidate.cvUrl ? (
+                <a
+                  href={candidate.cvUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="btn-download-report"
+                  style={{ textDecoration: 'none', textAlign: 'center', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
+                >
+                  <ExternalLink size={16} style={{ marginRight: '8px' }} /> Original CV
+                </a>
+              ) : (
+                <button className="btn-download-report" onClick={() => alert("Downloading PDF Report...")}>
+                  <FileText size={16} style={{ marginRight: '8px' }} /> Download Report (PDF)
+                </button>
+              )}
+              {candidate.rawText && (
+                <button
+                  type="button"
+                  className="btn-download-report"
+                  style={{ background: 'rgba(255, 255, 255, 0.06)', borderColor: 'rgba(255,255,255,0.16)' }}
+                  onClick={() => setShowRawText((prev) => !prev)}
+                >
+                  <FileText size={16} style={{ marginRight: '8px' }} />
+                  {showRawText ? 'Hide Extracted Raw Text' : 'Extracted Raw Text'}
+                </button>
+              )}
+              {showRawText && candidate.rawText && (
+                <pre
+                  style={{
+                    marginTop: '8px',
+                    padding: '12px',
+                    maxHeight: '220px',
+                    overflow: 'auto',
+                    background: 'rgba(13, 14, 19, 0.85)',
+                    border: '1px solid var(--border-dark)',
+                    borderRadius: '8px',
+                    fontSize: '0.75rem',
+                    color: '#cbd5e1',
+                    whiteSpace: 'pre-wrap',
+                  }}
+                >
+                  {candidate.rawText}
+                </pre>
+              )}
             </div>
           </div>
         </div>

@@ -4,6 +4,8 @@ const {
   upsertApplicationWithScore,
   findRankedApplicationsByVacancyId,
   findApplicationsByCandidateId,
+  updateApplicationStatus,
+  updateApplicationScores,
 } = require('../models/applicationModel');
 const { evaluateCandidateMatch } = require('../services/matching/matchingEngine');
 const { localExtractFallback } = require('../services/nlpService');
@@ -168,9 +170,84 @@ const getMyApplicationHandler = async (req, res) => {
   }
 };
 
+/**
+ * PATCH /vacancies/:id/applications/:applicationId/status
+ * Updates an applicant's status (applied, shortlisted, rejected).
+ */
+const updateApplicationStatusHandler = async (req, res) => {
+  try {
+    const { id, applicationId } = req.params;
+    const { status } = req.body || {};
+    if (!['applied', 'shortlisted', 'rejected'].includes(status)) {
+      return errorResponse(res, 'Status must be applied, shortlisted, or rejected.', 400);
+    }
+
+    const vacancy = await findVacancyByIdOrCode(id);
+    if (!vacancy) {
+      return errorResponse(res, 'Vacancy not found.', 404);
+    }
+
+    const appId = parseInt(applicationId, 10);
+    if (!Number.isInteger(appId) || appId < 1) {
+      return errorResponse(res, 'Invalid application ID.', 400);
+    }
+
+    const updated = await updateApplicationStatus(vacancy.numericId, appId, status);
+    if (!updated) {
+      return errorResponse(res, 'Application not found.', 404);
+    }
+
+    return successResponse(res, 'Application status updated successfully.', { application: updated });
+  } catch (error) {
+    console.error('Error updating application status:', error);
+    return errorResponse(res, 'Failed to update application status.', 500);
+  }
+};
+
+/**
+ * POST /vacancies/:id/rankings/recalculate
+ * Re-evaluates all applications for a vacancy using its latest criteria/weights and returns dynamic rankings.
+ */
+const recalculateVacancyRankingsHandler = async (req, res) => {
+  try {
+    const { id } = req.params;
+    const vacancy = await findVacancyByIdOrCode(id);
+    if (!vacancy) {
+      return errorResponse(res, 'Vacancy not found.', 404);
+    }
+
+    const currentRankings = await findRankedApplicationsByVacancyId(vacancy.numericId);
+    for (const app of currentRankings) {
+      const candidateData = {
+        skills: app.extractedData?.skills || [],
+        education: app.extractedData?.education || [],
+        experience: app.extractedData?.experience || [],
+        projects: app.extractedData?.projects || [],
+        certifications: app.extractedData?.certifications || [],
+        bio: app.extractedData?.bio || '',
+        rawText: app.rawText || '',
+      };
+      const matchResult = evaluateCandidateMatch(vacancy, candidateData);
+      await updateApplicationScores(app.applicationId, matchResult);
+    }
+
+    const rankings = await findRankedApplicationsByVacancyId(vacancy.numericId);
+    return successResponse(res, 'Rankings recalculated successfully.', {
+      vacancy,
+      rankings,
+      total: rankings.length,
+    });
+  } catch (error) {
+    console.error('Error recalculating vacancy rankings:', error);
+    return errorResponse(res, 'Failed to recalculate vacancy rankings.', 500);
+  }
+};
+
 module.exports = {
   applyToVacancyHandler,
   getVacancyRankingsHandler,
   getMyApplicationsHandler,
   getMyApplicationHandler,
+  updateApplicationStatusHandler,
+  recalculateVacancyRankingsHandler,
 };

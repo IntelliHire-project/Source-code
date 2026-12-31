@@ -140,9 +140,61 @@ const findApplicationsByCandidateId = async (candidateId, applicationId = null) 
   }));
 };
 
+/**
+ * Updates the pipeline status (e.g. 'applied', 'shortlisted', 'rejected') of an application.
+ */
+const updateApplicationStatus = async (vacancyNumericId, applicationId, status) => {
+  const result = await db.query(
+    `UPDATE applications
+     SET status = $1, updated_at = NOW()
+     WHERE id = $2 AND vacancy_id = $3
+     RETURNING *`,
+    [status, applicationId, vacancyNumericId]
+  );
+  return result.rows[0] ? formatRankedRow(result.rows[0]) : null;
+};
+
+/**
+ * Updates computed matching scores on an existing application.
+ */
+const updateApplicationScores = async (applicationId, scoreData) => {
+  const result = await db.query(
+    `UPDATE applications
+     SET overall_score = $1,
+         skills_score = $2,
+         education_score = $3,
+         experience_score = $4,
+         projects_score = $5,
+         matched_skills = $6,
+         missing_required_skills = $7,
+         missing_preferred_skills = $8,
+         score_breakdown = $9,
+         matching_explanation = $10,
+         updated_at = NOW()
+     WHERE id = $11
+     RETURNING *`,
+    [
+      scoreData.overallScore ?? 0,
+      scoreData.skillsScore ?? 0,
+      scoreData.educationScore ?? 0,
+      scoreData.experienceScore ?? 0,
+      scoreData.projectsScore ?? 0,
+      JSON.stringify(scoreData.matchedSkills || []),
+      JSON.stringify(scoreData.missingRequiredSkills || []),
+      JSON.stringify(scoreData.missingPreferredSkills || []),
+      JSON.stringify(scoreData.scoreBreakdown || {}),
+      scoreData.explanation || '',
+      applicationId,
+    ]
+  );
+  return result.rows[0] ? formatRankedRow(result.rows[0]) : null;
+};
+
 module.exports = {
   formatRankedRow,
   upsertApplicationWithScore,
   findRankedApplicationsByVacancyId,
   findApplicationsByCandidateId,
+  updateApplicationStatus,
+  updateApplicationScores,
 };

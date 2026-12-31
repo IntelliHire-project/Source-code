@@ -111,18 +111,96 @@ async function getLiveAssessmentSubmissionState() {
   }
 }
 
+async function getLiveApplicationState() {
+  try {
+    const result = await db.query(`
+      SELECT
+        a.id,
+        a.candidate_id,
+        a.vacancy_id,
+        a.status,
+        a.overall_score,
+        a.skills_score,
+        a.education_score,
+        a.experience_score,
+        a.projects_score,
+        COALESCE(a.applied_at, a.created_at) AS applied_at,
+        COALESCE(NULLIF(TRIM(a.candidate_name), ''), u.full_name, 'Candidate') AS candidate_name,
+        v.title AS vacancy_title,
+        v.department AS vacancy_department
+      FROM applications a
+      LEFT JOIN vacancies v ON v.id = a.vacancy_id
+      LEFT JOIN candidates c ON c.id = a.candidate_id
+      LEFT JOIN users u ON u.id = c.user_id
+      ORDER BY a.overall_score DESC, COALESCE(a.applied_at, a.created_at) DESC
+    `);
+    return result?.rows || [];
+  } catch (err) {
+    console.warn('[AnalyticsModel] Application DB query warning:', err.message);
+    return [];
+  }
+}
+
 /**
  * 1. Get Applicant Analytics Data (Dynamically linked to actual vacancies & allocations)
  */
 async function getApplicantAnalytics({ position = 'all', department = 'all', search = '' } = {}) {
-  const liveRows = await getLiveDatabaseState();
-  const liveVacancies = await getLiveVacancyState();
+  const [liveRows, liveVacancies, liveApplications] = await Promise.all([
+    getLiveDatabaseState(),
+    getLiveVacancyState(),
+    getLiveApplicationState(),
+  ]);
 
   // Count allocated candidates per job position
   const allocationsByPosition = {};
   liveRows.forEach((row) => {
     if (row.candidate_name && row.job_position) {
       allocationsByPosition[row.job_position] = (allocationsByPosition[row.job_position] || 0) + 1;
+    }
+  });
+
+  // Aggregate live application counts per vacancy title (case-insensitive)
+  const sevenDaysAgoMs = Date.now() - 7 * 24 * 60 * 60 * 1000;
+  const liveAppsByPosition = {};
+  liveApplications.forEach((app) => {
+    const posTitle = String(app.vacancy_title || '').trim();
+    if (!posTitle) return;
+    const key = posTitle.toLowerCase();
+    if (!liveAppsByPosition[key]) {
+      liveAppsByPosition[key] = {
+        id: app.vacancy_id ? `V-${app.vacancy_id}` : key,
+        position: posTitle,
+        department: app.vacancy_department || 'General',
+        total: 0,
+        newApplicants: 0,
+        shortlisted: 0,
+        rejected: 0,
+        pending: 0,
+        scoreSum: 0,
+        scoreCount: 0,
+      };
+    }
+    const bucket = liveAppsByPosition[key];
+    bucket.total += 1;
+
+    const statusLower = String(app.status || 'applied').toLowerCase();
+    if (statusLower === 'shortlisted' || statusLower === 'interviewed' || statusLower === 'hired' || statusLower === 'allocated') {
+      bucket.shortlisted += 1;
+    } else if (statusLower === 'rejected') {
+      bucket.rejected += 1;
+    } else {
+      bucket.pending += 1;
+    }
+
+    const appliedTs = app.applied_at ? new Date(app.applied_at).getTime() : NaN;
+    if (!Number.isNaN(appliedTs) && appliedTs >= sevenDaysAgoMs) {
+      bucket.newApplicants += 1;
+    }
+
+    const score = Number(app.overall_score);
+    if (Number.isFinite(score) && score > 0) {
+      bucket.scoreSum += score;
+      bucket.scoreCount += 1;
     }
   });
 
@@ -136,10 +214,35 @@ async function getApplicantAnalytics({ position = 'all', department = 'all', sea
     };
   });
 
-  if (liveVacancies.length > 0) {
-    tableData = liveVacancies.map((vacancy) => {
+  if (liveVacancies.length > 0 || liveApplications.length > 0) {
+    const positionSource = liveVacancies.length > 0
+      ? liveVacancies
+      : Object.values(liveAppsByPosition).map((entry) => ({
+        id: entry.id,
+        title: entry.position,
+        department: entry.department,
+      }));
+
+    tableData = positionSource.map((vacancy) => {
+      const posKey = String(vacancy.title || '').toLowerCase();
+      const liveBucket = liveAppsByPosition[posKey];
+      const allocated = allocationsByPosition[vacancy.title] || 0;
+      if (liveBucket) {
+        return {
+          id: `V-${vacancy.id}`,
+          position: vacancy.title,
+          department: vacancy.department || liveBucket.department || 'General',
+          total: liveBucket.total,
+          newApplicants: liveBucket.newApplicants,
+          shortlisted: Math.max(liveBucket.shortlisted, allocated),
+          rejected: liveBucket.rejected,
+          pending: liveBucket.pending,
+          avgScore: liveBucket.scoreCount > 0 ? Math.round(liveBucket.scoreSum / liveBucket.scoreCount) : 0,
+        };
+      }
+
       const existing = tableData.find(
-        (item) => item.position.toLowerCase() === String(vacancy.title || '').toLowerCase()
+        (item) => item.position.toLowerCase() === posKey
       );
       return existing || {
         id: `V-${vacancy.id}`,
@@ -147,7 +250,7 @@ async function getApplicantAnalytics({ position = 'all', department = 'all', sea
         department: vacancy.department || 'General',
         total: 0,
         newApplicants: 0,
-        shortlisted: 0,
+        shortlisted: allocated,
         rejected: 0,
         pending: 0,
         avgScore: 0,
@@ -328,7 +431,10 @@ async function getAssessmentAnalytics() {
  * 3. Get Shortlisting Analytics (Accurately mirrors candidate allocation pipeline)
  */
 async function getShortlistingAnalytics({ role = 'all', status = 'all', search = '' } = {}) {
-  const liveRows = await getLiveDatabaseState();
+  const [liveRows, liveApplications] = await Promise.all([
+    getLiveDatabaseState(),
+    getLiveApplicationState(),
+  ]);
 
   // Create lookup of allocated candidate names from database
   const allocatedMap = {};
@@ -338,18 +444,50 @@ async function getShortlistingAnalytics({ role = 'all', status = 'all', search =
     }
   });
 
-  // Update candidate statuses dynamically from database
-  let candidates = BASE_CANDIDATES.map((c) => {
-    const liveSlotStatus = allocatedMap[c.name.toLowerCase()];
-    let candidateStatus = c.status;
-    if (liveSlotStatus) {
-      candidateStatus = liveSlotStatus === 'COMPLETED' ? 'INTERVIEWED' : 'ALLOCATED';
-    }
-    return {
-      ...c,
-      status: candidateStatus,
-    };
-  });
+  const liveShortlisted = liveApplications.filter((app) =>
+    ['shortlisted', 'allocated', 'interviewed', 'hired'].includes(String(app.status || '').toLowerCase())
+  );
+
+  // Use live shortlisted applications from PostgreSQL when available, else baseline candidates
+  let candidates = liveShortlisted.length > 0
+    ? liveShortlisted.map((app, index) => {
+      const score = Math.round(Number(app.overall_score) || 0);
+      const expScore = Number(app.experience_score) || 0;
+      const criteriaScore = [
+        Number(app.skills_score) >= 70,
+        expScore >= 70,
+        Number(app.education_score) >= 70,
+        score >= 70,
+        Number(app.projects_score) >= 70,
+      ].filter(Boolean).length;
+      const liveSlotStatus = allocatedMap[String(app.candidate_name || '').toLowerCase()];
+      const appStatusUpper = String(app.status || 'shortlisted').toUpperCase();
+      const candidateStatus = liveSlotStatus
+        ? (liveSlotStatus === 'COMPLETED' ? 'INTERVIEWED' : 'ALLOCATED')
+        : (appStatusUpper === 'HIRED' ? 'INTERVIEWED' : appStatusUpper);
+
+      return {
+        id: `APP-${String(app.id).padStart(3, '0')}`,
+        rank: `#${index + 1}`,
+        name: app.candidate_name,
+        role: app.vacancy_title || 'General Role',
+        score,
+        expMatch: expScore >= 75 ? 'Matched' : 'Partial Match',
+        status: candidateStatus,
+        criteriaMet: `${criteriaScore}/5 Criteria`,
+      };
+    })
+    : BASE_CANDIDATES.map((c) => {
+      const liveSlotStatus = allocatedMap[c.name.toLowerCase()];
+      let candidateStatus = c.status;
+      if (liveSlotStatus) {
+        candidateStatus = liveSlotStatus === 'COMPLETED' ? 'INTERVIEWED' : 'ALLOCATED';
+      }
+      return {
+        ...c,
+        status: candidateStatus,
+      };
+    });
 
   if (role && role !== 'all') {
     const roleLower = role.toLowerCase();
@@ -371,7 +509,8 @@ async function getShortlistingAnalytics({ role = 'all', status = 'all', search =
   const totalCandidates = candidates.length;
   const allocatedCount = candidates.filter((c) => c.status === 'ALLOCATED' || c.status === 'INTERVIEWED').length;
   const shortlistedPending = candidates.filter((c) => c.status === 'SHORTLISTED').length;
-  const rate = Math.round((totalCandidates / 48) * 100); // 9 candidates shortlisted out of 48 applicants = 19%
+  const applicantDenominator = liveApplications.length > 0 ? liveApplications.length : 48;
+  const rate = Math.round((totalCandidates / applicantDenominator) * 100);
 
   const stats = [
     { label: 'Total Shortlisted', value: totalCandidates },
@@ -409,7 +548,10 @@ async function getShortlistingAnalytics({ role = 'all', status = 'all', search =
  * 4. Get Recruitment Progress and Funnel (100% derived from live interview_slots)
  */
 async function getRecruitmentProgress() {
-  const liveRows = await getLiveDatabaseState();
+  const [liveRows, liveApplications] = await Promise.all([
+    getLiveDatabaseState(),
+    getLiveApplicationState(),
+  ]);
 
   // Deduplicate slots
   const slotMap = new Map();
@@ -442,15 +584,25 @@ async function getRecruitmentProgress() {
     { label: 'Pending Reschedule', value: rescheduleCount, change: rescheduleCount > 0 ? 'Requires attention' : 'All confirmed' },
   ];
 
-  // Cohesive hiring funnel matching the exact candidate pipeline
+  // Cohesive hiring funnel linked to live applications when present, else baseline counts
+  const hasLiveApps = liveApplications.length > 0;
+  const appliedCount = hasLiveApps ? liveApplications.length : 48;
+  const screenedCount = hasLiveApps
+    ? liveApplications.filter((a) => Number(a.overall_score) > 0 || String(a.status || '').toLowerCase() !== 'applied').length
+    : 32;
+  const shortlistedCount = hasLiveApps
+    ? liveApplications.filter((a) => ['shortlisted', 'allocated', 'interviewed', 'hired'].includes(String(a.status || '').toLowerCase())).length
+    : 9;
+  const toFunnelPct = (count) => (appliedCount > 0 ? Math.min(100, Math.round((count / appliedCount) * 100)) : 0);
+
   const funnelStages = [
-    { stage: 'Applied', count: 48, pct: 100, color: '#6B8CFF' },
-    { stage: 'CV Screened', count: 32, pct: 67, color: '#F0B90B' },
-    { stage: 'Shortlisted', count: 9, pct: 19, color: '#F0B90B' },
-    { stage: 'Assessment', count: 9, pct: 19, color: '#22C55E' },
-    { stage: 'Interview Allocated', count: allocatedSlots.length, pct: Math.round((allocatedSlots.length / 48) * 100), color: '#22C55E' },
-    { stage: 'Interview Completed', count: completedCount, pct: Math.round((completedCount / 48) * 100), color: '#22C55E' },
-    { stage: 'Hired (Offer Accepted)', count: Math.max(hiredCount, 1), pct: 2, color: '#22C55E' },
+    { stage: 'Applied', count: appliedCount, pct: 100, color: '#6B8CFF' },
+    { stage: 'CV Screened', count: screenedCount, pct: toFunnelPct(screenedCount), color: '#F0B90B' },
+    { stage: 'Shortlisted', count: shortlistedCount, pct: toFunnelPct(shortlistedCount), color: '#F0B90B' },
+    { stage: 'Assessment', count: shortlistedCount, pct: toFunnelPct(shortlistedCount), color: '#22C55E' },
+    { stage: 'Interview Allocated', count: allocatedSlots.length, pct: toFunnelPct(allocatedSlots.length), color: '#22C55E' },
+    { stage: 'Interview Completed', count: completedCount, pct: toFunnelPct(completedCount), color: '#22C55E' },
+    { stage: 'Hired (Offer Accepted)', count: Math.max(hiredCount, 1), pct: toFunnelPct(Math.max(hiredCount, 1)), color: '#22C55E' },
   ];
 
   // Live stage records mapped from slots

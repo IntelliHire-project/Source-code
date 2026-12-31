@@ -1177,6 +1177,75 @@ const validateUploadAudio = (req, res, next) => {
   return next();
 };
 
+/**
+ * Validates multipart metadata for transcribing a mock interview audio recording.
+ * Must run after Multer (`uploadInterviewAudio`) so `req.file` and `req.body` are parsed.
+ */
+const validateTranscribeAudio = (req, res, next) => {
+  const rawIndex =
+    req.params?.questionIndex !== undefined
+      ? req.params.questionIndex
+      : req.body?.questionIndex;
+
+  const hasSessionQuestionTarget =
+    Boolean(req.params?.id) &&
+    rawIndex !== undefined &&
+    rawIndex !== null &&
+    String(rawIndex).trim() !== '';
+
+  if ((!req.file || !req.file.buffer || req.file.buffer.length === 0) && !hasSessionQuestionTarget) {
+    return errorResponse(res, 'An audio file (field "audio") is required.', 400);
+  }
+
+  if (rawIndex !== undefined && rawIndex !== null && String(rawIndex).trim() !== '') {
+    const idx = Number(rawIndex);
+    if (!Number.isInteger(idx) || idx < 0) {
+      return errorResponse(res, 'questionIndex must be a non-negative integer.', 400);
+    }
+  }
+
+  if (req.body?.language !== undefined && req.body.language !== null) {
+    if (typeof req.body.language !== 'string' || req.body.language.trim().length > 20) {
+      return errorResponse(res, 'language must be a valid short language code.', 400);
+    }
+  }
+
+  return next();
+};
+
+/**
+ * Validates JSON body for transcript processing requests.
+ */
+const validateProcessTranscript = (req, res, next) => {
+  const { transcript, text, answerText, durationMs, removeFillers } = req.body || {};
+  const rawText = transcript !== undefined ? transcript : text !== undefined ? text : answerText;
+
+  if (rawText !== undefined && rawText !== null && typeof rawText !== 'string') {
+    return errorResponse(res, 'transcript must be a string.', 400);
+  }
+
+  if (typeof rawText === 'string' && rawText.length > 12000) {
+    return errorResponse(res, 'transcript must not exceed 12000 characters.', 400);
+  }
+
+  if (!req.params?.id && (rawText === undefined || rawText === null)) {
+    return errorResponse(res, 'transcript text is required.', 400);
+  }
+
+  if (durationMs !== undefined && durationMs !== null && durationMs !== '') {
+    const parsed = Number(durationMs);
+    if (!Number.isFinite(parsed) || parsed < 0) {
+      return errorResponse(res, 'durationMs must be a non-negative number.', 400);
+    }
+  }
+
+  if (removeFillers !== undefined && typeof removeFillers !== 'boolean') {
+    return errorResponse(res, 'removeFillers must be a boolean.', 400);
+  }
+
+  return next();
+};
+
 module.exports = {
   ALLOWED_CATEGORIES,
   validateCreateRole,
@@ -1197,5 +1266,7 @@ module.exports = {
   validateSessionTimer,
   validateLoadSessionJdQuestions,
   validateUploadAudio,
+  validateTranscribeAudio,
+  validateProcessTranscript,
 };
 
