@@ -20,6 +20,7 @@ const {
   getAllEvaluations,
   getPanelMemberList,
   getShortlistedCandidates,
+  getCandidateInterviews,
   clearAllInterviewData,
 } = require('../models/interviewModel');
 const { sendInterviewReminderEmail } = require('../services/mailService');
@@ -355,6 +356,23 @@ const getShortlistedCandidatesHandler = async (req, res) => {
 };
 
 /**
+ * Get scheduled interviews for the authenticated candidate (or ?email= lookup)
+ */
+const getMyInterviewsHandler = async (req, res) => {
+  try {
+    const candidateEmail = req.user?.email || req.query?.email || '';
+    if (!String(candidateEmail).trim()) {
+      return errorResponse(res, 'Candidate email is required to retrieve scheduled interviews.', 400);
+    }
+    const interviews = await getCandidateInterviews(candidateEmail);
+    return successResponse(res, 'Candidate interviews retrieved successfully.', { interviews });
+  } catch (error) {
+    console.error('Error fetching candidate interviews:', error);
+    return errorResponse(res, 'Failed to fetch candidate interviews.', 500);
+  }
+};
+
+/**
  * Clear all interview tables (reset)
  */
 const clearAllSlotsHandler = async (req, res) => {
@@ -457,6 +475,7 @@ module.exports = {
   getEvaluationsHandler,
   getPanelMembersHandler,
   getShortlistedCandidatesHandler,
+  getMyInterviewsHandler,
   clearAllSlotsHandler,
   sendRemindersHandler,
 };

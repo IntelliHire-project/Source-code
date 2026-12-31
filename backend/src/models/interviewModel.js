@@ -1451,6 +1451,66 @@ const getShortlistedCandidates = async (filters = {}) => {
 };
 
 /**
+ * Fetch scheduled interviews for a specific candidate by email address.
+ */
+const getCandidateInterviews = async (candidateEmail) => {
+  const normalizedEmail = String(candidateEmail || '').trim().toLowerCase();
+  if (!normalizedEmail) {
+    return [];
+  }
+
+  const { rows } = await db.query(
+    `SELECT
+       a.id AS allocation_id,
+       a.slot_id,
+       a.candidate_app_id,
+       a.candidate_name,
+       a.candidate_email,
+       a.status AS allocation_status,
+       s.job_position,
+       s.round,
+       s.interview_date,
+       s.start_time,
+       s.end_time,
+       s.interview_type,
+       s.status AS slot_status,
+       s.meeting_location,
+       s.panel_name,
+       s.additional_notes,
+       s.allow_direct_reschedule,
+       s.reschedule_notice_hours,
+       s.max_reschedules_allowed
+     FROM interview_allocations a
+     JOIN interview_slots s ON s.id = a.slot_id
+     WHERE LOWER(TRIM(a.candidate_email)) = $1
+     ORDER BY s.interview_date ASC, s.start_time ASC`,
+    [normalizedEmail]
+  );
+
+  return rows.map((row) => ({
+    allocationId: row.allocation_id,
+    slotId: row.slot_id,
+    candidateId: row.candidate_app_id,
+    candidateName: row.candidate_name || 'Candidate',
+    candidateEmail: row.candidate_email || normalizedEmail,
+    jobPosition: row.job_position || 'Senior Software Engineer',
+    round: row.round || 'Technical Interview',
+    interviewDate: toIsoDateString(row.interview_date),
+    displayDate: toDisplayDateString(row.interview_date),
+    startTime: row.start_time || '09:30 AM',
+    endTime: row.end_time || '10:30 AM',
+    interviewType: row.interview_type || 'Online',
+    meetingLocation: row.meeting_location || '',
+    panelName: row.panel_name || 'Interview Panel',
+    additionalNotes: row.additional_notes || '',
+    status: row.slot_status || row.allocation_status || 'SCHEDULED',
+    allowDirectReschedule: row.allow_direct_reschedule !== false,
+    rescheduleNoticeHours: row.reschedule_notice_hours || '24',
+    maxReschedulesAllowed: row.max_reschedules_allowed || '2',
+  }));
+};
+
+/**
  * Truncate / clean all interview tables
  */
 const clearAllInterviewData = async () => {
@@ -1481,6 +1541,7 @@ module.exports = {
   getAllEvaluations,
   getPanelMemberList,
   getShortlistedCandidates,
+  getCandidateInterviews,
   clearAllInterviewData,
 };
 

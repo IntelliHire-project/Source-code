@@ -26,6 +26,7 @@ const {
   getAllEvaluations,
   getPanelMemberList,
   getShortlistedCandidates,
+  getCandidateInterviews,
   clearAllInterviewData,
 } = require('../../models/interviewModel');
 
@@ -823,6 +824,66 @@ describe('interviewModel Unit Tests', () => {
           jobPosition: 'Senior Software Engineer',
           score: 88,
           status: 'SHORTLISTED',
+        },
+      ]);
+    });
+
+    test('getCandidateInterviews returns scheduled interviews matched by candidate email', async () => {
+      expect(await getCandidateInterviews('   ')).toEqual([]);
+      expect(db.query).not.toHaveBeenCalled();
+
+      db.query.mockResolvedValueOnce({
+        rows: [
+          {
+            allocation_id: 9,
+            slot_id: 4,
+            candidate_app_id: 'APP-001',
+            candidate_name: 'Alice Fernando',
+            candidate_email: 'alice@example.com',
+            allocation_status: 'ALLOCATED',
+            job_position: 'Senior Software Engineer',
+            round: 'Technical Interview',
+            interview_date: '2026-12-28',
+            start_time: '09:30 AM',
+            end_time: '10:30 AM',
+            interview_type: 'Online',
+            slot_status: 'SCHEDULED',
+            meeting_location: 'https://meet.google.com/abc-defg-hij',
+            panel_name: 'Panel A (Technical Leads)',
+            additional_notes: 'Join 5 minutes early',
+            allow_direct_reschedule: true,
+            reschedule_notice_hours: '24',
+            max_reschedules_allowed: '2',
+          },
+        ],
+      });
+
+      const interviews = await getCandidateInterviews('  Alice@Example.com ');
+      expect(db.query).toHaveBeenCalledWith(
+        expect.stringContaining('LOWER(TRIM(a.candidate_email)) = $1'),
+        ['alice@example.com']
+      );
+      expect(interviews).toEqual([
+        {
+          allocationId: 9,
+          slotId: 4,
+          candidateId: 'APP-001',
+          candidateName: 'Alice Fernando',
+          candidateEmail: 'alice@example.com',
+          jobPosition: 'Senior Software Engineer',
+          round: 'Technical Interview',
+          interviewDate: '2026-12-28',
+          displayDate: '28 Dec 2026',
+          startTime: '09:30 AM',
+          endTime: '10:30 AM',
+          interviewType: 'Online',
+          meetingLocation: 'https://meet.google.com/abc-defg-hij',
+          panelName: 'Panel A (Technical Leads)',
+          additionalNotes: 'Join 5 minutes early',
+          status: 'SCHEDULED',
+          allowDirectReschedule: true,
+          rescheduleNoticeHours: '24',
+          maxReschedulesAllowed: '2',
         },
       ]);
     });

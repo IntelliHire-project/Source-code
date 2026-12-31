@@ -25,6 +25,7 @@ jest.mock('../../controllers/interviewController', () => ({
   getEvaluationsHandler: jest.fn(),
   getPanelMembersHandler: jest.fn(),
   getShortlistedCandidatesHandler: jest.fn(),
+  getMyInterviewsHandler: jest.fn(),
   clearAllSlotsHandler: jest.fn(),
   sendRemindersHandler: jest.fn(),
 }));
@@ -48,6 +49,7 @@ describe('interviewRoutes Unit Tests', () => {
 
     expect(routes).toContainEqual({ path: '/panel-members', methods: ['get'] });
     expect(routes).toContainEqual({ path: '/shortlisted-candidates', methods: ['get'] });
+    expect(routes).toContainEqual({ path: '/my-interviews', methods: ['get'] });
     expect(routes).toContainEqual({ path: '/slots-clear-all', methods: ['delete'] });
     expect(routes).toContainEqual({ path: '/slots', methods: ['get'] });
     expect(routes).toContainEqual({ path: '/slots/:id', methods: ['get'] });
@@ -98,6 +100,7 @@ describe('interviewRoutes Unit Tests', () => {
 
     expect(findHandler('/panel-members', 'get')).toBe(controller.getPanelMembersHandler);
     expect(findHandler('/shortlisted-candidates', 'get')).toBe(controller.getShortlistedCandidatesHandler);
+    expect(findHandler('/my-interviews', 'get')).toBe(controller.getMyInterviewsHandler);
     expect(findHandler('/slots/bulk', 'post')).toBe(controller.bulkCreateSlotsHandler);
     expect(findHandler('/reschedule-direct', 'post')).toBe(controller.directRescheduleHandler);
     expect(findHandler('/reminders/send', 'post')).toBe(controller.sendRemindersHandler);

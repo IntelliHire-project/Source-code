@@ -536,5 +536,58 @@ describe('Interview Management API & Database Integration Tests', () => {
         },
       ]);
     });
+
+    test('GET /api/interviews/my-interviews validates email and returns candidate schedule', async () => {
+      const missingRes = await request(app).get('/api/interviews/my-interviews');
+      expect(missingRes.status).toBe(400);
+      expect(missingRes.body.working).toBe(false);
+
+      const candidateToken = signToken({
+        id: 101,
+        email: 'alice@example.com',
+        fullName: 'Alice Fernando',
+        role: 'candidate',
+      });
+
+      db.query.mockResolvedValueOnce({
+        rows: [
+          {
+            allocation_id: 9,
+            slot_id: 4,
+            candidate_app_id: 'APP-001',
+            candidate_name: 'Alice Fernando',
+            candidate_email: 'alice@example.com',
+            allocation_status: 'ALLOCATED',
+            job_position: 'Senior Software Engineer',
+            round: 'Technical Interview',
+            interview_date: '2026-12-28',
+            start_time: '09:30 AM',
+            end_time: '10:30 AM',
+            interview_type: 'Online',
+            slot_status: 'SCHEDULED',
+            meeting_location: 'https://meet.google.com/abc-defg-hij',
+            panel_name: 'Panel A (Technical Leads)',
+            additional_notes: '',
+            allow_direct_reschedule: true,
+            reschedule_notice_hours: '24',
+            max_reschedules_allowed: '2',
+          },
+        ],
+      });
+
+      const res = await request(app)
+        .get('/api/interviews/my-interviews')
+        .set('Authorization', `Bearer ${candidateToken}`);
+
+      expect(res.status).toBe(200);
+      expect(res.body.working).toBe(true);
+      expect(res.body.interviews).toHaveLength(1);
+      expect(res.body.interviews[0]).toMatchObject({
+        slotId: 4,
+        candidateEmail: 'alice@example.com',
+        displayDate: '28 Dec 2026',
+        status: 'SCHEDULED',
+      });
+    });
   });
 });

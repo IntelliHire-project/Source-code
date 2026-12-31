@@ -20,6 +20,7 @@ jest.mock('../../models/interviewModel', () => ({
   getAllEvaluations: jest.fn(),
   getPanelMemberList: jest.fn(),
   getShortlistedCandidates: jest.fn(),
+  getCandidateInterviews: jest.fn(),
   clearAllInterviewData: jest.fn(),
 }));
 
@@ -58,6 +59,7 @@ const {
   getAllEvaluations,
   getPanelMemberList,
   getShortlistedCandidates,
+  getCandidateInterviews,
   clearAllInterviewData,
 } = require('../../models/interviewModel');
 const {
@@ -86,6 +88,7 @@ const {
   getEvaluationsHandler,
   getPanelMembersHandler,
   getShortlistedCandidatesHandler,
+  getMyInterviewsHandler,
   clearAllSlotsHandler,
   sendRemindersHandler,
 } = require('../../controllers/interviewController');
@@ -584,6 +587,30 @@ describe('interviewController Unit Tests', () => {
         res,
         'Shortlisted candidates retrieved successfully.',
         { candidates: mockCandidates }
+      );
+    });
+
+    test('getMyInterviewsHandler validates email and returns candidate interviews from auth user', async () => {
+      req.user = null;
+      req.query = {};
+      await getMyInterviewsHandler(req, res);
+      expect(errorResponse).toHaveBeenCalledWith(
+        res,
+        'Candidate email is required to retrieve scheduled interviews.',
+        400
+      );
+
+      jest.clearAllMocks();
+      const mockInterviews = [{ slotId: 4, candidateEmail: 'alice@example.com' }];
+      getCandidateInterviews.mockResolvedValueOnce(mockInterviews);
+      req.user = { email: 'alice@example.com' };
+
+      await getMyInterviewsHandler(req, res);
+      expect(getCandidateInterviews).toHaveBeenCalledWith('alice@example.com');
+      expect(successResponse).toHaveBeenCalledWith(
+        res,
+        'Candidate interviews retrieved successfully.',
+        { interviews: mockInterviews }
       );
     });
   });
