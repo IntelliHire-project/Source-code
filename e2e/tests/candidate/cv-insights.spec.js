@@ -42,13 +42,10 @@ async function waitForInitialAnalysisToSettle(page) {
  */
 async function stubCVInsightsApi(page, insightsOverrides = {}) {
   const insights = {
-    strengths: ['Demonstrates measurable impact in previous engineering roles.'],
     weaknesses: ['CV lacks a dedicated professional summary section.'],
     suggestions: [
       { text: 'Add a concise professional summary at the top of the CV.' },
     ],
-    presentKeywords: ['JavaScript', 'React', 'Node.js'],
-    missingKeywords: [],
     ...insightsOverrides,
   };
 
@@ -160,9 +157,9 @@ test.describe('Candidate CV Insights — Frontend UI & Interactions', () => {
     await loginAndNavigateToInsights(page);
 
     // Check each tab displays the sample insights.
-    const strengthsTab = page.locator('.cv-insights__tab', { hasText: 'Strengths' });
-    await expect(strengthsTab).toHaveClass(/cv-insights__tab--active/);
-    await expect(page.locator('.insight-item').first()).toBeVisible();
+    const suggestionsTab = page.locator('.cv-insights__tab', { hasText: 'Suggestions' });
+    await expect(suggestionsTab).toHaveClass(/cv-insights__tab--active/);
+    await expect(page.locator('.insight-item').first()).toContainText('Add a concise professional summary');
 
     const weaknessesTab = page.locator('.cv-insights__tab', { hasText: 'Weaknesses' });
     await weaknessesTab.click();
@@ -172,20 +169,31 @@ test.describe('Candidate CV Insights — Frontend UI & Interactions', () => {
     await expect(page.locator('.cv-insights__tab')).toHaveCount(2);
   });
 
-  test('compares the selected CV with a pasted job description', async ({ page }) => {
-    await page.route('**/api/auth/candidate/cvs/42/compare-job', async (route) => {
-      expect(route.request().postDataJSON()).toEqual({ jobDescription: 'Engineer: React and AWS' });
-      await route.fulfill({ json: { comparison: { requirements: [
-        { requirement: 'React', evidence: 'React project', status: 'matched' },
-        { requirement: 'AWS', evidence: 'Not found in CV', status: 'not_found' },
-      ] } } });
+  test('marks job target skills against the active CV', async ({ page }) => {
+    // Use sample job and CV skill data without accessing a real candidate CV.
+    const vacancy = {
+      id: 'VAC-123', title: 'Engineer', company: 'Example', location: 'Remote',
+      description: 'Build software', skills: ['React', 'AWS'],
+    };
+    await page.route('**/api/vacancies/published*', async (route) => {
+      await route.fulfill({ json: { vacancies: [vacancy], totalPages: 1 } });
+    });
+    await page.route('**/api/vacancies/published/VAC-123', async (route) => {
+      await route.fulfill({ json: { vacancy } });
+    });
+    await page.route('**/api/auth/candidate/cvs/active/skills', async (route) => {
+      await route.fulfill({ json: { activeCV: { id: 42, name: 'First.pdf' }, skills: ['React'] } });
     });
     await loginAndNavigateToInsights(page);
-    await page.getByRole('link', { name: /Compare this CV with a job/ }).click();
-    await page.getByLabel('Job description').fill('Engineer: React and AWS');
-    await page.getByRole('button', { name: 'Compare', exact: true }).click();
-    await expect(page.getByRole('table')).toContainText('React project');
-    await expect(page.getByRole('table')).toContainText('AWS');
+    await page.goto('/candidate/jobs');
+    await page.getByRole('button', { name: /view details/i }).click();
+    const targets = page.getByRole('region', { name: 'TARGET SKILLS' });
+    await expect(targets.getByText('React')).toHaveClass(/job-detail__skill-tag/);
+    // The original target tags remain separate from the CV match statuses.
+    const result = page.getByRole('region', { name: 'CV SKILL COMPARISON' });
+    await expect(result).toContainText('First.pdf');
+    await expect(result.getByRole('listitem').filter({ hasText: 'React' })).toContainText('Found in CV');
+    await expect(result.getByRole('listitem').filter({ hasText: 'AWS' })).toContainText('Not found in CV');
   });
 
   test('should display validation error when uploading non-PDF file', async ({ page }) => {
@@ -267,6 +275,34 @@ test.describe('Candidate CV Insights — Frontend UI & Interactions', () => {
     await expect(alert).toContainText('uploaded successfully and set as active document!');
 
     await expect(page.locator('.cv-insights__cv-trigger-name')).toContainText(testPdfName);
+  });
+
+  test('gives the assistant more space and preserves long response paragraphs', async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    const reply = `First paragraph.\n\nSecond paragraph.\n\n${'Long skill '.repeat(200)}${'x'.repeat(500)}`;
+    await page.route('**/api/auth/candidate/cvs/*/chat', async (route) => {
+      await route.fulfill({ json: { reply } });
+    });
+    await loginAndNavigateToInsights(page);
+
+    // Check desktop proportions, then verify wrapping and scrolling on mobile.
+    const analysis = page.locator('.cv-insights__analysis');
+    const chat = page.locator('.cv-insights__chat');
+    const analysisBox = await analysis.boundingBox();
+    const chatBox = await chat.boundingBox();
+    expect(chatBox.width / (chatBox.width + analysisBox.width)).toBeCloseTo(0.6, 2);
+
+    await page.locator('.chat-panel__input').fill('Review my CV');
+    await page.locator('.chat-panel__send-btn').click();
+    const bubble = page.locator('.chat-message--ai .chat-message__bubble').last();
+    await expect(bubble).toHaveText(reply);
+    await expect(bubble).toHaveCSS('white-space', 'pre-wrap');
+    expect(await bubble.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true);
+
+    await page.setViewportSize({ width: 390, height: 844 });
+    expect((await page.locator('.chat-panel').boundingBox()).height).toBeGreaterThanOrEqual(500);
+    expect(await bubble.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true);
+    expect(await page.locator('.chat-panel__messages').evaluate((element) => element.scrollHeight > element.clientHeight)).toBe(true);
   });
 
   test('should send a question to the CV Assistant and receive response', async ({ page }) => {
@@ -453,12 +489,12 @@ test.describe('Candidate CV Insights — live AI', () => {
     const body = await first.json();
     const insights = body.insights || body.data?.insights;
     expect(body.cached ?? body.data?.cached).toBe(false);
-    expect(Array.isArray(insights.strengths)).toBe(true);
     expect(Array.isArray(insights.weaknesses)).toBe(true);
     expect(Array.isArray(insights.suggestions)).toBe(true);
-    expect(Array.isArray(insights.presentKeywords)).toBe(true);
+    expect(insights.strengths).toBeUndefined();
+    expect(insights.presentKeywords).toBeUndefined();
     expect(insights.atsScore).toBeUndefined();
-    expect(insights.missingKeywords).toEqual([]);
+    expect(insights.missingKeywords).toBeUndefined();
     const second = await fetch(`${BASE_URL}/auth/candidate/cvs/${cvId}/insights`, { headers });
     expect(second.status).toBe(200);
     const cached = await second.json();
