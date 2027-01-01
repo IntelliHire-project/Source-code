@@ -166,13 +166,16 @@ const resolveScoreText = (sub, inv) => {
 };
 
 /**
- * Merges live candidate invitations, published assessments, submissions, and localStorage drafts
+ * Merges live candidate invitations, submissions, and assessment metadata
  * into deduplicated assessment cards for CandidateAssessmentsListPage.
+ * By default (`includePublic = false`), only assessments the candidate was
+ * invited to or already submitted are included.
  * @param {object} [params]
  * @param {Array} [params.assessments=[]]
  * @param {Array} [params.submissions=[]]
  * @param {Array} [params.invitations=[]]
  * @param {string|number|null} [params.userId=null]
+ * @param {boolean} [params.includePublic=false]
  * @returns {Array}
  */
 export const mergeCandidateAssessments = ({
@@ -180,68 +183,93 @@ export const mergeCandidateAssessments = ({
   submissions = [],
   invitations = [],
   userId = null,
+  includePublic = false,
 } = {}) => {
   const submissionMap = new Map();
   submissions.forEach((sub) => {
-    if (sub.assessmentCode) submissionMap.set(String(sub.assessmentCode).toLowerCase(), sub);
-    if (sub.assessmentId != null) submissionMap.set(`id:${sub.assessmentId}`, sub);
+    if (sub?.assessmentCode) submissionMap.set(String(sub.assessmentCode).toLowerCase(), sub);
+    if (sub?.assessmentId != null) submissionMap.set(`id:${sub.assessmentId}`, sub);
   });
 
-  const liveAssessByCode = new Map();
-  const liveAssessById = new Map();
-  const publishedAssessments = assessments.filter((item) => {
-    const st = String(item.status || '').toLowerCase();
-    return st === 'active' || st === 'published';
-  });
-
-  publishedAssessments.forEach((item) => {
+  const allAssessByCode = new Map();
+  const allAssessById = new Map();
+  assessments.forEach((item) => {
+    if (!item) return;
     const code = item.assessmentCode || item.id;
-    if (code != null) liveAssessByCode.set(String(code).toLowerCase(), item);
-    if (item.numericId != null) liveAssessById.set(`id:${item.numericId}`, item);
+    if (code != null) allAssessByCode.set(String(code).toLowerCase(), item);
+    if (item.numericId != null) allAssessById.set(`id:${item.numericId}`, item);
+  });
+
+  const publishedAssessments = assessments.filter((item) => {
+    const st = String(item?.status || '').toLowerCase();
+    return st === 'active' || st === 'published';
   });
 
   const entries = [];
   const seenCodes = new Set();
   const seenIds = new Set();
 
-  // 1. Prioritize direct candidate invitations
+  const registerSeen = (rawCode, numericId) => {
+    const codeKey =
+      rawCode != null && String(rawCode).trim() !== '' ? String(rawCode).toLowerCase() : null;
+    const numKey = numericId != null ? `id:${numericId}` : null;
+
+    if ((codeKey && seenCodes.has(codeKey)) || (numKey && seenIds.has(numKey))) {
+      return { seen: true, codeKey, numKey };
+    }
+    if (codeKey) seenCodes.add(codeKey);
+    if (numKey) seenIds.add(numKey);
+    return { seen: false, codeKey, numKey };
+  };
+
+  const lookupLiveAssessment = (codeKey, numKey) =>
+    (codeKey && allAssessByCode.get(codeKey)) || (numKey && allAssessById.get(numKey)) || null;
+
+  // 1. Prioritize direct candidate invitations (excluding Skipped)
   invitations.forEach((inv) => {
     if (!inv || inv.status === 'Skipped') return;
     const rawCode = inv.assessmentCode || (inv.assessmentId != null ? String(inv.assessmentId) : null);
-    const codeKey = rawCode ? String(rawCode).toLowerCase() : null;
-    const numKey = inv.assessmentId != null ? `id:${inv.assessmentId}` : null;
+    const { seen, codeKey, numKey } = registerSeen(rawCode, inv.assessmentId);
+    if (seen) return;
 
-    if ((codeKey && seenCodes.has(codeKey)) || (numKey && seenIds.has(numKey))) return;
-    if (codeKey) seenCodes.add(codeKey);
-    if (numKey) seenIds.add(numKey);
-
-    const liveAssess =
-      (codeKey && liveAssessByCode.get(codeKey)) ||
-      (numKey && liveAssessById.get(numKey)) ||
-      null;
-    entries.push({ inv, liveAssess });
+    entries.push({ inv, sub: null, liveAssess: lookupLiveAssessment(codeKey, numKey) });
   });
 
-  // 2. Include remaining published assessments not covered by invitations
-  publishedAssessments.forEach((item) => {
-    const rawCode = item.assessmentCode || item.id;
-    const codeKey = rawCode != null ? String(rawCode).toLowerCase() : null;
-    const numKey = item.numericId != null ? `id:${item.numericId}` : null;
+  // 2. Include candidate submissions even when no invitation record exists
+  submissions.forEach((sub) => {
+    if (!sub) return;
+    const rawCode = sub.assessmentCode || (sub.assessmentId != null ? String(sub.assessmentId) : null);
+    const { seen, codeKey, numKey } = registerSeen(rawCode, sub.assessmentId);
+    if (seen) return;
 
-    if ((codeKey && seenCodes.has(codeKey)) || (numKey && seenIds.has(numKey))) return;
-    if (codeKey) seenCodes.add(codeKey);
-    if (numKey) seenIds.add(numKey);
-
-    entries.push({ inv: null, liveAssess: item });
+    entries.push({ inv: null, sub, liveAssess: lookupLiveAssessment(codeKey, numKey) });
   });
 
-  return entries.map(({ inv, liveAssess }) => {
-    const id = liveAssess?.assessmentCode || inv?.assessmentCode || liveAssess?.id || inv?.assessmentId;
-    const numericId = liveAssess?.numericId ?? inv?.assessmentId ?? null;
+  // 3. Optionally include remaining uninvited published assessments
+  if (includePublic) {
+    publishedAssessments.forEach((item) => {
+      const rawCode = item.assessmentCode || item.id;
+      const { seen } = registerSeen(rawCode, item.numericId);
+      if (seen) return;
+
+      entries.push({ inv: null, sub: null, liveAssess: item });
+    });
+  }
+
+  return entries.map(({ inv, sub, liveAssess }) => {
+    const id =
+      liveAssess?.assessmentCode ||
+      inv?.assessmentCode ||
+      sub?.assessmentCode ||
+      liveAssess?.id ||
+      inv?.assessmentId ||
+      sub?.assessmentId;
+    const numericId = liveAssess?.numericId ?? inv?.assessmentId ?? sub?.assessmentId ?? null;
     const codeKey = id != null ? String(id).toLowerCase() : null;
     const numKey = numericId != null ? `id:${numericId}` : null;
 
     const matchedSub =
+      sub ||
       (codeKey && submissionMap.get(codeKey)) ||
       (numKey && submissionMap.get(numKey)) ||
       null;
@@ -271,9 +299,20 @@ export const mergeCandidateAssessments = ({
     return {
       id,
       numericId,
-      title: liveAssess?.title || liveAssess?.name || inv?.assessmentTitle || 'Technical Assessment',
-      jobRole: liveAssess?.jobRole || liveAssess?.role || liveAssess?.vacancy || inv?.jobRole || 'Software Engineering',
-      company: liveAssess?.company || inv?.company || 'IntelliHire Partner',
+      title:
+        liveAssess?.title ||
+        liveAssess?.name ||
+        inv?.assessmentTitle ||
+        matchedSub?.assessmentTitle ||
+        'Technical Assessment',
+      jobRole:
+        liveAssess?.jobRole ||
+        liveAssess?.role ||
+        liveAssess?.vacancy ||
+        inv?.jobRole ||
+        matchedSub?.jobRole ||
+        'Software Engineering',
+      company: liveAssess?.company || inv?.company || matchedSub?.company || 'IntelliHire Partner',
       dueDate,
       duration: `${liveAssess?.duration || inv?.duration || 60} mins`,
       questionsCount:

@@ -90,83 +90,154 @@ describe('assessmentInviteUtils', () => {
     expect(loadAssessmentDraft(key)).toBeNull();
   });
 
-  test('mergeCandidateAssessments deduplicates invitations and assessments and maps invite/draft/submission statuses', () => {
+  test('mergeCandidateAssessments excludes uninvited active assessments by default and deduplicates invitations', () => {
     const draftKey = buildAssessmentDraftKey({ userId: 10, assessmentId: 'A-2002' });
     saveAssessmentDraft(draftKey, { answers: { Q1: 0 } });
 
-    const merged = mergeCandidateAssessments({
+    const sampleAssessments = [
+      {
+        id: 5,
+        numericId: 5,
+        assessmentCode: 'A-1001',
+        title: 'React Screen',
+        status: 'Active',
+        duration: 45,
+        questionsCount: 4,
+      },
+      {
+        id: 6,
+        numericId: 6,
+        assessmentCode: 'A-2002',
+        title: 'Node Draft Test',
+        status: 'Published',
+        duration: 60,
+        questionsCount: 3,
+      },
+    ];
+
+    const sampleInvitations = [
+      {
+        id: 'INV-1',
+        assessmentId: 5,
+        assessmentCode: 'A-1001',
+        assessmentTitle: 'React Screen',
+        company: 'Acme',
+        jobRole: 'Frontend Engineer',
+        inviteMode: 'Mandatory',
+        status: 'Started',
+        duration: 45,
+        questionCount: 4,
+        expiresAt: '2026-12-30T00:00:00.000Z',
+      },
+      {
+        id: 'INV-2',
+        assessmentId: 7,
+        assessmentCode: 'A-3003',
+        assessmentTitle: 'Expired Quiz',
+        company: 'Beta',
+        jobRole: 'Backend',
+        inviteMode: 'Optional',
+        status: 'Expired',
+        duration: 30,
+        questionCount: 2,
+        expiresAt: '2026-11-01T00:00:00.000Z',
+      },
+    ];
+
+    // Default behavior hides uninvited published assessments (so new candidates see empty list)
+    expect(
+      mergeCandidateAssessments({
+        userId: 10,
+        assessments: sampleAssessments,
+        invitations: [],
+        submissions: [],
+      })
+    ).toEqual([]);
+
+    const scoped = mergeCandidateAssessments({
       userId: 10,
-      assessments: [
-        {
-          id: 5,
-          numericId: 5,
-          assessmentCode: 'A-1001',
-          title: 'React Screen',
-          status: 'Active',
-          duration: 45,
-          questionsCount: 4,
-        },
-        {
-          id: 6,
-          numericId: 6,
-          assessmentCode: 'A-2002',
-          title: 'Node Draft Test',
-          status: 'Published',
-          duration: 60,
-          questionsCount: 3,
-        },
-      ],
-      invitations: [
-        {
-          id: 'INV-1',
-          assessmentId: 5,
-          assessmentCode: 'A-1001',
-          assessmentTitle: 'React Screen',
-          company: 'Acme',
-          jobRole: 'Frontend Engineer',
-          inviteMode: 'Mandatory',
-          status: 'Started',
-          duration: 45,
-          questionCount: 4,
-          expiresAt: '2026-12-30T00:00:00.000Z',
-        },
-        {
-          id: 'INV-2',
-          assessmentId: 7,
-          assessmentCode: 'A-3003',
-          assessmentTitle: 'Expired Quiz',
-          company: 'Beta',
-          jobRole: 'Backend',
-          inviteMode: 'Optional',
-          status: 'Expired',
-          duration: 30,
-          questionCount: 2,
-          expiresAt: '2026-11-01T00:00:00.000Z',
-        },
-      ],
+      assessments: sampleAssessments,
+      invitations: sampleInvitations,
       submissions: [],
     });
 
-    expect(merged).toHaveLength(3);
-    expect(merged[0]).toMatchObject({
+    expect(scoped).toHaveLength(2);
+    expect(scoped[0]).toMatchObject({
       id: 'A-1001',
       status: 'In Progress',
       isInvited: true,
       mode: 'Mandatory',
     });
-    expect(merged[1]).toMatchObject({
+    expect(scoped[1]).toMatchObject({
       id: 'A-3003',
       status: 'Expired',
       isExpired: true,
       isInvited: true,
     });
-    expect(merged[2]).toMatchObject({
+
+    // Opting into includePublic preserves uninvited published assessments when needed
+    const withPublic = mergeCandidateAssessments({
+      userId: 10,
+      assessments: sampleAssessments,
+      invitations: sampleInvitations,
+      submissions: [],
+      includePublic: true,
+    });
+
+    expect(withPublic).toHaveLength(3);
+    expect(withPublic[2]).toMatchObject({
       id: 'A-2002',
       status: 'In Progress',
       isInvited: false,
     });
 
     clearAssessmentDraft(draftKey);
+  });
+
+  test('mergeCandidateAssessments includes candidate submissions even without an invitation record', () => {
+    const merged = mergeCandidateAssessments({
+      assessments: [
+        {
+          id: 9,
+          numericId: 9,
+          assessmentCode: 'A-9001',
+          title: 'Backend API Challenge',
+          jobRole: 'Backend Engineer',
+          company: 'DataCore',
+          status: 'Active',
+          duration: 50,
+          questionsCount: 5,
+        },
+        {
+          id: 10,
+          numericId: 10,
+          assessmentCode: 'A-9999',
+          title: 'Uninvited Assessment',
+          status: 'Active',
+        },
+      ],
+      invitations: [],
+      submissions: [
+        {
+          id: 'SUB-9001',
+          assessmentId: 9,
+          assessmentCode: 'A-9001',
+          finalScore: 92,
+          submittedAt: '2026-12-28T10:00:00.000Z',
+        },
+      ],
+    });
+
+    expect(merged).toHaveLength(1);
+    expect(merged[0]).toMatchObject({
+      id: 'A-9001',
+      title: 'Backend API Challenge',
+      company: 'DataCore',
+      status: 'Completed',
+      isInvited: false,
+      scoreAchieved: '92%',
+      submissionId: 'SUB-9001',
+    });
   });
 
   test('matchInvitationForApplication matches invitation by company or role', () => {
