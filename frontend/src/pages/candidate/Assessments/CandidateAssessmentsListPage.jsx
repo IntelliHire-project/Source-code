@@ -28,51 +28,6 @@ import {
 } from '../../../utils/assessmentInviteUtils';
 import './TakeAssessmentPage.css';
 
-const ASSIGNMENTS_MOCK = [
-  {
-    id: 'A-001',
-    title: 'Senior Frontend Engineer Assessment',
-    jobRole: 'Senior Software Engineer — React',
-    company: 'TechFlow Systems',
-    dueDate: 'Nov 1, 2026',
-    duration: '45 mins',
-    questionsCount: 4,
-    passingScore: '70%',
-    status: 'Pending',
-    mode: 'Required',
-    description: 'Technical skills evaluation on React architecture, state management, and JavaScript coding.'
-  },
-  {
-    id: 'shortlist-2048',
-    title: 'Full Stack Engineering Evaluation',
-    jobRole: 'Lead Full Stack Engineer',
-    company: 'IntelliHire Tech',
-    dueDate: 'Oct 30, 2026',
-    duration: '60 mins',
-    questionsCount: 3,
-    passingScore: '75%',
-    status: 'In Progress',
-    mode: 'Required',
-    description: 'REST API design, database indexing strategies, and two-pointer coding problem.'
-  },
-  {
-    id: 'A-003',
-    title: 'System Design & Architecture Quiz',
-    jobRole: 'Backend Tech Lead',
-    company: 'Financier AI',
-    dueDate: 'Oct 15, 2026',
-    duration: '30 mins',
-    questionsCount: 5,
-    passingScore: '80%',
-    status: 'Completed',
-    mode: 'Optional',
-    scoreAchieved: '88%',
-    completedDate: 'Oct 15, 2026',
-    submissionId: 'SUB-MOCK-03',
-    description: 'Scalability, microservices communication, and caching strategies evaluation.'
-  }
-];
-
 const STATUS_FILTER_TABS = ['All', 'Pending', 'In Progress', 'Completed', 'Expired'];
 
 export default function CandidateAssessmentsListPage() {
@@ -91,6 +46,7 @@ export default function CandidateAssessmentsListPage() {
   const [error, setError] = useState(null);
   const [filterStatus, setFilterStatus] = useState('All');
   const [searchQuery, setSearchQuery] = useState('');
+  const [retryKey, setRetryKey] = useState(0);
 
   useEffect(() => {
     let isMounted = true;
@@ -126,18 +82,20 @@ export default function CandidateAssessmentsListPage() {
           userId: currentUserId,
         });
 
-        if (merged.length > 0) {
-          if (isMounted) setAssignments(merged);
-        } else {
-          // Graceful fallback if database has no published/active assessments or invitations yet
-          if (isMounted) setAssignments(ASSIGNMENTS_MOCK);
+        if (!isMounted) return;
+
+        setAssignments(merged);
+
+        if (invitesRes.status === 'rejected' && subsRes.status === 'rejected') {
+          setError('Could not connect to the assessment service. Please try again.');
+        } else if (invitesRes.status === 'rejected') {
+          setError('Unable to refresh new assessment invitations. Please try again.');
         }
       } catch (err) {
         console.error('Failed to load candidate assessments:', err);
         if (isMounted) {
-          // Fallback to sample data so UI stays functional
-          setAssignments(ASSIGNMENTS_MOCK);
-          setError('Could not connect to assessment service. Showing preview data.');
+          setAssignments([]);
+          setError('Could not connect to the assessment service. Please try again.');
         }
       } finally {
         if (isMounted) setLoading(false);
@@ -149,7 +107,7 @@ export default function CandidateAssessmentsListPage() {
     return () => {
       isMounted = false;
     };
-  }, [currentUserId]);
+  }, [currentUserId, retryKey]);
 
   const statusCounts = getStatusFilterCounts(assignments);
 
@@ -236,20 +194,35 @@ export default function CandidateAssessmentsListPage() {
 
           {/* Error / Notice Alert */}
           {!loading && error && (
-            <div style={{
-              background: 'rgba(239, 68, 68, 0.1)',
-              border: '1px solid rgba(239, 68, 68, 0.25)',
-              borderRadius: '10px',
-              padding: '12px 16px',
-              marginBottom: '20px',
-              color: '#f87171',
-              display: 'flex',
-              alignItems: 'center',
-              gap: '10px',
-              fontSize: '13px'
-            }}>
-              <AlertCircle size={18} />
-              <span>{error}</span>
+            <div
+              role="alert"
+              style={{
+                background: 'rgba(239, 68, 68, 0.1)',
+                border: '1px solid rgba(239, 68, 68, 0.25)',
+                borderRadius: '10px',
+                padding: '12px 16px',
+                marginBottom: '20px',
+                color: '#f87171',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: '12px',
+                flexWrap: 'wrap',
+                fontSize: '13px'
+              }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                <AlertCircle size={18} />
+                <span>{error}</span>
+              </div>
+              <button
+                type="button"
+                className="cap-btn-sec"
+                onClick={() => setRetryKey((prev) => prev + 1)}
+                style={{ padding: '6px 12px', fontSize: '12px' }}
+              >
+                Retry
+              </button>
             </div>
           )}
 
