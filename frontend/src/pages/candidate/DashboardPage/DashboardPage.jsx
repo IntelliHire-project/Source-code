@@ -1,4 +1,4 @@
-import React, { useContext, useEffect } from 'react';
+import React, { useContext, useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   FileText,
@@ -6,49 +6,36 @@ import {
   Calendar,
   Sparkles,
   Briefcase,
-  CheckCircle,
   ArrowRight,
   Clock,
   Mail,
 } from 'lucide-react';
 import { CandidatePageContext } from '../CandidateDashboard/CandidateDashboard';
+import { fetchApplications } from '../../../api/applicationApi';
+import { fetchMyInterviews } from '../../../api/interviewApi';
+import { getCandidateCVs } from '../../../api/authApi';
+import {
+  extractCandidateApplicationsList,
+  extractCandidateCvsList,
+  extractCandidateInterviewsList,
+  buildCandidateDashboardStats,
+  buildCandidateRecentActivities,
+} from '../../../utils/candidateDashboardUtils';
 import './DashboardPage.css';
 
-/* ── Mock Data ── */
+const KPI_ICONS = {
+  applications: FileText,
+  interviews: Calendar,
+  cv: Sparkles,
+  assessments: FileCheck,
+};
 
-const MOCK_STATS = [
-  { label: 'Applications Submitted', value: '3', icon: FileText, variant: 'gold' },
-  { label: 'Interviews Scheduled', value: '1', icon: Calendar, variant: 'blue' },
-  { label: 'CV Score', value: '78%', icon: Sparkles, variant: 'gold' },
-  { label: 'Job Matches', value: '12', icon: Briefcase, variant: 'green' },
-];
-
-const MOCK_ACTIVITIES = [
-  {
-    icon: FileText,
-    title: 'Applied to Senior Frontend Engineer @ TechFlow Systems',
-    time: '2 hours ago',
-    variant: 'gold',
-  },
-  {
-    icon: Sparkles,
-    title: 'CV Analysis completed — score updated to 78%',
-    time: '1 day ago',
-    variant: 'blue',
-  },
-  {
-    icon: Calendar,
-    title: 'Interview Scheduled for Product Designer @ Nexus Creative',
-    time: '2 days ago',
-    variant: 'gold',
-  },
-  {
-    icon: CheckCircle,
-    title: 'Profile updated — completeness at 88%',
-    time: '3 days ago',
-    variant: 'green',
-  },
-];
+const ACTIVITY_ICONS = {
+  application: FileText,
+  assessment: FileCheck,
+  interview: Calendar,
+  cv: Sparkles,
+};
 
 const QUICK_ACTIONS = [
   { label: 'My Assessments', icon: FileCheck, path: '/candidate/assessments' },
@@ -64,11 +51,100 @@ function DashboardPage() {
   const pageCtx = useContext(CandidatePageContext);
   const setPageLabel = pageCtx?.setPageLabel;
   const user = pageCtx?.user;
-  const pendingInvites = Array.isArray(pageCtx?.pendingInvites) ? pageCtx.pendingInvites : [];
+  const invitations = useMemo(
+    () => (Array.isArray(pageCtx?.invitations) ? pageCtx.invitations : []),
+    [pageCtx?.invitations]
+  );
+  const pendingInvites = useMemo(
+    () => (Array.isArray(pageCtx?.pendingInvites) ? pageCtx.pendingInvites : []),
+    [pageCtx?.pendingInvites]
+  );
+  const invitationsLoading = Boolean(pageCtx?.invitationsLoading);
+  const userId = user?.id ?? null;
+  const userEmail = user?.email || '';
+
+  const [applications, setApplications] = useState([]);
+  const [interviews, setInterviews] = useState([]);
+  const [cvs, setCvs] = useState([]);
+  const [dashboardLoading, setDashboardLoading] = useState(false);
 
   useEffect(() => {
     if (setPageLabel) setPageLabel('DASHBOARD');
   }, [setPageLabel]);
+
+  useEffect(() => {
+    let isMounted = true;
+
+    if (!userId && !userEmail) {
+      setApplications([]);
+      setInterviews([]);
+      setCvs([]);
+      setDashboardLoading(false);
+      return undefined;
+    }
+
+    const loadDashboardSummary = async () => {
+      try {
+        setDashboardLoading(true);
+        const [appsRes, interviewsRes, cvsRes] = await Promise.allSettled([
+          fetchApplications(),
+          fetchMyInterviews(userEmail ? { email: userEmail } : {}),
+          getCandidateCVs(),
+        ]);
+
+        if (!isMounted) return;
+
+        setApplications(
+          appsRes.status === 'fulfilled' ? extractCandidateApplicationsList(appsRes.value) : []
+        );
+        setInterviews(
+          interviewsRes.status === 'fulfilled'
+            ? extractCandidateInterviewsList(interviewsRes.value)
+            : []
+        );
+        setCvs(cvsRes.status === 'fulfilled' ? extractCandidateCvsList(cvsRes.value) : []);
+      } finally {
+        if (isMounted) setDashboardLoading(false);
+      }
+    };
+
+    loadDashboardSummary();
+
+    return () => {
+      isMounted = false;
+    };
+  }, [userId, userEmail]);
+
+  const stats = useMemo(
+    () =>
+      buildCandidateDashboardStats({
+        applications,
+        interviews,
+        cvs,
+        pendingInvites,
+      }),
+    [applications, interviews, cvs, pendingInvites]
+  );
+
+  const activities = useMemo(
+    () =>
+      buildCandidateRecentActivities({
+        applications,
+        invitations,
+        interviews,
+        cvs,
+      }),
+    [applications, invitations, interviews, cvs]
+  );
+
+  const firstName = user?.name?.split(' ')[0] || 'Candidate';
+  const isNewCandidate =
+    !dashboardLoading &&
+    !invitationsLoading &&
+    applications.length === 0 &&
+    interviews.length === 0 &&
+    cvs.length === 0 &&
+    invitations.length === 0;
 
   return (
     <div className="cdp">
@@ -76,10 +152,12 @@ function DashboardPage() {
       <div className="cdp-welcome">
         <div>
           <h1 className="cdp-welcome__title">
-            Welcome back, {user?.name?.split(' ')[0] || 'Candidate'}
+            {isNewCandidate ? `Welcome, ${firstName}` : `Welcome back, ${firstName}`}
           </h1>
           <p className="cdp-welcome__sub">
-            Here's a snapshot of your job search activity.
+            {isNewCandidate
+              ? 'Start by uploading your CV, browsing open jobs, or tracking assessment invitations.'
+              : "Here's a snapshot of your job search activity."}
           </p>
         </div>
         <div className="cdp-welcome__badge">
@@ -161,10 +239,10 @@ function DashboardPage() {
 
       {/* KPI Grid */}
       <div className="cdp-kpi-grid">
-        {MOCK_STATS.map((stat) => {
-          const Icon = stat.icon;
+        {stats.map((stat) => {
+          const Icon = KPI_ICONS[stat.key] || Briefcase;
           return (
-            <div key={stat.label} className="cdp-kpi-card">
+            <div key={stat.key} className="cdp-kpi-card">
               <div className={`cdp-kpi-icon cdp-kpi-icon--${stat.variant}`}>
                 <Icon size={20} />
               </div>
@@ -187,22 +265,30 @@ function DashboardPage() {
               View All
             </button>
           </div>
-          <div className="cdp-activity-list">
-            {MOCK_ACTIVITIES.map((item, i) => {
-              const Icon = item.icon;
-              return (
-                <div key={i} className="cdp-activity-item">
-                  <div className={`cdp-activity-icon cdp-activity-icon--${item.variant}`}>
-                    <Icon size={16} />
+          {activities.length === 0 ? (
+            <p style={{ margin: 0, color: 'var(--text-muted)', fontSize: '0.86rem' }}>
+              {dashboardLoading || invitationsLoading
+                ? 'Loading your activity...'
+                : 'No recent activity yet. Upload your CV or apply to jobs to track updates here.'}
+            </p>
+          ) : (
+            <div className="cdp-activity-list">
+              {activities.map((item) => {
+                const Icon = ACTIVITY_ICONS[item.type] || FileText;
+                return (
+                  <div key={item.id} className="cdp-activity-item">
+                    <div className={`cdp-activity-icon cdp-activity-icon--${item.variant}`}>
+                      <Icon size={16} />
+                    </div>
+                    <div className="cdp-activity-text">
+                      <span className="cdp-activity-title">{item.title}</span>
+                      <span className="cdp-activity-time">{item.time}</span>
+                    </div>
                   </div>
-                  <div className="cdp-activity-text">
-                    <span className="cdp-activity-title">{item.title}</span>
-                    <span className="cdp-activity-time">{item.time}</span>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
+                );
+              })}
+            </div>
+          )}
         </div>
 
         {/* Quick Actions */}

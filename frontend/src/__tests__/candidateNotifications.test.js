@@ -10,11 +10,26 @@ import CandidateNotificationsPage from '../pages/candidate/Notifications/Candida
 import CandidateSidebar from '../components/common/CandidateSidebar';
 import TopBar from '../components/TopBar/TopBar';
 import { fetchMyInvitations } from '../api/assessmentApi';
+import { fetchApplications } from '../api/applicationApi';
+import { fetchMyInterviews } from '../api/interviewApi';
+import { getCandidateCVs } from '../api/authApi';
 import { getToken, getUser } from '../services/storage';
 import { buildAssessmentNotifications } from '../utils/assessmentInviteUtils';
 
 jest.mock('../api/assessmentApi', () => ({
   fetchMyInvitations: jest.fn(),
+}));
+
+jest.mock('../api/applicationApi', () => ({
+  fetchApplications: jest.fn(),
+}));
+
+jest.mock('../api/interviewApi', () => ({
+  fetchMyInterviews: jest.fn(),
+}));
+
+jest.mock('../api/authApi', () => ({
+  getCandidateCVs: jest.fn(),
 }));
 
 jest.mock('../services/storage', () => ({
@@ -104,6 +119,9 @@ describe('Candidate live assessment notifications & dashboard alerts', () => {
     jest.clearAllMocks();
     getToken.mockReturnValue('valid-jwt-token');
     getUser.mockReturnValue(MOCK_USER);
+    fetchApplications.mockResolvedValue({ applications: [] });
+    fetchMyInterviews.mockResolvedValue({ interviews: [] });
+    getCandidateCVs.mockResolvedValue({ cvs: [] });
   });
 
   test('CandidateDashboard loads invitations, populates TopBar dropdown & sidebar badges, and navigates via View All and item clicks', async () => {
