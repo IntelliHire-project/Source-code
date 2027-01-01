@@ -9,6 +9,7 @@ import {
   ArrowRight,
   Clock,
   Mail,
+  Upload,
 } from 'lucide-react';
 import { CandidatePageContext } from '../CandidateDashboard/CandidateDashboard';
 import { fetchApplications } from '../../../api/applicationApi';
@@ -242,7 +243,12 @@ function DashboardPage() {
         {stats.map((stat) => {
           const Icon = KPI_ICONS[stat.key] || Briefcase;
           return (
-            <div key={stat.key} className="cdp-kpi-card">
+            <button
+              key={stat.key}
+              type="button"
+              className="cdp-kpi-card"
+              onClick={() => navigate(stat.path)}
+            >
               <div className={`cdp-kpi-icon cdp-kpi-icon--${stat.variant}`}>
                 <Icon size={20} />
               </div>
@@ -250,7 +256,7 @@ function DashboardPage() {
                 <span className="cdp-kpi-label">{stat.label}</span>
                 <span className="cdp-kpi-value">{stat.value}</span>
               </div>
-            </div>
+            </button>
           );
         })}
       </div>
@@ -261,22 +267,61 @@ function DashboardPage() {
         <div className="cdp-card">
           <div className="cdp-card__header">
             <h3 className="cdp-card__title">Recent Activity</h3>
-            <button className="cdp-card__link" onClick={() => navigate('/candidate/applications')}>
-              View All
-            </button>
+            {activities.length > 0 && (
+              <button
+                type="button"
+                className="cdp-card__link"
+                onClick={() => navigate('/candidate/applications')}
+              >
+                View All
+              </button>
+            )}
           </div>
           {activities.length === 0 ? (
-            <p style={{ margin: 0, color: 'var(--text-muted)', fontSize: '0.86rem' }}>
-              {dashboardLoading || invitationsLoading
-                ? 'Loading your activity...'
-                : 'No recent activity yet. Upload your CV or apply to jobs to track updates here.'}
-            </p>
+            dashboardLoading || invitationsLoading ? (
+              <div className="cdp-activity-loading" role="status">
+                Loading your recent activity...
+              </div>
+            ) : (
+              <div className="cdp-activity-empty" aria-label="No recent activity">
+                <div className="cdp-activity-empty__icon">
+                  <Sparkles size={22} />
+                </div>
+                <h4 className="cdp-activity-empty__title">No recent activity yet</h4>
+                <p className="cdp-activity-empty__desc">
+                  Upload your CV to unlock AI insights or browse open vacancies to submit your first application.
+                </p>
+                <div className="cdp-activity-empty__actions">
+                  <button
+                    type="button"
+                    className="cdp-empty-btn cdp-empty-btn--primary"
+                    onClick={() => navigate('/candidate/cv-management')}
+                  >
+                    <Upload size={15} />
+                    Upload Your CV
+                  </button>
+                  <button
+                    type="button"
+                    className="cdp-empty-btn cdp-empty-btn--secondary"
+                    onClick={() => navigate('/candidate/jobs')}
+                  >
+                    <Briefcase size={15} />
+                    Browse Open Jobs
+                  </button>
+                </div>
+              </div>
+            )
           ) : (
             <div className="cdp-activity-list">
               {activities.map((item) => {
                 const Icon = ACTIVITY_ICONS[item.type] || FileText;
                 return (
-                  <div key={item.id} className="cdp-activity-item">
+                  <button
+                    key={item.id}
+                    type="button"
+                    className="cdp-activity-item"
+                    onClick={() => navigate(item.path || '/candidate/applications')}
+                  >
                     <div className={`cdp-activity-icon cdp-activity-icon--${item.variant}`}>
                       <Icon size={16} />
                     </div>
@@ -284,7 +329,8 @@ function DashboardPage() {
                       <span className="cdp-activity-title">{item.title}</span>
                       <span className="cdp-activity-time">{item.time}</span>
                     </div>
-                  </div>
+                    <ArrowRight size={15} className="cdp-activity-arrow" />
+                  </button>
                 );
               })}
             </div>
