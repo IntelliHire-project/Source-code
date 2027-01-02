@@ -22,6 +22,7 @@ const {
   validateUploadAudio,
   validateTranscribeAudio,
   validateProcessTranscript,
+  validateTextToSpeech,
 } = require('../middlewares/mockInterviewValidation');
 const {
   createJobRoleHandler,
@@ -63,6 +64,7 @@ const {
   deleteSessionAudioHandler,
   transcribeAudioHandler,
   processTranscriptHandler,
+  synthesizeSpeechHandler,
   getSessionTimerHandler,
   updateSessionTimerHandler,
   submitSessionTurnHandler,
@@ -151,9 +153,11 @@ router.put('/job-description/:id', optionalAuth, validateUserRoleAccess, validat
 router.patch('/job-description/:id', optionalAuth, validateUserRoleAccess, validateUpdateJobDescription, updateJobDescriptionHandler);
 router.delete('/job-description/:id', optionalAuth, validateUserRoleAccess, deleteJobDescriptionHandler);
 
-// 4a. Speech-to-Text & Transcript Processing endpoints (Must precede parameterized /:id routes)
+// 4a. Speech-to-Text, Text-to-Speech & Transcript Processing endpoints (Must precede parameterized /:id routes)
 router.post('/speech-to-text', optionalAuth, uploadInterviewAudio, validateTranscribeAudio, transcribeAudioHandler);
 router.post('/transcribe', optionalAuth, uploadInterviewAudio, validateTranscribeAudio, transcribeAudioHandler);
+router.post('/text-to-speech', optionalAuth, validateTextToSpeech, synthesizeSpeechHandler);
+router.post('/tts', optionalAuth, validateTextToSpeech, synthesizeSpeechHandler);
 router.post('/transcripts/process', optionalAuth, validateProcessTranscript, processTranscriptHandler);
 
 // 4b. Mock Interview Session API endpoints (Must precede parameterized /:id routes)
@@ -178,6 +182,8 @@ router.delete('/sessions/:id/responses/:questionIndex/audio', optionalAuth, vali
 router.post('/sessions/:id/transcribe', optionalAuth, validateUserRoleAccess, uploadInterviewAudio, validateTranscribeAudio, transcribeAudioHandler);
 router.post('/sessions/:id/responses/:questionIndex/transcribe', optionalAuth, validateUserRoleAccess, validateQuestionIndexParam, uploadInterviewAudio, validateTranscribeAudio, transcribeAudioHandler);
 router.post('/sessions/:id/responses/:questionIndex/process-transcript', optionalAuth, validateUserRoleAccess, validateQuestionIndexParam, validateProcessTranscript, processTranscriptHandler);
+router.post('/sessions/:id/text-to-speech', optionalAuth, validateUserRoleAccess, validateTextToSpeech, synthesizeSpeechHandler);
+router.post('/sessions/:id/tts', optionalAuth, validateUserRoleAccess, validateTextToSpeech, synthesizeSpeechHandler);
 router.get('/sessions/:id/timer', optionalAuth, validateUserRoleAccess, getSessionTimerHandler);
 router.post('/sessions/:id/timer', optionalAuth, validateUserRoleAccess, validateSessionTimer, updateSessionTimerHandler);
 router.patch('/sessions/:id/timer', optionalAuth, validateUserRoleAccess, validateSessionTimer, updateSessionTimerHandler);

@@ -1246,6 +1246,43 @@ const validateProcessTranscript = (req, res, next) => {
   return next();
 };
 
+/**
+ * Validates JSON body for Text-to-Speech synthesis requests.
+ */
+const validateTextToSpeech = (req, res, next) => {
+  const { text, voiceName, persona, language } = req.body || {};
+
+  if (text !== undefined && text !== null) {
+    if (typeof text !== 'string') {
+      return errorResponse(res, 'text must be a string.', 400);
+    }
+    if (!req.params?.id && !text.trim()) {
+      return errorResponse(res, 'text is required for text-to-speech synthesis.', 400);
+    }
+    if (text.length > 3000) {
+      return errorResponse(res, 'text must not exceed 3000 characters.', 400);
+    }
+  } else if (!req.params?.id) {
+    return errorResponse(res, 'text is required for text-to-speech synthesis.', 400);
+  }
+
+  if (voiceName !== undefined && voiceName !== null && typeof voiceName !== 'string') {
+    return errorResponse(res, 'voiceName must be a string.', 400);
+  }
+
+  if (persona !== undefined && persona !== null && typeof persona !== 'string') {
+    return errorResponse(res, 'persona must be a string.', 400);
+  }
+
+  if (language !== undefined && language !== null) {
+    if (typeof language !== 'string' || language.trim().length > 20) {
+      return errorResponse(res, 'language must be a valid short language code.', 400);
+    }
+  }
+
+  return next();
+};
+
 module.exports = {
   ALLOWED_CATEGORIES,
   validateCreateRole,
@@ -1268,5 +1305,6 @@ module.exports = {
   validateUploadAudio,
   validateTranscribeAudio,
   validateProcessTranscript,
+  validateTextToSpeech,
 };
 

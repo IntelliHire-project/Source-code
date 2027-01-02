@@ -34,6 +34,7 @@ import {
   clearMockInterviewResponse,
   transcribeMockInterviewAudio,
   processMockInterviewTranscript,
+  synthesizeMockInterviewSpeech,
   syncMockInterviewSessionTimer,
   submitMockInterviewSessionTurn,
   requestMockInterviewSessionHint,
@@ -273,6 +274,10 @@ export default function MockInterviewSession() {
   const [isProcessingTranscript, setIsProcessingTranscript] = useState(false);
   const [transcriptAnalysisByQuestion, setTranscriptAnalysisByQuestion] = useState({});
   const preRecordingTextRef = useRef('');
+  const ttsAudioRef = useRef(null);
+  const ttsObjectUrlRef = useRef(null);
+  const ttsRequestSeqRef = useRef(0);
+  const ttsAbortRef = useRef(null);
 
   const {
     permissionState: micPermissionState,
@@ -387,8 +392,36 @@ export default function MockInterviewSession() {
   const totalQ = questionsList.length;
   const remainingCount = Math.max(0, totalQ - (currentIndex + 1));
 
-  const speakText = (text) => {
-    if (interviewMode !== 'voice' || !text || typeof window === 'undefined' || !window.speechSynthesis) {
+  const stopBotSpeech = () => {
+    ttsRequestSeqRef.current += 1;
+    if (ttsAbortRef.current) {
+      try {
+        ttsAbortRef.current.abort();
+      } catch {}
+      ttsAbortRef.current = null;
+    }
+    if (ttsAudioRef.current) {
+      try {
+        ttsAudioRef.current.pause();
+        ttsAudioRef.current.src = '';
+      } catch {}
+      ttsAudioRef.current = null;
+    }
+    if (ttsObjectUrlRef.current && typeof URL !== 'undefined' && URL.revokeObjectURL) {
+      try {
+        URL.revokeObjectURL(ttsObjectUrlRef.current);
+      } catch {}
+      ttsObjectUrlRef.current = null;
+    }
+    if (typeof window !== 'undefined' && window.speechSynthesis) {
+      window.speechSynthesis.cancel();
+    }
+    setIsBotSpeaking(false);
+  };
+
+  const speakWithBrowserSynthesis = (text) => {
+    if (!text || typeof window === 'undefined' || !window.speechSynthesis) {
+      setIsBotSpeaking(false);
       return;
     }
     window.speechSynthesis.cancel();
@@ -412,6 +445,70 @@ export default function MockInterviewSession() {
     }
 
     window.speechSynthesis.speak(utterance);
+  };
+
+  const speakText = async (text) => {
+    if (interviewMode !== 'voice' || !text) {
+      return;
+    }
+
+    stopBotSpeech();
+    const requestSeq = ttsRequestSeqRef.current;
+    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    ttsAbortRef.current = controller;
+
+    try {
+      setIsBotSpeaking(true);
+      const res = await synthesizeMockInterviewSpeech({
+        text,
+        sessionId: sessionIdRef.current || sessionId || undefined,
+        questionIndex: currentIndexRef.current,
+        persona,
+        language: 'en',
+        signal: controller?.signal,
+      });
+
+      if (ttsRequestSeqRef.current !== requestSeq) {
+        return;
+      }
+
+      if (res?.audioBase64 && typeof window !== 'undefined' && typeof Audio !== 'undefined') {
+        const binaryString = window.atob(res.audioBase64);
+        const bytes = new Uint8Array(binaryString.length);
+        for (let i = 0; i < binaryString.length; i += 1) {
+          bytes[i] = binaryString.charCodeAt(i);
+        }
+        const blob = new Blob([bytes], { type: res.mimeType || 'audio/wav' });
+        const objectUrl = URL.createObjectURL(blob);
+        ttsObjectUrlRef.current = objectUrl;
+
+        const audio = new Audio(objectUrl);
+        ttsAudioRef.current = audio;
+        audio.onended = () => {
+          if (ttsRequestSeqRef.current === requestSeq) {
+            stopBotSpeech();
+          }
+        };
+        audio.onerror = () => {
+          if (ttsRequestSeqRef.current === requestSeq) {
+            stopBotSpeech();
+            speakWithBrowserSynthesis(text);
+          }
+        };
+
+        await audio.play();
+        return;
+      }
+
+      speakWithBrowserSynthesis(text);
+    } catch (err) {
+      if (err?.name === 'AbortError' || err?.code === 'ERR_CANCELED') {
+        return;
+      }
+      if (ttsRequestSeqRef.current === requestSeq) {
+        speakWithBrowserSynthesis(text);
+      }
+    }
   };
 
   // Initialize or resume persistent interview session
@@ -713,9 +810,7 @@ export default function MockInterviewSession() {
     if (interviewMode === 'voice' && currentQ?.question) {
       speakText(currentQ.question);
       return () => {
-        if (typeof window !== 'undefined' && window.speechSynthesis) {
-          window.speechSynthesis.cancel();
-        }
+        stopBotSpeech();
       };
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -1348,10 +1443,7 @@ export default function MockInterviewSession() {
 
   const handleSwitchToTextMode = async () => {
     await stopVoiceRecording();
-    if (typeof window !== 'undefined' && window.speechSynthesis) {
-      window.speechSynthesis.cancel();
-    }
-    setIsBotSpeaking(false);
+    stopBotSpeech();
     setInterviewMode('text');
     await persistProgress(responsesRef.current, currentIndexRef.current, {
       interviewMode: 'text',

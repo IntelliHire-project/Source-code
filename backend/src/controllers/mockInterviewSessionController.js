@@ -29,6 +29,7 @@ const {
   transcribeStoredInterviewAudio,
 } = require('../services/mockInterviewSpeechToTextService');
 const { processTranscript } = require('../services/mockInterviewTranscriptService');
+const { synthesizeInterviewSpeech } = require('../services/mockInterviewTextToSpeechService');
 const {
   findJobDescriptionById,
   findLatestJobDescription,
@@ -1645,6 +1646,66 @@ const processTranscriptHandler = async (req, res) => {
 };
 
 /**
+ * Synthesizes spoken audio from text using the Text-to-Speech API (Gemini TTS).
+ * POST /api/mock-interviews/text-to-speech
+ * POST /api/mock-interviews/tts
+ * POST /api/mock-interviews/sessions/:id/text-to-speech
+ * POST /api/mock-interviews/sessions/:id/tts
+ */
+const synthesizeSpeechHandler = async (req, res) => {
+  try {
+    const sessionIdParam = req.params?.id;
+    let textToSpeak = req.body?.text;
+    let persona = req.body?.persona || 'balanced';
+
+    if (sessionIdParam) {
+      const session = await findInterviewSessionById(sessionIdParam);
+      assertSessionAccess(session, req.user, 'view');
+
+      if (!req.body?.persona && session.persona) {
+        persona = session.persona;
+      }
+
+      if (!String(textToSpeak || '').trim()) {
+        const qIdx =
+          req.body?.questionIndex !== undefined && req.body?.questionIndex !== null
+            ? Number(req.body.questionIndex)
+            : Number(session.currentQuestionIndex) || 0;
+        const targetQuestion = Array.isArray(session.questions) ? session.questions[qIdx] : null;
+        textToSpeak = targetQuestion?.question || targetQuestion?.description || '';
+      }
+    }
+
+    const result = await synthesizeInterviewSpeech({
+      text: textToSpeak,
+      voiceName: req.body?.voiceName || '',
+      persona,
+      language: req.body?.language || 'en',
+    });
+
+    if (req.query?.format === 'audio' || req.body?.responseFormat === 'binary') {
+      res.setHeader('Content-Type', result.mimeType);
+      res.setHeader('Content-Length', result.sizeBytes);
+      res.setHeader('X-TTS-Provider', result.provider);
+      res.setHeader('X-TTS-Voice', result.voiceName);
+      return res.status(200).send(result.audioBuffer);
+    }
+
+    return successResponse(res, 'Speech synthesized successfully.', {
+      audioBase64: result.audioBase64,
+      mimeType: result.mimeType,
+      sizeBytes: result.sizeBytes,
+      voiceName: result.voiceName,
+      language: result.language,
+      provider: result.provider,
+      synthesizedAt: result.synthesizedAt,
+    });
+  } catch (error) {
+    return handleSessionError(res, error, 'Failed to synthesize speech');
+  }
+};
+
+/**
  * Deletes a mock interview session.
  * DELETE /api/mock-interviews/sessions/:id
  */
@@ -1672,6 +1733,7 @@ module.exports = {
   deleteSessionAudioHandler,
   transcribeAudioHandler,
   processTranscriptHandler,
+  synthesizeSpeechHandler,
   getSessionTimerHandler,
   updateSessionTimerHandler,
   submitSessionTurnHandler,
