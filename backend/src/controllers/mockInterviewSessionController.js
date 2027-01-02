@@ -1681,6 +1681,7 @@ const synthesizeSpeechHandler = async (req, res) => {
       voiceName: req.body?.voiceName || '',
       persona,
       language: req.body?.language || 'en',
+      useCache: req.body?.useCache !== false,
     });
 
     if (req.query?.format === 'audio' || req.body?.responseFormat === 'binary') {
@@ -1688,6 +1689,9 @@ const synthesizeSpeechHandler = async (req, res) => {
       res.setHeader('Content-Length', result.sizeBytes);
       res.setHeader('X-TTS-Provider', result.provider);
       res.setHeader('X-TTS-Voice', result.voiceName);
+      if (result.durationMs !== null && result.durationMs !== undefined) {
+        res.setHeader('X-TTS-Duration-Ms', String(result.durationMs));
+      }
       return res.status(200).send(result.audioBuffer);
     }
 
@@ -1695,9 +1699,12 @@ const synthesizeSpeechHandler = async (req, res) => {
       audioBase64: result.audioBase64,
       mimeType: result.mimeType,
       sizeBytes: result.sizeBytes,
+      durationMs: result.durationMs ?? null,
+      chunkCount: result.chunkCount ?? 1,
       voiceName: result.voiceName,
       language: result.language,
       provider: result.provider,
+      cached: Boolean(result.cached),
       synthesizedAt: result.synthesizedAt,
     });
   } catch (error) {
