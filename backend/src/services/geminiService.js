@@ -365,6 +365,80 @@ const transcribeAudioWithGemini = async ({
   return { transcript };
 };
 
+const TTS_FALLBACK_MODELS = [
+  process.env.GEMINI_TTS_MODEL,
+  'gemini-2.5-flash-preview-tts',
+  'gemini-2.5-pro-preview-tts',
+].filter(Boolean);
+
+/**
+ * Synthesizes spoken audio from text using Gemini Text-to-Speech.
+ * @param {object} options
+ * @param {string} options.text
+ * @param {string} [options.voiceName='Aoede']
+ * @param {string} [options.language='en']
+ * @returns {Promise<{ audioBuffer: Buffer, mimeType: string, voiceName: string }>}
+ */
+const synthesizeSpeechWithGemini = async ({
+  text = '',
+  voiceName = 'Aoede',
+  language = 'en',
+} = {}) => {
+  const client = getAIClient();
+
+  if (!client) {
+    const error = new Error('Text-to-speech is unavailable because the AI service is not configured.');
+    error.status = 503;
+    throw error;
+  }
+
+  const cleanText = String(text || '').trim();
+  if (!cleanText) {
+    const error = new Error('Text is required for speech synthesis.');
+    error.status = 400;
+    throw error;
+  }
+
+  const resolvedVoice = String(voiceName || 'Aoede').trim() || 'Aoede';
+
+  const response = await callWithModelFallback(
+    client,
+    {
+      contents: [
+        {
+          text: `Read the following mock interview prompt naturally and clearly in ${language || 'en'}:\n${cleanText}`,
+        },
+      ],
+      config: {
+        responseModalities: ['AUDIO'],
+        speechConfig: {
+          voiceConfig: {
+            prebuiltVoiceConfig: {
+              voiceName: resolvedVoice,
+            },
+          },
+        },
+      },
+    },
+    TTS_FALLBACK_MODELS
+  );
+
+  const parts = response?.candidates?.[0]?.content?.parts || [];
+  const audioPart = parts.find((p) => p?.inlineData?.data);
+
+  if (!audioPart?.inlineData?.data) {
+    const error = new Error('The AI service did not return audio data for text-to-speech.');
+    error.status = 502;
+    throw error;
+  }
+
+  return {
+    audioBuffer: Buffer.from(audioPart.inlineData.data, 'base64'),
+    mimeType: audioPart.inlineData.mimeType || 'audio/L16;rate=24000',
+    voiceName: resolvedVoice,
+  };
+};
+
 module.exports = {
   generateCVInsights,
   chatWithCVAssistant,
@@ -372,4 +446,5 @@ module.exports = {
   generateMockInterviewQuestions,
   runMockInterviewAgentPrompt,
   transcribeAudioWithGemini,
+  synthesizeSpeechWithGemini,
 };

@@ -16,6 +16,7 @@ import {
   Sparkles,
   Send,
   Volume2,
+  VolumeX,
   RefreshCw,
   Save,
   SkipForward,
@@ -34,6 +35,7 @@ import {
   clearMockInterviewResponse,
   transcribeMockInterviewAudio,
   processMockInterviewTranscript,
+  synthesizeMockInterviewSpeech,
   syncMockInterviewSessionTimer,
   submitMockInterviewSessionTurn,
   requestMockInterviewSessionHint,
@@ -268,11 +270,17 @@ export default function MockInterviewSession() {
   const [isLoadingHint, setIsLoadingHint] = useState(false);
 
   const [isBotSpeaking, setIsBotSpeaking] = useState(false);
+  const [isSynthesizingSpeech, setIsSynthesizingSpeech] = useState(false);
+  const [activeSpeechTarget, setActiveSpeechTarget] = useState(null);
   const [speechTranscriptNote, setSpeechTranscriptNote] = useState(null);
   const [isTranscribing, setIsTranscribing] = useState(false);
   const [isProcessingTranscript, setIsProcessingTranscript] = useState(false);
   const [transcriptAnalysisByQuestion, setTranscriptAnalysisByQuestion] = useState({});
   const preRecordingTextRef = useRef('');
+  const ttsAudioRef = useRef(null);
+  const ttsObjectUrlRef = useRef(null);
+  const ttsRequestSeqRef = useRef(0);
+  const ttsAbortRef = useRef(null);
 
   const {
     permissionState: micPermissionState,
@@ -387,15 +395,56 @@ export default function MockInterviewSession() {
   const totalQ = questionsList.length;
   const remainingCount = Math.max(0, totalQ - (currentIndex + 1));
 
-  const speakText = (text) => {
-    if (interviewMode !== 'voice' || !text || typeof window === 'undefined' || !window.speechSynthesis) {
+  const stopBotSpeech = () => {
+    ttsRequestSeqRef.current += 1;
+    if (ttsAbortRef.current) {
+      try {
+        ttsAbortRef.current.abort();
+      } catch {}
+      ttsAbortRef.current = null;
+    }
+    if (ttsAudioRef.current) {
+      try {
+        ttsAudioRef.current.pause();
+        ttsAudioRef.current.src = '';
+      } catch {}
+      ttsAudioRef.current = null;
+    }
+    if (ttsObjectUrlRef.current && typeof URL !== 'undefined' && URL.revokeObjectURL) {
+      try {
+        URL.revokeObjectURL(ttsObjectUrlRef.current);
+      } catch {}
+      ttsObjectUrlRef.current = null;
+    }
+    if (typeof window !== 'undefined' && window.speechSynthesis) {
+      window.speechSynthesis.cancel();
+    }
+    setIsSynthesizingSpeech(false);
+    setIsBotSpeaking(false);
+    setActiveSpeechTarget(null);
+  };
+
+  const speakWithBrowserSynthesis = (text, target = 'question') => {
+    setIsSynthesizingSpeech(false);
+    if (!text || typeof window === 'undefined' || !window.speechSynthesis) {
+      setIsBotSpeaking(false);
+      setActiveSpeechTarget(null);
       return;
     }
     window.speechSynthesis.cancel();
     const utterance = new SpeechSynthesisUtterance(text);
-    utterance.onstart = () => setIsBotSpeaking(true);
-    utterance.onend = () => setIsBotSpeaking(false);
-    utterance.onerror = () => setIsBotSpeaking(false);
+    utterance.onstart = () => {
+      setActiveSpeechTarget(target);
+      setIsBotSpeaking(true);
+    };
+    utterance.onend = () => {
+      setIsBotSpeaking(false);
+      setActiveSpeechTarget(null);
+    };
+    utterance.onerror = () => {
+      setIsBotSpeaking(false);
+      setActiveSpeechTarget(null);
+    };
 
     const pickVoice = () => {
       const voices = window.speechSynthesis.getVoices();
@@ -412,6 +461,89 @@ export default function MockInterviewSession() {
     }
 
     window.speechSynthesis.speak(utterance);
+  };
+
+  const speakText = async (text, { force = false, target = 'question' } = {}) => {
+    if ((!force && interviewMode !== 'voice') || !text) {
+      return;
+    }
+
+    stopBotSpeech();
+    const requestSeq = ttsRequestSeqRef.current;
+    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    ttsAbortRef.current = controller;
+
+    try {
+      setActiveSpeechTarget(target);
+      setIsSynthesizingSpeech(true);
+      setIsBotSpeaking(true);
+      const res = await synthesizeMockInterviewSpeech({
+        text,
+        sessionId: sessionIdRef.current || sessionId || undefined,
+        questionIndex: currentIndexRef.current,
+        persona,
+        language: 'en',
+        signal: controller?.signal,
+      });
+
+      if (ttsRequestSeqRef.current !== requestSeq) {
+        return;
+      }
+
+      if (res?.audioBase64 && typeof window !== 'undefined' && typeof Audio !== 'undefined') {
+        const binaryString = window.atob(res.audioBase64);
+        const bytes = new Uint8Array(binaryString.length);
+        for (let i = 0; i < binaryString.length; i += 1) {
+          bytes[i] = binaryString.charCodeAt(i);
+        }
+        const blob = new Blob([bytes], { type: res.mimeType || 'audio/wav' });
+        const objectUrl = URL.createObjectURL(blob);
+        ttsObjectUrlRef.current = objectUrl;
+
+        const audio = new Audio(objectUrl);
+        ttsAudioRef.current = audio;
+        audio.onplay = () => {
+          if (ttsRequestSeqRef.current === requestSeq) {
+            setIsSynthesizingSpeech(false);
+            setIsBotSpeaking(true);
+          }
+        };
+        audio.onended = () => {
+          if (ttsRequestSeqRef.current === requestSeq) {
+            stopBotSpeech();
+          }
+        };
+        audio.onerror = () => {
+          if (ttsRequestSeqRef.current === requestSeq) {
+            stopBotSpeech();
+            speakWithBrowserSynthesis(text, target);
+          }
+        };
+
+        setIsSynthesizingSpeech(false);
+        await audio.play();
+        return;
+      }
+
+      speakWithBrowserSynthesis(text, target);
+    } catch (err) {
+      if (err?.name === 'AbortError' || err?.code === 'ERR_CANCELED') {
+        return;
+      }
+      if (ttsRequestSeqRef.current === requestSeq) {
+        speakWithBrowserSynthesis(text, target);
+      }
+    }
+  };
+
+  const handleToggleQuestionAudio = () => {
+    if ((isBotSpeaking || isSynthesizingSpeech) && activeSpeechTarget === 'question') {
+      stopBotSpeech();
+      return;
+    }
+    if (currentQ?.question) {
+      speakText(currentQ.question, { force: true, target: 'question' });
+    }
   };
 
   // Initialize or resume persistent interview session
@@ -711,11 +843,9 @@ export default function MockInterviewSession() {
   // Speak question in voice mode when active question changes
   useEffect(() => {
     if (interviewMode === 'voice' && currentQ?.question) {
-      speakText(currentQ.question);
+      speakText(currentQ.question, { target: 'question' });
       return () => {
-        if (typeof window !== 'undefined' && window.speechSynthesis) {
-          window.speechSynthesis.cancel();
-        }
+        stopBotSpeech();
       };
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -1348,10 +1478,7 @@ export default function MockInterviewSession() {
 
   const handleSwitchToTextMode = async () => {
     await stopVoiceRecording();
-    if (typeof window !== 'undefined' && window.speechSynthesis) {
-      window.speechSynthesis.cancel();
-    }
-    setIsBotSpeaking(false);
+    stopBotSpeech();
     setInterviewMode('text');
     await persistProgress(responsesRef.current, currentIndexRef.current, {
       interviewMode: 'text',
@@ -1447,7 +1574,7 @@ export default function MockInterviewSession() {
         if (res?.agentResponse) {
           setAgentTurn(res.agentResponse);
           if (interviewMode === 'voice' && res.agentResponse.interviewerMessage) {
-            speakText(res.agentResponse.interviewerMessage);
+            speakText(res.agentResponse.interviewerMessage, { target: 'agent' });
           }
         }
       } else {
@@ -1915,14 +2042,43 @@ export default function MockInterviewSession() {
                 </span>
               )}
             </div>
-            <button
-              type="button"
-              className="hint-help-btn"
-              onClick={() => setShowHintModal(true)}
-              title="View Guidance Hint"
-            >
-              <HelpCircle size={18} />
-            </button>
+            <div className="card-actions-right">
+              <button
+                type="button"
+                className={`question-audio-btn ${
+                  (isBotSpeaking || isSynthesizingSpeech) && activeSpeechTarget === 'question'
+                    ? 'playing'
+                    : ''
+                }`}
+                onClick={handleToggleQuestionAudio}
+                disabled={!currentQ?.question}
+                title={
+                  (isBotSpeaking || isSynthesizingSpeech) && activeSpeechTarget === 'question'
+                    ? 'Stop question audio playback'
+                    : 'Listen to AI question audio'
+                }
+              >
+                {(isBotSpeaking || isSynthesizingSpeech) && activeSpeechTarget === 'question' ? (
+                  <>
+                    <VolumeX size={15} />
+                    <span>{isSynthesizingSpeech ? 'Generating Audio...' : 'Stop Audio'}</span>
+                  </>
+                ) : (
+                  <>
+                    <Volume2 size={15} />
+                    <span>Listen to Question</span>
+                  </>
+                )}
+              </button>
+              <button
+                type="button"
+                className="hint-help-btn"
+                onClick={() => setShowHintModal(true)}
+                title="View Guidance Hint"
+              >
+                <HelpCircle size={18} />
+              </button>
+            </div>
           </div>
 
           <h1 className="question-prompt-text">{currentQ.question}</h1>
@@ -1940,10 +2096,25 @@ export default function MockInterviewSession() {
                   <button
                     type="button"
                     className="ai-speak-btn"
-                    onClick={() => speakText(agentTurn.interviewerMessage)}
+                    onClick={() => {
+                      if (isBotSpeaking && activeSpeechTarget === 'agent') {
+                        stopBotSpeech();
+                      } else {
+                        speakText(agentTurn.interviewerMessage, { force: true, target: 'agent' });
+                      }
+                    }}
                   >
-                    <Volume2 size={14} />
-                    Replay Audio
+                    {isBotSpeaking && activeSpeechTarget === 'agent' ? (
+                      <>
+                        <VolumeX size={14} />
+                        Stop Audio
+                      </>
+                    ) : (
+                      <>
+                        <Volume2 size={14} />
+                        Replay Audio
+                      </>
+                    )}
                   </button>
                 )}
               </div>
@@ -2209,9 +2380,11 @@ export default function MockInterviewSession() {
                   )}
                 </div>
                 <div className="bot-status">
-                  {isBotSpeaking
-                    ? 'AI Interviewer is speaking...'
-                    : isRequestingMic || isStartingRecording
+                  {isSynthesizingSpeech
+                    ? 'Generating AI question audio...'
+                    : isBotSpeaking
+                      ? 'AI Interviewer is speaking...'
+                      : isRequestingMic || isStartingRecording
                       ? 'Initializing microphone & recorder...'
                       : isRecording
                         ? 'Recording audio response...'

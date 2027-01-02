@@ -514,6 +514,45 @@ export const processMockInterviewTranscript = async ({
 };
 
 /**
+ * Synthesizes spoken audio from text via the backend Text-to-Speech API.
+ * @param {object} payload
+ * @param {string} payload.text
+ * @param {string|number} [payload.sessionId]
+ * @param {number} [payload.questionIndex]
+ * @param {string} [payload.voiceName]
+ * @param {string} [payload.persona='balanced']
+ * @param {string} [payload.language='en']
+ * @param {AbortSignal} [payload.signal]
+ * @returns {Promise<object>}
+ */
+export const synthesizeMockInterviewSpeech = async ({
+  text,
+  sessionId,
+  questionIndex,
+  voiceName,
+  persona = 'balanced',
+  language = 'en',
+  signal,
+} = {}) => {
+  const endpoint = sessionId
+    ? `/mock-interviews/sessions/${encodeURIComponent(sessionId)}/text-to-speech`
+    : '/mock-interviews/text-to-speech';
+
+  const response = await apiInstance.post(
+    endpoint,
+    {
+      text,
+      questionIndex,
+      voiceName,
+      persona,
+      language,
+    },
+    signal ? { signal } : undefined
+  );
+  return response.data;
+};
+
+/**
  * Deletes an uploaded audio recording for a specific session question.
  * @param {string|number} sessionId
  * @param {number} questionIndex

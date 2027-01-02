@@ -1,8 +1,11 @@
 import React, { useState, useContext, useEffect, useRef } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
-import { Clock, RotateCcw, Play, HelpCircle, Sparkles, Brain, ChevronDown, ChevronUp, Target, Lightbulb, Briefcase, Award, SlidersHorizontal, RefreshCw, Mic, MicOff, ShieldAlert, CheckCircle2 } from 'lucide-react';
+import { Clock, RotateCcw, Play, HelpCircle, Sparkles, Brain, ChevronDown, ChevronUp, Target, Lightbulb, Briefcase, Award, SlidersHorizontal, RefreshCw, Mic, MicOff, ShieldAlert, CheckCircle2, Volume2, VolumeX } from 'lucide-react';
 import { CandidatePageContext } from '../CandidateDashboard/CandidateDashboard';
-import { generateMockInterviewQuestions } from '../../../api/mockInterviewApi';
+import {
+  generateMockInterviewQuestions,
+  synthesizeMockInterviewSpeech,
+} from '../../../api/mockInterviewApi';
 import { useMicrophonePermission } from '../../../hooks/useMicrophonePermission';
 import {
   MICROPHONE_PERMISSION_STATES,
@@ -149,6 +152,13 @@ export default function GeneratedQuestions() {
   const [questions, setQuestions] = useState(initialQuestionsInfo.questions);
   const [generatingId, setGeneratingId] = useState(null);
   const [interviewMode, setInterviewMode] = useState('text');
+  const [persona, setPersona] = useState('balanced');
+  const [speakingQuestionId, setSpeakingQuestionId] = useState(null);
+  const [isSynthesizingQuestionId, setIsSynthesizingQuestionId] = useState(null);
+  const ttsAudioRef = useRef(null);
+  const ttsObjectUrlRef = useRef(null);
+  const ttsAbortRef = useRef(null);
+  const ttsSeqRef = useRef(0);
 
   const {
     permissionState: micPermissionState,
@@ -163,7 +173,121 @@ export default function GeneratedQuestions() {
 
   const micMeta = getMicrophonePermissionMeta(micPermissionState, micErrorInfo);
 
+  const stopQuestionSpeech = () => {
+    ttsSeqRef.current += 1;
+    if (ttsAbortRef.current) {
+      try {
+        ttsAbortRef.current.abort();
+      } catch {}
+      ttsAbortRef.current = null;
+    }
+    if (ttsAudioRef.current) {
+      try {
+        ttsAudioRef.current.pause();
+        ttsAudioRef.current.src = '';
+      } catch {}
+      ttsAudioRef.current = null;
+    }
+    if (ttsObjectUrlRef.current && typeof URL !== 'undefined' && URL.revokeObjectURL) {
+      try {
+        URL.revokeObjectURL(ttsObjectUrlRef.current);
+      } catch {}
+      ttsObjectUrlRef.current = null;
+    }
+    if (typeof window !== 'undefined' && window.speechSynthesis) {
+      window.speechSynthesis.cancel();
+    }
+    setIsSynthesizingQuestionId(null);
+    setSpeakingQuestionId(null);
+  };
+
+  useEffect(() => {
+    return () => {
+      stopQuestionSpeech();
+    };
+  }, []);
+
+  const speakWithBrowserFallback = (text, targetId) => {
+    setIsSynthesizingQuestionId(null);
+    if (!text || typeof window === 'undefined' || !window.speechSynthesis) {
+      setSpeakingQuestionId(null);
+      return;
+    }
+    window.speechSynthesis.cancel();
+    const utterance = new SpeechSynthesisUtterance(text);
+    utterance.onstart = () => setSpeakingQuestionId(targetId);
+    utterance.onend = () => setSpeakingQuestionId(null);
+    utterance.onerror = () => setSpeakingQuestionId(null);
+    window.speechSynthesis.speak(utterance);
+  };
+
+  const handleToggleQuestionTts = async (question, targetId = question?.id) => {
+    if (!question?.description) return;
+    if (speakingQuestionId === targetId || isSynthesizingQuestionId === targetId) {
+      stopQuestionSpeech();
+      return;
+    }
+
+    stopQuestionSpeech();
+    const seq = ttsSeqRef.current;
+    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    ttsAbortRef.current = controller;
+
+    try {
+      setIsSynthesizingQuestionId(targetId);
+      setSpeakingQuestionId(targetId);
+      const res = await synthesizeMockInterviewSpeech({
+        text: question.description,
+        persona,
+        language: 'en',
+        signal: controller?.signal,
+      });
+
+      if (ttsSeqRef.current !== seq) return;
+
+      if (res?.audioBase64 && typeof window !== 'undefined' && typeof Audio !== 'undefined') {
+        const binaryString = window.atob(res.audioBase64);
+        const bytes = new Uint8Array(binaryString.length);
+        for (let i = 0; i < binaryString.length; i += 1) {
+          bytes[i] = binaryString.charCodeAt(i);
+        }
+        const blob = new Blob([bytes], { type: res.mimeType || 'audio/wav' });
+        const objectUrl = URL.createObjectURL(blob);
+        ttsObjectUrlRef.current = objectUrl;
+
+        const audio = new Audio(objectUrl);
+        ttsAudioRef.current = audio;
+        audio.onplay = () => {
+          if (ttsSeqRef.current === seq) {
+            setIsSynthesizingQuestionId(null);
+            setSpeakingQuestionId(targetId);
+          }
+        };
+        audio.onended = () => {
+          if (ttsSeqRef.current === seq) stopQuestionSpeech();
+        };
+        audio.onerror = () => {
+          if (ttsSeqRef.current === seq) {
+            stopQuestionSpeech();
+            speakWithBrowserFallback(question.description, targetId);
+          }
+        };
+        setIsSynthesizingQuestionId(null);
+        await audio.play();
+        return;
+      }
+
+      speakWithBrowserFallback(question.description, targetId);
+    } catch (err) {
+      if (err?.name === 'AbortError' || err?.code === 'ERR_CANCELED') return;
+      if (ttsSeqRef.current === seq) {
+        speakWithBrowserFallback(question.description, targetId);
+      }
+    }
+  };
+
   const handleStartVoiceBotInterview = async () => {
+    stopQuestionSpeech();
     if (micPermissionState === MICROPHONE_PERMISSION_STATES.GRANTED) {
       handleStartInterview(null, 'voice');
       return;
@@ -363,6 +487,7 @@ export default function GeneratedQuestions() {
   };
 
   const handleStartInterview = (question, mode = 'text') => {
+    stopQuestionSpeech();
     navigate('/candidate/mock-interviews/session', {
       state: {
         roleId,
@@ -391,6 +516,7 @@ export default function GeneratedQuestions() {
         })),
         startIndex: question ? Math.max(0, questions.findIndex((q) => q.id === question.id)) : 0,
         interviewMode: mode,
+        persona,
         focusType,
         difficulty: difficultyFilter,
         jobDescription,
@@ -698,6 +824,32 @@ export default function GeneratedQuestions() {
                     </button>
                     <button
                       type="button"
+                      className={`card-action-btn listen-btn ${
+                        speakingQuestionId === q.id || isSynthesizingQuestionId === q.id
+                          ? 'playing'
+                          : ''
+                      }`}
+                      onClick={() => handleToggleQuestionTts(q, q.id)}
+                      title={
+                        speakingQuestionId === q.id || isSynthesizingQuestionId === q.id
+                          ? 'Stop question audio'
+                          : 'Listen to question via Text-to-Speech'
+                      }
+                    >
+                      {speakingQuestionId === q.id || isSynthesizingQuestionId === q.id ? (
+                        <>
+                          <VolumeX size={14} />
+                          {isSynthesizingQuestionId === q.id ? 'Generating...' : 'Stop'}
+                        </>
+                      ) : (
+                        <>
+                          <Volume2 size={14} />
+                          Listen
+                        </>
+                      )}
+                    </button>
+                    <button
+                      type="button"
                       className={`card-action-btn generate-btn ${isRegenerating ? 'spinning' : ''}`}
                       onClick={() => handleRegenerateQuestion(q.id)}
                       disabled={isRegenerating}
@@ -728,6 +880,54 @@ export default function GeneratedQuestions() {
           <div className="voice-bot-card">
             <h2>Interactive Voice Bot</h2>
             <p>Practice with our AI Voice Bot using speech-to-text. It will dynamically ask questions and evaluate your spoken answers in real time.</p>
+
+            <div className="gq-voice-preview-row">
+              <label className="gq-voice-persona-label">
+                <span>AI Voice Style:</span>
+                <select
+                  className="gq-mic-device-select"
+                  value={persona}
+                  onChange={(e) => {
+                    stopQuestionSpeech();
+                    setPersona(e.target.value);
+                  }}
+                >
+                  <option value="supportive">Supportive Coach (Aoede)</option>
+                  <option value="balanced">Balanced Interviewer (Kore)</option>
+                  <option value="strict">Senior Bar-Raiser (Charon)</option>
+                </select>
+              </label>
+
+              {questions[0]?.description && (
+                <button
+                  type="button"
+                  className={`gq-preview-voice-btn ${
+                    speakingQuestionId === 'voice-preview' ||
+                    isSynthesizingQuestionId === 'voice-preview'
+                      ? 'playing'
+                      : ''
+                  }`}
+                  onClick={() => handleToggleQuestionTts(questions[0], 'voice-preview')}
+                >
+                  {speakingQuestionId === 'voice-preview' ||
+                  isSynthesizingQuestionId === 'voice-preview' ? (
+                    <>
+                      <VolumeX size={14} />
+                      <span>
+                        {isSynthesizingQuestionId === 'voice-preview'
+                          ? 'Generating Audio...'
+                          : 'Stop Preview'}
+                      </span>
+                    </>
+                  ) : (
+                    <>
+                      <Volume2 size={14} />
+                      <span>Preview Q1 Audio</span>
+                    </>
+                  )}
+                </button>
+              )}
+            </div>
 
             <div className={`gq-mic-preflight gq-mic-tone-${micMeta.tone}`} role="status">
               <div className="gq-mic-preflight-header">
